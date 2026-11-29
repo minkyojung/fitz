@@ -75,7 +75,16 @@ const same = (a: string, b: string) => {
   return timingSafeEqual(hash(a), hash(b))
 }
 
-function holdsToken(req: IncomingMessage, token: string): boolean {
+/** Why a request is not this server's own page's, or null: the Host must be this server's address, and an Origin, when
+ *  there is one, this server's too. Used for HTTP and for the live channel alike. */
+export function strangerTo(req: IncomingMessage): string | null {
+  const here = `127.0.0.1:${req.socket.localPort}`
+  if (req.headers.host !== here) return "this server answers only at its own address"
+  if (req.headers.origin !== undefined && req.headers.origin !== `http://${here}`) return "this server answers only its own page"
+  return null
+}
+
+export function holdsToken(req: IncomingMessage, token: string): boolean {
   const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1]
   if (bearer !== undefined) return same(bearer, token)
   for (const part of (req.headers.cookie ?? "").split(";")) {
@@ -87,8 +96,8 @@ function holdsToken(req: IncomingMessage, token: string): boolean {
 
 async function handle(o: BookServerOptions, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const here = `127.0.0.1:${req.socket.localPort}`
-  if (req.headers.host !== here) return fail(res, 403, "this server answers only at its own address")
-  if (req.headers.origin !== undefined && req.headers.origin !== `http://${here}`) return fail(res, 403, "this server answers only its own page")
+  const stranger = strangerTo(req)
+  if (stranger) return fail(res, 403, stranger)
   // the path as sent, set after this server's own address: read against a base instead, `//x` would name another host
   if (!req.url?.startsWith("/")) return fail(res, 400, "bad address")
   const url = new URL(`http://${here}${req.url}`)

@@ -15,6 +15,7 @@ import { ServerConfig, ToServer, type ToShell } from "../shared/shellChannel.ts"
 import { openBook } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { createBookServer } from "./http.ts"
+import { attachLive } from "./live.ts"
 import { migrate } from "./migrate.ts"
 
 /** How long open connections are given to end before the process leaves anyway. */
@@ -39,7 +40,9 @@ async function start(config: ServerConfig, listening: (port: number) => void): P
   } catch (e) {
     return die(e instanceof Error ? e.message : String(e))
   }
-  const server = createBookServer({ book, writer, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId: randomUUID() })
+  const bootId = randomUUID()
+  const server = createBookServer({ book, writer, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
+  const live = attachLive(server, { writer, token: config.token, bootId })
   server.on("error", (e) => die(`could not listen on 127.0.0.1:${config.port}: ${e.message}`))
   server.listen(config.port, "127.0.0.1", () => listening((server.address() as AddressInfo).port))
 
@@ -47,6 +50,7 @@ async function start(config: ServerConfig, listening: (port: number) => void): P
   return () => {
     if (stopping) return
     stopping = true
+    live.close()
     server.close(() => {
       book.close()
       writer.close()

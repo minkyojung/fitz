@@ -9,6 +9,8 @@ import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
+import { WebSocket } from "ws"
+
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { ToShell, type ServerConfig } from "../shared/shellChannel.ts"
 import { LATEST } from "./migrate.ts"
@@ -66,6 +68,34 @@ describe("the server as a process", () => {
     child.kill("SIGTERM")
     assert.equal(await within(5000, "exit after SIGTERM", exited), 0)
     await refusesConnections(port)
+  })
+
+  test("its live channel says the same boot id, tells of a change made over HTTP, and does not hold up stopping", async () => {
+    const { child, exited } = run()
+    child.send({ start: config() })
+    const port = await ready(child)
+    const bootId = (await (await hello(port)).json()).bootId
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    const heard: { type: string; bootId?: string; change?: { kind: string; actor: string } }[] = []
+    ws.on("message", (data) => heard.push(JSON.parse(String(data))))
+    const until = (n: number) => within(3000, `${n} live message(s)`, (async () => { while (heard.length < n) await new Promise((r) => setTimeout(r, 20)) })())
+    await until(1)
+    assert.deepEqual({ type: heard[0]!.type, bootId: heard[0]!.bootId }, { type: "hello", bootId })
+
+    const api = (name: string, params: unknown) => fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) }).then((r) => r.json())
+    const [chapter] = await api("listChapters", {})
+    const [segment] = await api("listSegments", { chapterId: chapter.id })
+    await api("updateSegment", { id: segment.id, patch: { verified: !segment.verified }, expectVersion: segment.version })
+    await until(2)
+    assert.deepEqual({ type: heard[1]!.type, kind: heard[1]!.change?.kind, actor: heard[1]!.change?.actor }, { type: "changed", kind: "do", actor: "translator" })
+    await api("undo", {})
+    await until(3)
+    assert.equal(heard[2]!.change?.kind, "undo")
+
+    const closed = new Promise((done) => ws.once("close", done))
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit with a live connection open", exited), 0)
+    await within(2000, "the connection's end", closed)
   })
 
   test("each start has a boot id of its own", async () => {
