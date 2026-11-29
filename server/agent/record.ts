@@ -1,0 +1,83 @@
+// Record a real conversation with Claude Code, for the tests to replay: every message the SDK gives, one a line, and
+// the conversation as the SDK reads it back from Claude Code's file. Run by hand — it spends from the person's plan:
+//
+//   node server/agent/record.ts <scenario>        (talk | stop)
+//
+// It talks about the fixture book (invented text), in a working folder of its own, on the cheapest model, and removes
+// the conversation's file when it is done. Paths of this machine are written out of what it keeps.
+import { mkdtempSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+import { deleteSession, getSessionMessages, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
+
+import { openBook } from "../book.ts"
+import { fixtureBook } from "./fixture-book.ts"
+import { openSession } from "./session.ts"
+
+const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage) => boolean }> = {
+  // two turns, the first with tool calls
+  talk: { says: ["이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.", "고마워. 그 단락에서 번역하기 가장 까다로운 표현 하나만 짚어 줘."] },
+  // a turn stopped while the answer is being written
+  stop: { says: ["첫 장의 단락을 모두 읽고, 각 단락을 세 문장씩 아주 자세히 설명해 줘."], stopAt: (m) => m.type === "stream_event" && JSON.stringify(m).includes("text_delta") },
+}
+
+const name = process.argv[2] ?? ""
+const scenario = SCENARIOS[name]
+if (!scenario) {
+  console.error(`usage: node server/agent/record.ts <${Object.keys(SCENARIOS).join(" | ")}>`)
+  process.exit(2)
+}
+
+const work = mkdtempSync(join(tmpdir(), "fitz-record-"))
+const cwd = join(work, "cwd")
+const fixtures = resolve(import.meta.dirname, "fixtures")
+/** This machine's paths, written out. */
+const scrub = (text: string) => text.replaceAll(work, "/work").replaceAll(homedir(), "/home")
+
+const book = openBook(await fixtureBook(join(work, "book.db")))
+const session = openSession({ cwd, book, model: "claude-haiku-5-5", effort: "low" })
+const lines: string[] = []
+let sessionId: string | undefined
+let turn = 0
+let stopped = false
+
+session.send(scenario.says[0]!)
+for await (const message of session.messages) {
+  // how much of the person's plan is used is theirs, and nothing the tests need
+  if ((message.type as string) !== "rate_limit_event") lines.push(scrub(JSON.stringify(message)))
+  if (message.type === "system" && message.subtype === "init") {
+    sessionId = message.session_id
+    const m = message as unknown as Record<string, unknown>
+    console.log("init:", JSON.stringify({ model: m.model, tools: m.tools, mcp_servers: m.mcp_servers, skills: m.skills, slash_commands: (m.slash_commands as unknown[] | undefined)?.length, agents: m.agents, plugins: m.plugins, permissionMode: m.permissionMode, apiKeySource: m.apiKeySource, claude_code_version: m.claude_code_version }))
+  }
+  if (!stopped && scenario.stopAt?.(message)) {
+    stopped = true
+    await session.interrupt()
+  }
+  if (message.type === "result") {
+    const m = message as unknown as Record<string, unknown>
+    console.log("result:", JSON.stringify({ subtype: m.subtype, is_error: m.is_error, terminal_reason: m.terminal_reason, num_turns: m.num_turns, duration_ms: m.duration_ms, total_cost_usd: m.total_cost_usd, user_message_uuid: m.user_message_uuid }))
+    const next = scenario.says[++turn]
+    if (!next) break
+    session.send(next)
+  }
+}
+await session.close()
+book.close()
+
+writeFileSync(join(fixtures, `${name}.jsonl`), lines.join("\n") + "\n")
+if (sessionId) {
+  const stored = await getSessionMessages(sessionId, { dir: cwd, includeSystemMessages: true })
+  writeFileSync(join(fixtures, `${name}.stored.json`), scrub(JSON.stringify(stored, null, 1)) + "\n")
+  await deleteSession(sessionId, { dir: cwd })
+  // Claude Code keeps a folder per working folder under its projects, named from the path; this run's is now empty
+  // and is taken away too (rmdir removes nothing that holds anything)
+  try {
+    rmdirSync(join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects", realpathSync(cwd).replace(/[^A-Za-z0-9]/g, "-")))
+  } catch {
+    // not empty, or not there: left alone
+  }
+  console.log(`recorded ${lines.length} messages and ${stored.length} stored ones as ${name}; the conversation's file is removed`)
+}
+rmSync(work, { recursive: true, force: true })

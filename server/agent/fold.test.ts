@@ -1,0 +1,91 @@
+// The fold, against conversations recorded from the real Claude Code (fixtures/*.jsonl, made by record.ts) and the
+// same conversations as the SDK reads them back from Claude Code's file (fixtures/*.stored.json).
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+
+import { applyMessage, emptyConversation, foldAll, type Conversation, type Item } from "../../shared/fold.ts"
+
+const fixture = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", name), "utf8")
+const live = (name: string): unknown[] => fixture(`${name}.jsonl`).split("\n").filter(Boolean).map((line) => JSON.parse(line))
+const stored = (name: string): unknown[] => JSON.parse(fixture(`${name}.stored.json`))
+const shape = (items: Item[]) => items.map((i) => (i.type === "tool" ? `tool:${i.name}:${i.status}` : i.type))
+const deepFreeze = <T>(value: T): T => {
+  if (value && typeof value === "object") { Object.values(value).forEach(deepFreeze); Object.freeze(value) }
+  return value
+}
+
+describe("the fold", () => {
+  test("a conversation of two turns: what was said, the tools used, the answers, and each turn's end", () => {
+    const state = foldAll(live("talk"))
+    assert.deepEqual(shape(state.items), ["user", "tool:mcp__fitz__book:done", "tool:mcp__fitz__read:done", "thinking", "text", "turn", "user", "thinking", "text", "turn"])
+    assert.equal(state.status, "idle")
+    assert.equal(state.live, null)
+    assert.match(state.sessionId ?? "", /^[0-9a-f-]{36}$/)
+    assert.equal(state.model, "claude-haiku-5-5")
+
+    const [said, book, read, , answer, turn] = state.items
+    assert.deepEqual(said, { type: "user", uuid: said?.type === "user" ? said.uuid : "", text: "이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘." })
+    // a tool's result is what the tool answered, as data
+    assert.deepEqual(book?.type === "tool" && { input: book.input, title: (book.result as { title: string }).title }, { input: {}, title: "The Ledger" })
+    assert.equal(read?.type === "tool" && (read.result as { segments: unknown[] }).segments.length, 5)
+    assert.ok(answer?.type === "text" && answer.text.length > 10)
+    // the turn is keyed by the message that began it, and says how it ended
+    assert.deepEqual(turn?.type === "turn" && { userUuid: turn.userUuid, reason: turn.reason, isError: turn.isError }, { userUuid: said?.type === "user" && said.uuid, reason: "completed", isError: false })
+    assert.ok(turn?.type === "turn" && turn.ms !== null && turn.ms > 0 && turn.cost !== null && turn.cost > 0)
+    // the second turn's cost is its own, not the running total
+    const second = state.items.at(-1)
+    assert.ok(second?.type === "turn" && turn?.type === "turn" && second.cost !== null && second.cost < (turn.cost ?? 0) * 3)
+    assert.ok(Math.abs(state.spent - ((turn?.type === "turn" ? turn.cost ?? 0 : 0) + (second?.type === "turn" ? second.cost ?? 0 : 0))) < 1e-9)
+  })
+
+  test("while an answer is being written it is shown as it grows, and never differs from what it becomes", () => {
+    let state: Conversation = emptyConversation
+    let grew = 0
+    let seenLive = ""
+    for (const message of live("talk")) {
+      const before = state
+      state = applyMessage(state, message)
+      if (state.live?.kind === "text") {
+        if (state.live.text.length > seenLive.length) grew++
+        assert.ok(state.live.text.startsWith(seenLive) || seenLive === "", "the live text only grows")
+        seenLive = state.live.text
+      }
+      // when the finished text arrives, it is what was shown growing
+      const added = state.items.length > before.items.length ? state.items.at(-1) : undefined
+      if (added?.type === "text") {
+        assert.ok(added.text.startsWith(seenLive.slice(0, 20)) && added.text.length >= seenLive.length)
+        assert.equal(state.live, null)
+        seenLive = ""
+      }
+    }
+    assert.ok(grew > 20, `the text arrived in many pieces (${grew})`)
+  })
+
+  test("a turn that was stopped ends as stopped, not as an error; what was written until then stays", () => {
+    const state = foldAll(live("stop"))
+    assert.deepEqual(shape(state.items), ["user", "tool:mcp__fitz__book:done", "tool:mcp__fitz__read:done", "thinking", "text", "turn"])
+    const turn = state.items.at(-1)
+    assert.deepEqual(turn?.type === "turn" && { reason: turn.reason, isError: turn.isError }, { reason: "stopped", isError: false })
+    assert.equal(state.status, "idle")
+    assert.equal(state.live, null)
+  })
+
+  test("read back from Claude Code's file, a conversation folds to the same as it did live — but for the turns' ends, which the file does not hold", () => {
+    for (const name of ["talk", "stop"]) {
+      const was = foldAll(live(name)).items.filter((i) => i.type !== "turn")
+      const read = foldAll(stored(name)).items
+      assert.deepEqual(read, was, name)
+    }
+  })
+
+  test("folding changes nothing it was given, and skips what it does not know", () => {
+    let state = deepFreeze(emptyConversation)
+    for (const message of live("stop")) state = deepFreeze(applyMessage(state, deepFreeze(message)))
+    const before = JSON.stringify(state)
+    for (const odd of [null, 3, "text", {}, { type: "from-the-future", data: 1 }, { type: "system", subtype: "unheard-of" }, { type: "stream_event", event: { type: "new_kind" } }, { type: "assistant" }, { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "nobody" }] } }])
+      state = applyMessage(state, odd)
+    assert.equal(JSON.stringify(state), before)
+  })
+})

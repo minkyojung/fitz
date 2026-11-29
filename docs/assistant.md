@@ -113,19 +113,27 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 
 ## 8. 실측해서 지킬 것
 
-프로토타입이 SDK 0.3.302 / Claude Code 2.1.302에서 잰 것이다. 0.3.332에서 다시 확인하고 결과를 이 표에 적는다.
+프로토타입이 SDK 0.3.302 / Claude Code 2.1.302에서 잰 것을 0.3.332 / 2.1.332에서 다시 쟀다(2026-11-29, `server/agent/record.ts`의 녹화). 아직 재지 않은 것은 그 덩어리에서 잰다.
 
 | 사실 | 대응 | 0.3.332 |
 |---|---|---|
-| `settingSources: []`만으로는 사용자의 커넥터·스킬·자동 메모리가 들어온다 | §3의 세 옵션을 함께 | 미확인 |
-| `env`는 환경 전체를 바꾼다. 부모 Claude Code의 변수가 새어 든다 | 걸러서 넘긴다 | 미확인 |
-| `allowedTools`의 도구는 `canUseTool`을 지나지 않는다 | 읽기 도구만 넣는다 | 미확인 |
-| 대화 파일에는 `result`가 없다. `getSessionMessages`는 구조화된 도구 결과를 주지 않는다 | 턴 기록을 따로 둔다. 도구 결과는 글에서 다시 읽는다 | 미확인 |
-| 이어 가기(`resume`)는 지난 메시지를 다시 보내지 않는다 | 지난 대화는 따로 읽어 접는다 | 미확인 |
-| 멈추면 `terminal_reason: "aborted_streaming"`, `is_error: true`이고 세션은 산다 | 오류로 보이지 않게 접는다 | 미확인 |
-| 턴 도중에 보낸 메시지는 그 턴에 합쳐진다 | 되돌아온 메시지의 uuid로 턴을 가른다 | 미확인 |
+| `settingSources: []`만으로는 사용자의 커넥터·스킬·자동 메모리가 들어온다 | §3의 세 옵션을 함께 | ✅ 세 옵션을 주면 도구는 fitz의 것뿐이다(`init.tools`). 기본 스킬 셋(design, doctor, plugin-authoring)의 이름은 `init.skills`에 여전히 나오지만, 내장 도구가 없어서 부를 수단이 없다 |
+| `env`는 환경 전체를 바꾼다. 부모 Claude Code의 변수가 새어 든다 | 걸러서 넘긴다(`ownEnv`) | ✅ 거른 환경으로 구독 로그인이 된다(`apiKeySource: "none"`) |
+| `allowedTools`의 도구는 `canUseTool`을 지나지 않는다 | 읽기 도구만 넣는다 | ✅ SDK가 세션마다 `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED` 경고로 직접 알린다. 의도한 것이다 |
+| 대화 파일에는 `result`가 없다. `getSessionMessages`는 구조화된 도구 결과를 주지 않는다 | 턴 기록을 따로 둔다. 도구 결과는 글에서 다시 읽는다(실시간도 같은 방식으로 읽어 둘이 같다) | ✅ |
+| 멈추면 `terminal_reason: "aborted_streaming"`, `is_error: true` | 오류가 아니라 "멈춤"으로 접는다 | ✅ `subtype`은 `error_during_execution`. 파일에는 Claude Code의 메모 `[Request interrupted by user]`가 번역자 메시지 자리에 글 블록으로 남는다(번역자의 말이 아니므로 접지 않는다) |
+| `result.total_cost_usd`는 프로세스의 누적값이다 | 턴의 비용은 직전 값과의 차이 | ✅ |
+| `result.user_message_uuid`가 그 턴을 시작한 메시지를 가리킨다 | 턴 기록의 열쇠 | ✅ `replay-user-messages`를 켜면 번역자 메시지가 같은 uuid로 되돌아온다(`isReplay: true`) |
+| `init`은 턴마다 온다 | 세션 id와 모델을 그때마다 받아도 같다 | ✅ (새로 잼) |
+| 끝난 블록 하나마다 `assistant` 메시지가 하나 온다 | 그 블록이 쓰이던 글의 자리를 차지한다 | ✅ (새로 잼) |
+| 이어 가기(`resume`)는 지난 메시지를 다시 보내지 않는다 | 지난 대화는 따로 읽어 접는다 | 5번에서 |
+| 멈춘 뒤에도 세션은 산다 | 다음 메시지를 그대로 보낸다 | 3번에서 |
+| 턴 도중에 보낸 메시지는 그 턴에 합쳐진다 | 되돌아온 메시지의 uuid로 턴을 가른다 | 3번에서 |
 | Stop hook: 매 턴 불린다. `block`이면 같은 턴이 이어진다. 던지면 통과 | §7 | 6번에서 |
-| 로그인이 없으면 `assistant.error: "authentication_failed"` | 화면에 로그인 안내 | 미확인 |
+| 로그인이 없으면 `assistant.error: "authentication_failed"` | 화면에 로그인 안내 | 3번에서 |
+
+- 녹화에는 구독 사용량이 담긴 `rate_limit_event`를 넣지 않는다. 이 맥의 경로는 지워서 저장한다.
+- 녹화는 지어낸 글로 만든 작은 책(`server/agent/fixture-book.ts`)으로 한다. 실제 책의 글은 리포에 들어가지 않는다.
 
 ## 9. 테스트
 

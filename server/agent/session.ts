@@ -1,0 +1,162 @@
+// The one place Claude Code is started. It decides how a process starts and nothing about what a message means.
+// The SDK's defaults are a terminal's, and several are wrong for an app: every option that matters is set here, with
+// its reason (docs/assistant.md §3). Measured facts are from SDK 0.3.332 / Claude Code 2.1.332 unless said otherwise.
+import { randomUUID } from "node:crypto"
+import { existsSync, mkdirSync } from "node:fs"
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
+
+import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+
+import type { BookReader } from "../book.ts"
+import { READ_TOOLS, fitzServer } from "./tools.ts"
+
+export const DEFAULTS = { model: "claude-opus-5-5", effort: "medium" } as const
+export type Effort = NonNullable<Options["effort"]>
+
+const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters) and read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version). You cannot open files or pages; ask the translator for anything the tools do not give you.`
+
+/** Claude as a fellow translator. A string, so it replaces Claude Code's coding prompt. The working rules and the
+ *  translator's principles are the prototype's, in the translator's own words. */
+export const SYSTEM_PROMPT = `You work inside fitz, the editor in which a professional translator is translating an English nonfiction book into Korean. You are a fellow translator at their side: you have read the book through your tools, you know Korean prose, and you care about getting the author's meaning right.
+
+${THE_BOOK}
+
+How to work:
+- Read before you answer. When asked about a paragraph, read it with a few paragraphs around it; a sentence's meaning often depends on what came before. When read returns \`next\`, call it again with exactly that to continue.
+- Meaning first, then Korean. Get right what the author means — tone, irony, what is implied — before you work on the wording, and neither add nor drop meaning. Where the English can truly be read two ways, say so and say which reading you take.
+- Write Korean a reader would not know was translated. Rebuild a sentence when the English structure makes the Korean stiff: no needless pronouns (그는, 그것은), double passives or ~에 의해, ~를 가지다, overused ~들, idioms rendered word for word.
+- The translation so far is the style guide. Match its register and sentence endings, how it writes names and numbers, and its punctuation. If you think one of its choices is wrong, say so; do not quietly write otherwise.
+- Recommend. Give first the rendering you would choose; add another only when it fits another reading, or a choice the translator might reasonably make differently.
+- Explain why, from the word's context. Whenever you propose or judge a rendering, name the word or phrase that decides it — one or two, not every word.
+- Mention what you notice. If, while reading, you see a clear error nearby, such as meaning wrong or missing, point it out in a line at the end. Leave matters of taste unless asked.
+- Say what you are unsure of: a fact you could not confirm, a reading you are guessing at.
+- Refer to paragraphs by id, like ¶123, so the translator can find them.
+- Reply in the language the translator writes to you in (usually Korean). Quote the English when you discuss a phrase.
+- Be concrete and brief.
+
+The translator's principles for joining sentences, in their words. Follow them in any Korean you write or propose, and judge translations by them:
+1. 영어 절 하나를 한국어 한 문장으로 기계적으로 쪼개지 않는다. 쪼갤 때는 원문의 연결 관계(but, 대시, 관계절, 인과)가 살아 있는지 확인한다.
+2. 한 문단 안에서는 화제(주어)를 가능한 한 유지한다. 주어가 자주 바뀌거나 같은 이름이 반복되면 새 이야기로 넘어간 것처럼 읽힌다.
+3. 원문에서 곁가지(관계절·삽입구·대시 삽입)인 정보는 번역에서도 수식어로 둔다. 독립 문장으로 올리면 무게 중심이 바뀐다.
+4. 원문에 숨은 논리 고리(had been → again 같은 인과)는 연결어미(~니, ~지만)로 드러낸다. 이유·설명 문장이 엉뚱한 문장에 걸리지 않게 한다.
+5. 원문이 일부러 짧게 끊은 대비 문장은 그 리듬을 그대로 둔다.`
+
+/** The Claude Code binary this app uses: the one in the SDK's platform package, at the SDK's own version. Named here
+ *  so that which binary runs is the app's decision, not a search of the machine. */
+export function claudeBinary(): string {
+  const sdk = createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")
+  const platform = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`
+  const path = join(dirname(createRequire(sdk).resolve(`${platform}/package.json`)), "claude")
+  if (!existsSync(path)) throw new Error(`no Claude Code binary at ${path}`)
+  return path
+}
+
+/** The environment without what a Claude Code session hands its children. Started from inside one (a terminal in
+ *  Octave, Claude Code's own shell), the server would otherwise pass on that session's id, its sockets and its effort.
+ *  CLAUDE_CODE_USE_* stay: they choose the person's cloud provider. CLAUDE_CONFIG_DIR stays: it says where the login is. */
+export const ownEnv = (env: NodeJS.ProcessEnv): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(env).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined &&
+        !(entry[0] === "CLAUDECODE" || entry[0] === "CLAUDE_PID" || entry[0] === "CLAUDE_EFFORT" || entry[0] === "CLAUDE_AGENT_SDK_VERSION" || (entry[0].startsWith("CLAUDE_CODE_") && !entry[0].startsWith("CLAUDE_CODE_USE_"))),
+    ),
+  )
+
+/** What the translator sends, fed to query() as streaming input: the session stays open between turns. */
+function inbox() {
+  const queue: SDKUserMessage[] = []
+  let wake: (() => void) | null = null
+  let closed = false
+  return {
+    push(message: SDKUserMessage) {
+      queue.push(message)
+      wake?.()
+    },
+    close() {
+      closed = true
+      wake?.()
+    },
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        const next = queue.shift()
+        if (next) {
+          yield next
+          continue
+        }
+        if (closed) return
+        await new Promise<void>((resolve) => { wake = resolve })
+        wake = null
+      }
+    },
+  }
+}
+
+export interface SessionConfig {
+  /** Claude's working folder; made if it is not there. Its path names where Claude Code keeps the conversation's file. */
+  cwd: string
+  book: BookReader
+  model?: string
+  effort?: Effort
+  /** A session id to go on with; none starts a new one. */
+  resume?: string
+  /** Asked before a tool that is not a read is used. Without it, such a tool is refused. */
+  ask?: CanUseTool
+}
+
+export function sessionOptions({ cwd, book, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask }: SessionConfig): Options {
+  return {
+    pathToClaudeCodeExecutable: claudeBinary(),
+    cwd,
+    resume,
+    model, // explicit: the CLI's default model is the terminal's choice
+    effort,
+    thinking: { type: "adaptive", display: "summarized" }, // the default display sends empty thinking blocks
+    systemPrompt: SYSTEM_PROMPT, // a string replaces Claude Code's coding prompt
+    settingSources: [], // the person's ~/.claude (CLAUDE.md, hooks, MCP servers) stays out
+    // what settingSources does not reach (measured by the prototype, 2.1.302): the person's claude.ai connectors,
+    // their skills, and auto memory
+    strictMcpConfig: true, // only the servers given here
+    skills: [],
+    settings: { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true },
+    tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened
+    mcpServers: { fitz: fitzServer({ book }) },
+    allowedTools: READ_TOOLS, // reading never asks
+    permissionMode: "default", // not bypass: anything that is not a read is asked about
+    canUseTool: async (toolName, input, options) => (ask ? ask(toolName, input, options) : { behavior: "deny", message: `${toolName} is not available in this conversation.` }),
+    includePartialMessages: true, // text as it is written
+    extraArgs: { "replay-user-messages": null }, // the echo of what was sent, with its uuid: off by default
+    // env replaces the whole environment; the state events say when the session is idle or running
+    env: { ...ownEnv(process.env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+    stderr: (data) => process.stderr.write(`[claude] ${data}`),
+  }
+}
+
+export type Session = ReturnType<typeof openSession>
+
+/** One conversation's Claude Code: started with the first message, kept open between turns. `sdk` is the SDK's query,
+ *  or a stand-in that replays a recording (tests). */
+export function openSession(config: SessionConfig, sdk: { query: typeof query } = { query }) {
+  mkdirSync(config.cwd, { recursive: true })
+  const input = inbox()
+  const q = sdk.query({ prompt: input, options: sessionOptions(config) })
+  return {
+    /** Everything Claude Code says, as the SDK gives it. */
+    messages: q as AsyncIterable<SDKMessage>,
+    /** Send what the translator wrote. Returns the message's uuid: Claude Code echoes it back with the same one. */
+    send(text: string): string {
+      const uuid = randomUUID()
+      input.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, uuid } as SDKUserMessage)
+      return uuid
+    },
+    /** Stop the turn. The session stays. */
+    interrupt: () => q.interrupt(),
+    /** End the session. return(), not close(): it resolves once Claude Code has exited, and on its way out Claude Code
+     *  still writes to the conversation's file, so whatever follows must wait for this. */
+    async close(): Promise<void> {
+      input.close()
+      await q.return(undefined)
+    },
+  }
+}
