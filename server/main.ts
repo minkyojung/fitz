@@ -12,6 +12,9 @@ import { z } from "zod"
 
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { ServerConfig, ToServer, type ToShell } from "../shared/shellChannel.ts"
+import { createAgentHost } from "./agent/host.ts"
+import { openRecords } from "./agent/records.ts"
+import { stubSessions } from "./agent/stub-session.ts"
 import { openBook } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { createBookServer } from "./http.ts"
@@ -42,7 +45,10 @@ async function start(config: ServerConfig, listening: (port: number) => void): P
   }
   const bootId = randomUUID()
   const server = createBookServer({ book, writer, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
-  const live = attachLive(server, { writer, token: config.token, bootId })
+  const records = openRecords(config.dbPath)
+  // the conversations with Claude; in tests, a recording answers and no Claude Code is started
+  const host = createAgentHost({ book, records, agentDir: config.agentDir, ...(config.claudeRecording ? { openSession: stubSessions(config.claudeRecording, { pace: 2 }).open } : {}) })
+  const live = attachLive(server, { writer, host, token: config.token, bootId })
   server.on("error", (e) => die(`could not listen on 127.0.0.1:${config.port}: ${e.message}`))
   server.listen(config.port, "127.0.0.1", () => listening((server.address() as AddressInfo).port))
 
@@ -51,12 +57,16 @@ async function start(config: ServerConfig, listening: (port: number) => void): P
     if (stopping) return
     stopping = true
     live.close()
-    server.close(() => {
-      book.close()
-      writer.close()
-      process.exit(0)
+    // each Claude Code is ended and waited for: on its way out it still writes to its conversation's file
+    void host.close().catch((e) => console.error("ending Claude Code failed:", e)).finally(() => {
+      server.close(() => {
+        records.close()
+        book.close()
+        writer.close()
+        process.exit(0)
+      })
+      server.closeAllConnections()
     })
-    server.closeAllConnections()
     setTimeout(() => process.exit(0), GRACE_MS).unref()
   }
 }

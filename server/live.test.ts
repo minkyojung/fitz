@@ -9,12 +9,16 @@ import { after, before, describe, test } from "node:test"
 
 import { WebSocket } from "ws"
 
-import { ServerMessage } from "../shared/live-protocol.ts"
+import { applyMessage, foldAll, type Conversation } from "../shared/fold.ts"
+import { ServerMessage, type ClientMessage } from "../shared/live-protocol.ts"
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
+import { createAgentHost, type AgentHost } from "./agent/host.ts"
+import { openRecords, type Records } from "./agent/records.ts"
+import { recording, stubSessions } from "./agent/stub-session.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
 const TOKEN = "l".repeat(48)
@@ -26,6 +30,8 @@ describe("the live channel", () => {
   let writer: Writer
   let server: Server
   let live: ReturnType<typeof attachLive>
+  let records: Records
+  let host: AgentHost
   let port: number
   const sockets: WebSocket[] = []
 
@@ -63,7 +69,10 @@ describe("the live channel", () => {
     book = openBook(path)
     writer = openWriter(path)
     server = createBookServer({ book, writer, pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
-    live = attachLive(server, { writer, token: TOKEN, bootId: BOOT })
+    records = openRecords(path)
+    // Claude Code is a recording here, played a message every 2 ms so that a turn takes a while
+    host = createAgentHost({ book, records, agentDir: join(dir, "agent"), openSession: stubSessions("talk", { pace: 2 }).open })
+    live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
   })
@@ -71,6 +80,8 @@ describe("the live channel", () => {
     for (const ws of sockets) ws.terminate()
     live?.close()
     await new Promise((done) => server?.close(done))
+    await host?.close()
+    records?.close()
     book?.close()
     writer?.close()
     if (dir) rmSync(dir, { recursive: true, force: true })
@@ -129,6 +140,68 @@ describe("the live channel", () => {
     ws.send(JSON.stringify({ type: "dropEverything" }))
     assert.equal((await next()).type, "error")
     assert.equal(ws.readyState, WebSocket.OPEN)
+  })
+
+  const firstTurn = () => { const all = recording("talk"); return all.slice(0, all.findIndex((m) => m.type === "result") + 1) }
+  const tell = (ws: WebSocket, message: ClientMessage) => ws.send(JSON.stringify(message))
+  /** Fold what a page would: the conversation's snapshot, then each message for it after that. */
+  const follow = (convId: string, heard: ServerMessage[]) => {
+    let state: Conversation | null = null
+    for (const m of heard) {
+      if (m.type === "snapshot" && m.convId === convId) state = m.state
+      else if (m.type === "message" && m.convId === convId && state) state = applyMessage(state, m.message)
+    }
+    return state
+  }
+  const until = async (done: () => boolean, what: string) => {
+    for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 10))
+    assert.ok(done(), what)
+  }
+
+  test("a conversation is begun, spoken in and followed over the channel", async () => {
+    const page = connect()
+    await page.next()
+    tell(page.ws, { type: "start", convId: "conv-a" })
+    const begun = await page.next()
+    assert.deepEqual(begun.type === "snapshot" && { convId: begun.convId, items: begun.state.items, working: begun.working }, { convId: "conv-a", items: [], working: false })
+    tell(page.ws, { type: "send", convId: "conv-a", text: "첫 장을 읽어 줘." })
+    await until(() => follow("conv-a", page.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives")
+    assert.deepEqual(follow("conv-a", page.heard), foldAll(firstTurn()))
+    assert.deepEqual(follow("conv-a", page.heard), host.open("conv-a")?.state, "the page ends where the server is")
+  })
+
+  test("a page that opens the conversation in the middle of a turn ends where the server is", async () => {
+    const first = connect()
+    await first.next()
+    tell(first.ws, { type: "start", convId: "conv-b" })
+    tell(first.ws, { type: "send", convId: "conv-b", text: "첫 장을 읽어 줘." })
+    await until(() => first.heard.filter((m) => m.type === "message").length > 40, "the turn is under way")
+    const late = connect()
+    await late.next()
+    tell(late.ws, { type: "open", convId: "conv-b" })
+    await until(() => follow("conv-b", late.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives at the late page")
+    const snapshot = late.heard.find((m) => m.type === "snapshot")
+    assert.ok(snapshot?.type === "snapshot" && snapshot.working && snapshot.state.items.length > 0, "it was given the conversation as it stood, mid-turn")
+    assert.deepEqual(follow("conv-b", late.heard), host.open("conv-b")?.state)
+    assert.deepEqual(follow("conv-b", late.heard), follow("conv-b", first.heard))
+  })
+
+  test("stop reaches Claude Code; a conversation that is not there, or words that are not a message, get an error", async () => {
+    const page = connect()
+    await page.next()
+    tell(page.ws, { type: "open", convId: "nobody" })
+    const none = await page.next()
+    assert.deepEqual(none.type === "error" && none.convId, "nobody")
+    tell(page.ws, { type: "send", convId: "nobody", text: "여보세요" })
+    assert.equal((await page.next()).type, "error")
+    page.ws.send(JSON.stringify({ type: "send", convId: "conv-a", text: "" }))
+    assert.equal((await page.next()).type, "error")
+    page.ws.send(JSON.stringify({ type: "send", convId: "conv-a", text: "x".repeat(20_001) }))
+    assert.equal((await page.next()).type, "error")
+    tell(page.ws, { type: "stop", convId: "conv-a" })
+    tell(page.ws, { type: "stop", convId: "nobody" })
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(page.ws.readyState, WebSocket.OPEN)
   })
 
   test("closing the channel ends its connections", async () => {

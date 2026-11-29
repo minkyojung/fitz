@@ -98,6 +98,31 @@ describe("the server as a process", () => {
     await within(2000, "the connection's end", closed)
   })
 
+  test("a conversation runs through the process: begun and spoken in over the channel, its end kept in the book", async () => {
+    const { child, exited } = run()
+    // a recording answers: no Claude Code is started
+    child.send({ start: config({ claudeRecording: "talk" }) })
+    const port = await ready(child)
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    const heard: { type: string; convId?: string; message?: { type?: string } }[] = []
+    ws.on("message", (data) => heard.push(JSON.parse(String(data))))
+    await new Promise((done) => ws.once("open", done))
+    ws.send(JSON.stringify({ type: "start", convId: "conv-main" }))
+    ws.send(JSON.stringify({ type: "send", convId: "conv-main", text: "첫 장을 읽어 줘." }))
+    await within(10_000, "the turn's end", (async () => { while (!heard.some((m) => m.type === "message" && m.message?.type === "result")) await new Promise((r) => setTimeout(r, 20)) })())
+    assert.equal(heard.find((m) => m.type === "snapshot")?.convId, "conv-main")
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit with a conversation open", exited), 0)
+    const db = new DatabaseSync(COPY, { readOnly: true })
+    try {
+      const conversation = db.prepare("SELECT session_id FROM agent_conversation WHERE id = 'conv-main'").get()
+      assert.match(String(conversation?.session_id), /^[0-9a-f-]{36}$/)
+      assert.equal(Number(db.prepare("SELECT count(*) n FROM agent_turn WHERE session_id = ?").get(String(conversation?.session_id))?.n), 1)
+    } finally {
+      db.close()
+    }
+  })
+
   test("each start has a boot id of its own", async () => {
     const ids: string[] = []
     for (let i = 0; i < 2; i++) {

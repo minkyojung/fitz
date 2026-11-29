@@ -19,6 +19,8 @@ export const ServerConfig = z.strictObject({
   agentDir: z.string().min(1),
   /** Where copies of the conversation files are kept, against Claude Code's own 30-day sweep. */
   sessionsDir: z.string().min(1),
+  /** Tests only: Claude Code is not started; a recording of that name (server/agent/fixtures) answers instead. */
+  claudeRecording: z.string().optional(),
   /** The built page (app/dist). */
   clientDir: z.string().min(1),
 })

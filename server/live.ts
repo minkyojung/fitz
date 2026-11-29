@@ -1,12 +1,15 @@
-// The live channel: one WebSocket per page at /live, for what the server has to say unasked — for now, that the book
-// changed. It is let in as an HTTP request is: this server's address, its own page's origin, this launch's token.
+// The live channel: one WebSocket per page at /live. It carries what the server has to say unasked — that the book
+// changed, and the conversations with Claude as they go — and what the page says to Claude. It is let in as an HTTP
+// request is: this server's address, its own page's origin, this launch's token. Every message from the page is
+// checked against the protocol; what does not fit is answered with an error and changes nothing.
 import type { IncomingMessage, Server } from "node:http"
 import type { Duplex } from "node:stream"
 
 import { WebSocket, WebSocketServer } from "ws"
 
-import type { ServerMessage } from "../shared/live-protocol.ts"
+import { ClientMessage, type ServerMessage } from "../shared/live-protocol.ts"
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
+import type { AgentHost } from "./agent/host.ts"
 import type { Writer } from "./commands.ts"
 import { holdsToken, strangerTo } from "./http.ts"
 
@@ -15,7 +18,7 @@ const MAX_MESSAGE = 256 * 1024
 /** A connection that does not answer a ping within this is gone, and is dropped. */
 const BEAT_MS = 30_000
 
-export function attachLive(server: Server, o: { writer: Writer; token: string; bootId: string }) {
+export function attachLive(server: Server, o: { writer: Writer; host: AgentHost; token: string; bootId: string }) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE })
   const say = (ws: WebSocket, message: ServerMessage) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message))
@@ -37,13 +40,36 @@ export function attachLive(server: Server, o: { writer: Writer; token: string; b
     answered.add(ws)
     ws.on("pong", () => answered.add(ws))
     ws.on("error", (e) => console.error("a live connection failed:", e.message))
-    // nothing is taken from the page on this channel yet (the conversation with Claude will be)
-    ws.on("message", () => say(ws, { type: "error", message: "this channel takes no messages yet" }))
+    ws.on("message", (data) => {
+      let parsed
+      try {
+        parsed = ClientMessage.safeParse(JSON.parse(String(data)))
+      } catch {
+        parsed = null
+      }
+      if (!parsed?.success) return say(ws, { type: "error", message: "that is not a message this channel takes" })
+      const said = parsed.data
+      try {
+        if (said.type === "start") return say(ws, { type: "snapshot", ...o.host.start(said.convId) })
+        if (said.type === "open") {
+          const snapshot = o.host.open(said.convId)
+          return say(ws, snapshot ? { type: "snapshot", ...snapshot } : { type: "error", convId: said.convId, message: `no conversation ${said.convId}` })
+        }
+        if (said.type === "send") return o.host.send(said.convId, said.text)
+        if (said.type === "stop") return void o.host.stop(said.convId).catch((e: Error) => say(ws, { type: "error", convId: said.convId, message: e.message }))
+      } catch (e) {
+        say(ws, { type: "error", convId: said.convId, message: e instanceof Error ? e.message : String(e) })
+      }
+    })
     say(ws, { type: "hello", protocol: PROTOCOL_VERSION, bootId: o.bootId })
   })
 
   const unwatch = o.writer.watch((change) => {
     for (const ws of sockets.clients) say(ws, { type: "changed", change })
+  })
+  // one person, one book: every window hears every conversation, and folds the ones it shows
+  const unhear = o.host.watch((event) => {
+    for (const ws of sockets.clients) say(ws, event)
   })
   const beat = setInterval(() => {
     for (const ws of sockets.clients) {
@@ -61,6 +87,7 @@ export function attachLive(server: Server, o: { writer: Writer; token: string; b
     /** End every connection and say no more. */
     close(): void {
       unwatch()
+      unhear()
       clearInterval(beat)
       for (const ws of sockets.clients) ws.terminate()
       sockets.close()
