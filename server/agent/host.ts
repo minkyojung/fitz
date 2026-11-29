@@ -142,7 +142,11 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       try {
         if (!sessionId) return
         store.restore(sessionId)
-        const read = foldStored(await store.read(sessionId), records.turns(sessionId))
+        const messages = await store.read(sessionId)
+        // a conversation has a session id only once something was said in it, and then its file holds that: nothing
+        // read means the file is not there (the SDK gives an empty list for one, not an error — measured, 0.3.332)
+        if (!messages.length) throw new Error("Claude Code has no file for it")
+        const read = foldStored(messages, records.turns(sessionId))
         held.state = { ...read, sessionId, model }
         held.read = true
       } catch (e) {

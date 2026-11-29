@@ -203,7 +203,13 @@ describe("the host of the conversations", () => {
     assert.ok(empty.state.sessionId)
     const error = heard.find((e) => e.type === "error")
     assert.ok(error?.type === "error" && error.convId === "conv-8" && /could not be read back: the file is gone/.test(error.message))
+    // a file that is not there reads as nothing at all, which is not an empty conversation
     store.lose(null)
+    const read = store.read
+    store.read = async () => []
+    assert.deepEqual((await host.open("conv-8"))!.state.items, [])
+    assert.ok(heard.some((e) => e.type === "error" && /Claude Code has no file for it/.test(e.message)))
+    store.read = read
     assert.ok((await host.open("conv-8"))!.state.items.length > 0)
     await host.close()
   })
