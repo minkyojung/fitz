@@ -291,6 +291,44 @@ describe("writing to a book", () => {
     assert.deepEqual(update({ id: 3, status: "draft" }).drafts, { source: null, target: null })
   })
 
+  test("every change that was made is announced once it is committed: who, what, which paragraphs", async () => {
+    const { update, writer, sql } = await fixture()
+    const heard: unknown[] = []
+    const stop = writer.watch((change) => {
+      // by the time it is announced, another connection sees it
+      heard.push({ ...change, committed: Number(sql.prepare("SELECT count(*) n FROM ops WHERE undone = 0").get()?.n) })
+    })
+    update({ id: 3, status: "draft" })
+    update({ id: 4, status: "draft" }, CLAUDE)
+    writer.undo()
+    writer.redo()
+    assert.deepEqual(heard, [
+      { opId: 1, name: "updateSegment", segmentIds: [3], kind: "do", actor: "translator", committed: 1 },
+      { opId: 2, name: "updateSegment", segmentIds: [4], kind: "do", actor: "agent", committed: 2 },
+      { opId: 1, name: "updateSegment", segmentIds: [3], kind: "undo", actor: "translator", committed: 1 },
+      { opId: 1, name: "updateSegment", segmentIds: [3], kind: "redo", actor: "translator", committed: 2 },
+    ])
+    // what changed nothing, or was refused, is not announced; nor is a draft
+    update({ id: 3, status: "draft" })
+    assert.throws(() => update({ id: 3, status: "done" }))
+    assert.equal(writer.undo(CLAUDE)?.id, 2)
+    writer.saveDraft(3, "target", doc("치던 글"), 3)
+    assert.equal(heard.length, 5)
+    stop()
+    update({ id: 1, verified: true })
+    assert.equal(heard.length, 5, "one that stopped watching hears nothing more")
+  })
+
+  test("a watcher that throws does not undo the change, nor silence the others", async () => {
+    const { update, writer, row } = await fixture()
+    const heard: number[] = []
+    writer.watch(() => { throw new Error("a watcher broke") })
+    writer.watch((change) => heard.push(change.opId))
+    assert.equal(update({ id: 3, status: "draft" }).status, "draft")
+    assert.equal(row(3).status, "draft")
+    assert.deepEqual(heard, [1])
+  })
+
   test("a book that is not at this app's version is not written to", async () => {
     for (const version of [0, LATEST + 1]) {
       const path = join(dir, `other-v${version}.db`)

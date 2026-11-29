@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { z } from "zod"
 
+import type { BookChange } from "../shared/live-protocol.ts"
 import { Doc, SEGMENT_KINDS, SEGMENT_STATUSES, type Change, type Side } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
 import { type Command, type Done, type Row, docText, segmentOut, sent, textDoc } from "./command-kit.ts"
@@ -145,6 +146,19 @@ export function openWriter(path: string) {
       if (!command) throw new RequestError(404, `unknown command ${name}`)
       return command(db, params)
     }
+    // Whoever follows the book hears of every change once it is committed. Every change goes through execute, undo or
+    // redo, so none is missed. A watcher that fails undoes nothing and silences nobody.
+    const watchers = new Set<(change: BookChange) => void>()
+    const announce = (change: BookChange) => {
+      revision++
+      for (const heard of watchers) {
+        try {
+          heard(change)
+        } catch (e) {
+          console.error("a watcher of the book failed:", e)
+        }
+      }
+    }
     const touch = () => db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_edit_at', datetime('now'))").run()
 
     /** Refuse (409, saying who changed what) if a change logged after `row`, still standing, touched something `row` touched. */
@@ -169,7 +183,7 @@ export function openWriter(path: string) {
         touch()
         return summary(row)
       })
-      if (change) revision++
+      if (change) announce({ opId: change.id, name: change.name, segmentIds: change.segmentIds, kind: to === 1 ? "undo" : "redo", actor: change.actor })
       return change
     }
 
@@ -177,19 +191,19 @@ export function openWriter(path: string) {
       /** Run a command as a new change by `by`: log it, end that writer's redo, mark the book edited. Returns the command's result. */
       execute(name: string, params: unknown, by: By = TRANSLATOR): unknown {
         if (by.actor !== "translator" && by.actor !== "agent") throw new Error(`a change is the translator's or the agent's, not ${String(by.actor)}`)
-        let changed = false
+        let change: BookChange | null = null
         const result = inTransaction(() => {
           const done = run(name, params)
           if ("unchanged" in done) return done.result
           // a new change ends only its own writer's redo — and never removes a row from before this app
           db.prepare("DELETE FROM ops WHERE undone = 1 AND actor = ? AND id > ?").run(by.actor, floor)
-          db.prepare("INSERT INTO ops(name, params, inverse_name, inverse_params, segment_ids, actor, tool_use_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          const logged = db.prepare("INSERT INTO ops(name, params, inverse_name, inverse_params, segment_ids, actor, tool_use_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
             .run(name, JSON.stringify(done.forward), done.inverse.name, JSON.stringify(done.inverse.params), JSON.stringify(done.segmentIds), by.actor, by.toolUseId ?? null)
           touch()
-          changed = true
+          change = { opId: Number(logged.lastInsertRowid), name, segmentIds: done.segmentIds, kind: "do", actor: by.actor }
           return done.result
         })
-        if (changed) revision++
+        if (change) announce(change)
         return result
       },
       /** Take back `by`'s last change still standing. null when there is none. */
@@ -204,6 +218,11 @@ export function openWriter(path: string) {
       },
       dropDraft(segmentId: number, side: Side): void {
         db.prepare("DELETE FROM draft WHERE segment_id = ? AND side = ?").run(segmentId, side)
+      },
+      /** Hear of every change from now on. Returns what stops the hearing. */
+      watch(heard: (change: BookChange) => void): () => void {
+        watchers.add(heard)
+        return () => watchers.delete(heard)
       },
       /** How many changes this writer has made since it was opened: do, undo and redo each count. */
       revision: (): number => revision,
