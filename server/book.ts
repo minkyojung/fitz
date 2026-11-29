@@ -77,6 +77,24 @@ export function readSegments(db: DatabaseSync, by: "chapter" | "one", key: numbe
   return q.rows[by].all(key).map((r) => toSegment(r, boxes.get(r.id) ?? []))
 }
 
+/** A glossary entry as the database holds it (data contract §2): the term, its agreed Korean form, other accepted
+ *  forms separated by commas, its kind. Not sent to the page yet, so not in the protocol. */
+const GlossaryRow = z.strictObject({
+  term: z.string(),
+  translation: z.string(),
+  aliases: z.string().nullable(),
+  kind: z.enum(["person", "place", "org", "work", "other"]),
+})
+export type GlossaryRow = z.infer<typeof GlossaryRow>
+
+/** A paragraph a search found: where it is, and the text it was found in. */
+export interface Found {
+  id: number
+  chapterId: number
+  chapterTitle: string
+  text: string
+}
+
 export type BookReader = ReturnType<typeof openBook>
 
 export function openBook(path: string) {
@@ -106,6 +124,12 @@ export function openBook(path: string) {
     )
     const chapterExists = db.prepare("SELECT 1 FROM chapter WHERE id = ? AND book_id = ?")
     const pageRows = db.prepare("SELECT page_no, pdf_index, image_path FROM page WHERE book_id = ? ORDER BY pdf_index")
+    const glossaryRows = db.prepare("SELECT term, translation, aliases, kind FROM glossary WHERE book_id = ? ORDER BY term COLLATE NOCASE")
+    // instr: the exact text, case and all. The column is chosen here, never from what was asked.
+    const search = {
+      source: db.prepare("SELECT s.id, s.chapter_id, c.title, s.source_text AS text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND instr(s.source_text, ?) > 0 ORDER BY c.idx, s.idx"),
+      target: db.prepare("SELECT s.id, s.chapter_id, c.title, s.target_text AS text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND instr(s.target_text, ?) > 0 ORDER BY c.idx, s.idx"),
+    }
 
     return {
       getBook(): Book {
@@ -148,6 +172,16 @@ export function openBook(path: string) {
         return pageRows.all(bookId).map((r) =>
           checked(Page, `page ${r.page_no}`, () => ({ pageNo: r.page_no, pdfIndex: r.pdf_index, image: `/pages/${encodeURIComponent(basename(String(r.image_path)))}` })),
         )
+      },
+
+      /** The book's glossary, by term. */
+      listGlossary(): GlossaryRow[] {
+        return glossaryRows.all(bookId).map((r) => checked(GlossaryRow, `glossary entry ${String(r.term)}`, () => ({ ...r })))
+      },
+
+      /** The paragraphs whose source (or translation) holds `text` exactly, in book order. */
+      searchText(text: string, side: "source" | "target"): Found[] {
+        return search[side].all(bookId, text).map((r) => ({ id: Number(r.id), chapterId: Number(r.chapter_id), chapterTitle: String(r.title), text: String(r.text) }))
       },
 
       close(): void {

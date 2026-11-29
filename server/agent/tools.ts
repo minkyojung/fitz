@@ -4,6 +4,7 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 
+import { acceptedForms } from "../../shared/glossary-rule.ts"
 import type { Segment } from "../../shared/protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
@@ -12,7 +13,7 @@ import type { Writer } from "../commands.ts"
  *  is moved to a file Claude cannot open here, so a long read stops and says how to go on. */
 export const READ_BUDGET = 20_000
 
-export const READ_TOOL_NAMES = ["book", "read"] as const
+export const READ_TOOL_NAMES = ["book", "read", "glossary", "search"] as const
 /** The names as Claude Code knows them. */
 export const READ_TOOLS = READ_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
 
@@ -61,6 +62,45 @@ export function readParagraphs(book: BookReader, { ids, chapterId, around, from 
     used += size
   }
   return { segments }
+}
+
+/** The glossary: each term with its agreed Korean form ("" when not decided yet) and the other accepted forms. */
+export function glossaryEntries(book: BookReader) {
+  return {
+    entries: book.listGlossary().map((entry) => ({
+      term: entry.term,
+      translation: entry.translation.trim(),
+      // the accepted forms but the agreed one: the aliases, read as the checks read them
+      aliases: acceptedForms({ ...entry, translation: "" }),
+      kind: entry.kind,
+    })),
+  }
+}
+
+/** The most paragraphs one search gives: a common word is in most of the book, and a result past Claude Code's limit
+ *  is moved where Claude cannot read it. The total says how many there were. */
+export const SEARCH_LIMIT = 50
+/** Characters of the paragraph on each side of what was found. */
+const AROUND = 40
+
+const SearchArgs = z.strictObject({
+  query: z.string().max(500).refine((query) => query.trim() !== "", "give some text to look for"),
+  side: z.enum(["source", "target"]).optional(),
+})
+
+/** Where the exact text is: in the English source, or with side "target" in the translation. Book order. */
+export function searchBook(book: BookReader, args: { query: string; side?: "source" | "target" }) {
+  const parsed = SearchArgs.safeParse(args)
+  if (!parsed.success) throw new RequestError(400, `search: ${z.prettifyError(parsed.error)}`)
+  const { query, side = "source" } = parsed.data
+  const found = book.searchText(query, side)
+  return {
+    matches: found.slice(0, SEARCH_LIMIT).map((f) => {
+      const at = f.text.indexOf(query)
+      return { id: f.id, chapterId: f.chapterId, chapterTitle: f.chapterTitle, count: f.text.split(query).length - 1, snippet: f.text.slice(Math.max(0, at - AROUND), at + query.length + AROUND) }
+    }),
+    total: found.length,
+  }
 }
 
 // --- writes: Claude's door. Each is the agent's change, under the id of the tool call that made it, and each is put
@@ -167,6 +207,25 @@ export function fitzServer({ book, writer }: { book: BookReader; writer: Writer 
           from: z.number().int().min(0).optional().describe("With chapterId: start at this paragraph idx (as given in `next`)"),
         },
         (args) => answer(() => readParagraphs(book, args))(),
+        READ_ONLY,
+      ),
+      tool(
+        "glossary",
+        "The book's glossary: each English term with its agreed Korean form (`translation`), the other accepted forms (`aliases`), and its kind. " +
+          "Write a term in its agreed form; an empty translation means the form is not decided yet.",
+        {},
+        answer(() => glossaryEntries(book)),
+        READ_ONLY,
+      ),
+      tool(
+        "search",
+        "Find the paragraphs whose English source — or, with side \"target\", whose Korean translation — holds the exact text (case counts). " +
+          `Gives each paragraph's id and chapter, how many times the text is in it, and the words around the first. At most ${SEARCH_LIMIT} paragraphs, in book order; \`total\` says how many there are.`,
+        {
+          query: z.string().min(1).max(500).describe("The exact text to find"),
+          side: z.enum(["source", "target"]).optional().describe("source (the default): the English; target: the translation so far"),
+        },
+        (args) => answer(() => searchBook(book, args))(),
         READ_ONLY,
       ),
       tool(

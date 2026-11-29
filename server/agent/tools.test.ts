@@ -10,7 +10,7 @@ import { RequestError, openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { bookCopy } from "../testing.ts"
 import { fixtureBook } from "./fixture-book.ts"
-import { READ_BUDGET, bookOverview, previewWrite, readParagraphs, setTranslation } from "./tools.ts"
+import { READ_BUDGET, SEARCH_LIMIT, bookOverview, glossaryEntries, previewWrite, readParagraphs, searchBook, setTranslation } from "./tools.ts"
 
 describe("what Claude reads of the book", () => {
   let dir: string
@@ -88,8 +88,70 @@ describe("what Claude reads of the book", () => {
     assert.throws(() => readParagraphs(book, { chapterId: 999_999_999 }), refused(404))
   })
 
+  test("glossary gives every entry: the term, its agreed form, the other accepted forms, its kind", () => {
+    const { entries } = glossaryEntries(book)
+    const rows = sql.prepare("SELECT term, translation, aliases, kind FROM glossary ORDER BY term COLLATE NOCASE").all()
+    assert.ok(rows.length > 10, "the copy has a glossary")
+    assert.deepEqual(entries.map((e) => e.term), rows.map((r) => r.term), "every entry, by term")
+    for (const [i, r] of rows.entries()) {
+      const aliases = String(r.aliases ?? "").split(",").map((a) => a.trim()).filter(Boolean)
+      assert.deepEqual(entries[i], { term: r.term, translation: String(r.translation).trim(), aliases, kind: r.kind })
+    }
+    assert.ok(entries.some((e) => e.aliases.length > 1), "an entry with several aliases has them each")
+  })
+
+  test("search finds the exact text in the source or the translation, in book order, with how often and where", () => {
+    const sourceText = (id: number) => String(sql.prepare("SELECT source_text FROM segment WHERE id = ?").get(id)?.source_text)
+    // a glossary term the copy has a few times, chosen from the copy rather than written here
+    const hits = (text: string) => Number(sql.prepare("SELECT count(*) n FROM segment WHERE instr(source_text, ?) > 0").get(text)?.n)
+    const word = String(sql.prepare("SELECT term FROM glossary ORDER BY term").all().map((r) => r.term).find((t) => hits(String(t)) > 2 && hits(String(t)) < SEARCH_LIMIT && hits(String(t).toLowerCase()) !== hits(String(t))))
+    const expected = sql.prepare("SELECT s.id FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE instr(s.source_text, ?) > 0 ORDER BY c.idx, s.idx").all(word).map((r) => r.id)
+    assert.ok(expected.length > 2 && expected.length < SEARCH_LIMIT, "a word the copy has a few times")
+    const found = searchBook(book, { query: word })
+    assert.equal(found.total, expected.length)
+    assert.deepEqual(found.matches.map((m) => m.id), expected)
+    for (const m of found.matches) {
+      const text = sourceText(m.id)
+      assert.equal(m.count, text.split(word).length - 1)
+      assert.ok(m.snippet.includes(word) && text.includes(m.snippet), "a piece of the paragraph around the first one")
+      assert.ok(m.snippet.length <= word.length + 80)
+      assert.equal(m.chapterTitle, book.listChapters().find((c) => c.id === m.chapterId)?.title)
+    }
+    // exact: case counts (the word was chosen so that its lower case is found a different number of times)
+    assert.equal(searchBook(book, { query: word.toLowerCase() }).total, hits(word.toLowerCase()))
+    // the translation, when asked
+    const korean = String(sql.prepare("SELECT target_text FROM segment WHERE target_text IS NOT NULL ORDER BY id LIMIT 1").get()?.target_text).slice(0, 6)
+    const inTarget = searchBook(book, { query: korean, side: "target" })
+    assert.ok(inTarget.total > 0)
+    assert.equal(inTarget.total, Number(sql.prepare("SELECT count(*) n FROM segment WHERE instr(target_text, ?) > 0").get(korean)?.n))
+    assert.deepEqual(searchBook(book, { query: korean }), { matches: [], total: 0 }, "the source is searched unless the translation is asked for")
+    assert.deepEqual(searchBook(book, { query: "zzqqxxnotthere" }), { matches: [], total: 0 })
+  })
+
+  test("a search that finds a great deal gives the first ones and says how many there are", () => {
+    const all = Number(sql.prepare("SELECT count(*) n FROM segment WHERE instr(source_text, 'the') > 0").get()?.n)
+    assert.ok(all > SEARCH_LIMIT)
+    const found = searchBook(book, { query: "the" })
+    assert.equal(found.total, all)
+    assert.equal(found.matches.length, SEARCH_LIMIT)
+    // how many times, in each paragraph: "the" is in most of them more than once
+    for (const m of found.matches) assert.equal(m.count, String(sql.prepare("SELECT source_text FROM segment WHERE id = ?").get(m.id)?.source_text).split("the").length - 1)
+    assert.ok(found.matches.some((m) => m.count > 1))
+    assert.ok(JSON.stringify(found).length < READ_BUDGET, "within what one tool result may hold")
+  })
+
+  test("search refuses what it cannot look for, saying why", () => {
+    assert.throws(() => searchBook(book, { query: "" }), refused(400))
+    assert.throws(() => searchBook(book, { query: "   " }), refused(400))
+    assert.throws(() => searchBook(book, { query: "x".repeat(501) }), refused(400))
+    assert.throws(() => searchBook(book, { query: "the", side: "both" as "source" }), refused(400))
+  })
+
   test("only text leaves: nothing Claude reads names a page image, the PDF, or where a paragraph is on the scan", () => {
-    const everything = [bookOverview(book), ...book.listChapters().map((c) => readParagraphs(book, { chapterId: c.id }))]
+    const everything = [
+      bookOverview(book), ...book.listChapters().map((c) => readParagraphs(book, { chapterId: c.id })),
+      glossaryEntries(book), searchBook(book, { query: "the" }), searchBook(book, { query: "다", side: "target" }),
+    ]
     // every field name there is, at any depth
     const keys = new Set<string>()
     const walk = (value: unknown) => {
@@ -97,7 +159,7 @@ describe("what Claude reads of the book", () => {
       if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) { keys.add(k); walk(v) }
     }
     walk(everything)
-    assert.deepEqual([...keys].sort(), ["author", "chapterId", "chapters", "from", "id", "idx", "kind", "next", "pageEnd", "pageStart", "paragraphs", "segments", "sourceText", "startPage", "status", "targetText", "title", "translated", "version"])
+    assert.deepEqual([...keys].sort(), ["aliases", "author", "chapterId", "chapterTitle", "chapters", "count", "entries", "from", "id", "idx", "kind", "matches", "next", "pageEnd", "pageStart", "paragraphs", "segments", "snippet", "sourceText", "startPage", "status", "targetText", "term", "title", "total", "translated", "translation", "version"])
     // and no value is a path to the scan or the PDF
     const text = JSON.stringify(everything)
     const pdf = String(sql.prepare("SELECT source_pdf FROM book").get()?.source_pdf)
