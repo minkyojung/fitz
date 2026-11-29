@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 
-import { applyMessage, emptyConversation, foldAll, type Conversation, type Item } from "../../shared/fold.ts"
+import { applyMessage, emptyConversation, foldAll, foldStored, type Conversation, type Item, type KeptTurn } from "../../shared/fold.ts"
 
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", name), "utf8")
 const live = (name: string): unknown[] => fixture(`${name}.jsonl`).split("\n").filter(Boolean).map((line) => JSON.parse(line))
@@ -78,6 +78,24 @@ describe("the fold", () => {
       const read = foldAll(stored(name)).items
       assert.deepEqual(read, was, name)
     }
+  })
+
+  test("read back with the turns' ends the app kept, a conversation is what it was live", () => {
+    for (const name of ["talk", "stop", "write", "refuse"]) {
+      const was = foldAll(live(name))
+      const kept: KeptTurn[] = was.items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost }] : []))
+      assert.ok(kept.length > 0, name)
+      const read = foldStored(stored(name), kept)
+      assert.deepEqual(read.items, was.items, name)
+      assert.deepEqual({ status: read.status, live: read.live }, { status: "idle", live: null }, name)
+      assert.ok(Math.abs(read.spent - was.spent) < 1e-9, `${name}: what was spent is the turns' costs together`)
+    }
+    // a turn whose end was not kept (the app was closed in the middle of it) simply has none
+    const [first] = foldAll(live("talk")).items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost }] : []))
+    const partly = foldStored(stored("talk"), [first!])
+    assert.equal(partly.items.filter((i) => i.type === "turn").length, 1)
+    assert.equal(partly.items.at(-1)?.type, "text")
+    assert.deepEqual(foldStored([], []), { ...emptyConversation })
   })
 
   test("folding changes nothing it was given, and skips what it does not know", () => {

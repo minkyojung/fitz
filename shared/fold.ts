@@ -123,3 +123,35 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
 }
 
 export const foldAll = (messages: unknown[], from: Conversation = emptyConversation): Conversation => messages.reduce(applyMessage, from)
+
+/** A turn's end as the app kept it (the book's `agent_turn`), under the message that began the turn. */
+export interface KeptTurn {
+  userUuid: string
+  reason: string
+  isError: boolean
+  ms: number | null
+  cost: number | null
+}
+
+/** A conversation read back from Claude Code's file, with the turns' ends the app kept put back where they were: each
+ *  after the last thing said in the turn its message began. The file holds no turn's end, and nothing of the stream. */
+export function foldStored(messages: unknown[], turns: KeptTurn[]): Conversation {
+  const read = foldAll(messages)
+  const kept = new Map(turns.map((turn) => [turn.userUuid, turn]))
+  const items: Item[] = []
+  let open: KeptTurn | undefined
+  const end = () => {
+    if (open) items.push({ type: "turn", userUuid: open.userUuid, reason: open.reason, isError: open.isError, ms: open.ms, cost: open.cost })
+    open = undefined
+  }
+  for (const item of read.items) {
+    // the next thing the translator said ends the turn before it
+    if (item.type === "user") {
+      end()
+      open = kept.get(item.uuid)
+    }
+    items.push(item)
+  }
+  end()
+  return { ...read, status: "idle", live: null, items, spent: turns.reduce((sum, turn) => sum + (turn.cost ?? 0), 0) }
+}
