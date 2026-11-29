@@ -73,7 +73,8 @@ const COMMANDS: Record<string, Command> = {
                           updated_at = datetime('now') WHERE id = ?`,
     ).run(
       docText(nextDoc), nextDoc === curDoc ? String(cur.source_doc) : JSON.stringify(nextDoc), nextKind, nextVerified ? 1 : 0,
-      nextTarget === curTarget ? (cur.target_doc as string | null) : JSON.stringify(nextTarget), nextTargetText, nextStatus, p.id,
+      // no translation is NULL, never the text "null": the chapter's count of translated paragraphs reads it
+      nextTarget === curTarget ? (cur.target_doc as string | null) : nextTarget === null ? null : JSON.stringify(nextTarget), nextTargetText, nextStatus, p.id,
     )
     return {
       result: segmentOut(db, p.id),

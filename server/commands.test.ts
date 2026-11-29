@@ -64,6 +64,7 @@ describe("writing to a book", () => {
     assert.equal(cleared.status, "untranslated")
     assert.equal(cleared.targetText, null)
     assert.equal(cleared.targetDoc, null)
+    assert.equal(count("SELECT count(*) FROM segment WHERE id = 3 AND target_doc IS NULL"), 1, "no translation is stored as none, not as the text 'null'")
     assert.equal(update({ id: 3, targetDoc: doc("  ") }).status, "untranslated", "blank is not a translation")
     assert.throws(() => update({ id: 3, status: "done" }), refused(400))
     writer.undo()
