@@ -9,6 +9,7 @@ import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { hello, request } from "@/data/api"
 import { useBookUndo } from "@/hooks/use-book-undo"
+import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 
 export function App() {
@@ -17,6 +18,8 @@ export function App() {
   const [changes, setChanges] = useState(0)
   const bookChanged = useCallback(() => setChanges((n) => n + 1), [])
   useBookUndo(bookChanged)
+  // another window, or Claude, changed it: the server says so
+  useLive(bookChanged)
   // hello first: a server of another protocol is asked nothing else
   const loaded = useLoad("book", async (signal) => {
     await hello(signal)
