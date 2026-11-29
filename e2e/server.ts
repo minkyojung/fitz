@@ -16,6 +16,8 @@ const CLIENT = join(ROOT, "app/dist")
 const TOKEN = "e".repeat(48)
 
 interface WorkerFixtures {
+  /** A recording that answers in place of Claude Code (server/agent/fixtures); none, and the server would start the real one. */
+  recording: string | undefined
   /** The server's address, and the address the shell would open: it carries the token once. */
   server: { origin: string; door: string; sql: DatabaseSync }
   door: string
@@ -30,7 +32,8 @@ interface TestFixtures {
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
-  server: [async ({}, use) => {
+  recording: [undefined, { option: true, scope: "worker" }],
+  server: [async ({ recording }, use) => {
     if (!existsSync(join(CLIENT, "index.html"))) throw new Error(`no built page at ${CLIENT} — build it with: pnpm --dir app build`)
     // a copy of its own, as the prototype left it: the server migrates it before serving, as it will a real book
     const dir = mkdtempSync(join(tmpdir(), "fitz-e2e-"))
@@ -39,7 +42,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     const port = await new Promise<number>((done, fail) => {
       child.once("message", (m: { ready: { port: number } }) => done(m.ready.port))
       child.once("exit", (code) => fail(new Error(`the server ended with ${code} before it was ready`)))
-      child.send({ start: { port: 0, token: TOKEN, dbPath: book.path, backupDir: book.backupDir, pagesDir: PAGES, agentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions"), clientDir: CLIENT } })
+      child.send({ start: { port: 0, token: TOKEN, dbPath: book.path, backupDir: book.backupDir, pagesDir: PAGES, agentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions"), clientDir: CLIENT, ...(recording ? { claudeRecording: recording } : {}) } })
     })
     const origin = `http://127.0.0.1:${port}`
     const sql = new DatabaseSync(book.path, { readOnly: true })

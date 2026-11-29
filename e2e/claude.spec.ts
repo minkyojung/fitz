@@ -1,0 +1,101 @@
+// The conversation with Claude in the browser. A recording answers in place of Claude Code: nothing is spent.
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+
+import type { Page } from "@playwright/test"
+
+import { expect, test } from "./server.ts"
+
+test.use({ recording: "talk" })
+
+const recorded = readFileSync(join(import.meta.dirname, "../server/agent/fixtures/talk.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
+/** The answers Claude gave in the recording, in order: the text of each finished text block. */
+const answers: string[] = recorded.filter((m) => m.type === "assistant").flatMap((m) => m.message.content).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text)
+
+async function openPanel(page: Page, door: string) {
+  await page.goto(door)
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  await page.getByRole("button", { name: "Claude" }).click()
+  const panel = page.locator("[data-claude]")
+  await expect(panel).toBeVisible()
+  return { panel, composer: panel.getByRole("textbox", { name: "Message Claude" }), items: panel.locator("[data-item]") }
+}
+
+test("a question is asked and answered: what was said, the tools Claude used, and its answer as it comes", async ({ page, door }) => {
+  const { panel, composer, items } = await openPanel(page, door)
+  await expect(items).toHaveCount(0)
+  await composer.fill("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
+  await composer.press("Enter")
+  await expect(composer).toHaveValue("")
+  await expect(panel.locator("[data-item=user]")).toHaveText("이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.")
+  // while Claude works there is a way to stop it
+  await expect(panel.getByRole("button", { name: "Stop" })).toBeVisible()
+  await expect(panel.locator("[data-item=tool]")).toHaveCount(2)
+  await expect(panel.locator("[data-item=tool]").first()).toContainText("book")
+  await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+  await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+  await expect(panel.locator("[data-live]")).toHaveCount(0)
+
+  // a second question in the same conversation
+  await composer.fill("그 단락에서 까다로운 표현 하나만.")
+  await composer.press("Enter")
+  await expect(panel.locator("[data-item=user]")).toHaveCount(2)
+  await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[1]!)
+  await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+})
+
+test("Shift+Enter makes a new line, an empty message is not sent, and Enter while Korean is being composed does not send", async ({ page, door }) => {
+  const { panel, composer, items } = await openPanel(page, door)
+  await composer.press("Enter")
+  await composer.fill("   ")
+  await composer.press("Enter")
+  await expect(items).toHaveCount(0)
+  await composer.fill("첫 줄")
+  await composer.press("Shift+Enter")
+  await page.keyboard.insertText("둘째 줄")
+  await expect(composer).toHaveValue("첫 줄\n둘째 줄")
+  await expect(items).toHaveCount(0)
+  // a syllable still being composed: Enter belongs to the input method
+  await composer.fill("")
+  const ime = await page.context().newCDPSession(page)
+  await ime.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 })
+  await ime.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 229, nativeVirtualKeyCode: 229 })
+  await page.waitForTimeout(200)
+  await expect(items).toHaveCount(0)
+  await expect(panel.locator("[data-item=user]")).toHaveCount(0)
+})
+
+test("the conversation is still there after the page is loaded again, and a page that joins mid-turn ends with the same answer", async ({ page, door, context }) => {
+  const { panel, composer } = await openPanel(page, door)
+  await composer.fill("첫 장을 읽어 줘.")
+  await composer.press("Enter")
+  await expect(panel.locator("[data-item=tool]").first()).toBeVisible()
+  // loaded again while Claude is still answering
+  await page.reload()
+  await expect(page.locator("[data-claude]")).toBeVisible()
+  await expect(page.locator("[data-claude] [data-item=text]").last()).toHaveText(answers[0]!)
+  await expect(page.locator("[data-claude] [data-item=user]")).toHaveCount(1)
+  await expect(page.locator("[data-claude]").getByRole("button", { name: "Stop" })).toHaveCount(0)
+  // another window is another conversation: this one's is not shown there
+  const other = await context.newPage()
+  const fresh = await openPanel(other, door)
+  await expect(fresh.items).toHaveCount(0)
+  await other.close()
+})
+
+test("Stop asks the server to stop the turn; ⌘L opens and closes the panel", async ({ page, door }) => {
+  const sent: string[] = []
+  page.on("websocket", (ws) => ws.on("framesent", (frame) => sent.push(String(frame.payload))))
+  const { panel, composer } = await openPanel(page, door)
+  await composer.fill("첫 장을 읽어 줘.")
+  await composer.press("Enter")
+  await panel.getByRole("button", { name: "Stop" }).click()
+  await expect.poll(() => sent.some((frame) => JSON.parse(frame).type === "stop")).toBe(true)
+  await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+  await page.locator("header").click()
+  await page.keyboard.press("ControlOrMeta+l")
+  await expect(panel).toBeHidden()
+  await page.keyboard.press("ControlOrMeta+l")
+  await expect(panel).toBeVisible()
+  await expect(panel.getByRole("textbox", { name: "Message Claude" })).toBeFocused()
+})

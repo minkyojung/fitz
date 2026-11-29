@@ -1,16 +1,23 @@
-import { useCallback, useState } from "react"
+import { AiChat02Icon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { useCallback, useEffect, useState } from "react"
 
 import { AppSidebar, type Stage } from "@/components/app-sidebar"
 import { ChapterView } from "@/components/chapter-view"
+import { ClaudePanel } from "@/components/claude-panel"
 import { LoadError } from "@/components/load-error"
 import { ReviewView } from "@/components/review-view"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { hello, request } from "@/data/api"
 import { useBookUndo } from "@/hooks/use-book-undo"
 import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
+import { cn } from "@/lib/utils"
+
+const CLAUDE_OPEN = "fitz:claude-open"
 
 export function App() {
   // The book changed (a save, an undo): everything on screen is asked for again. The server holds the book; the page
@@ -30,6 +37,20 @@ export function App() {
   const [pickedId, setPickedId] = useState<number | null>(null)
   // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
   const [arrivalPage, setArrivalPage] = useState<number | null>(null)
+  // the conversation with Claude, beside the book: open or not is the window's own, kept through a reload
+  const [claudeOpen, setClaudeOpen] = useState(() => sessionStorage.getItem(CLAUDE_OPEN) === "1")
+  const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
+  useEffect(() => sessionStorage.setItem(CLAUDE_OPEN, claudeOpen ? "1" : "0"), [claudeOpen])
+  // ⌘L from anywhere, an editor included
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "l") return
+      event.preventDefault()
+      toggleClaude()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [toggleClaude])
 
   if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
   if (loaded.status === "error") return <div className="flex min-h-svh items-center justify-center p-6"><LoadError what="The book could not be opened" error={loaded.error} retry={loaded.retry} /></div>
@@ -53,7 +74,7 @@ export function App() {
         }}
       />
       {/* in review the scan and the list scroll each on their own, within the window */}
-      <SidebarInset className={stage === "review" ? "h-svh overflow-hidden md:h-[calc(100svh-1rem)]" : undefined}>
+      <SidebarInset className={cn("min-w-0", stage === "review" && "h-svh overflow-hidden md:h-[calc(100svh-1rem)]")}>
         <header className="flex h-16 shrink-0 items-center gap-2">
           <div className="flex items-center gap-2 px-4">
             <SidebarTrigger className="-ml-1" />
@@ -72,6 +93,10 @@ export function App() {
               </BreadcrumbList>
             </Breadcrumb>
           </div>
+          <Button variant={claudeOpen ? "secondary" : "ghost"} size="sm" className="mr-4 ml-auto" aria-pressed={claudeOpen} onClick={toggleClaude}>
+            <HugeiconsIcon icon={AiChat02Icon} strokeWidth={2} />
+            Claude
+          </Button>
         </header>
         {chapter && stage === "review" ? (
           <ReviewView
@@ -93,6 +118,7 @@ export function App() {
           <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
         )}
       </SidebarInset>
+      {claudeOpen && <ClaudePanel />}
     </SidebarProvider>
   )
 }
