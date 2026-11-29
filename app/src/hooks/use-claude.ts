@@ -1,26 +1,49 @@
 import { useEffect, useState } from "react"
 
 import { applyMessage, type Conversation } from "@shared/fold.ts"
-import type { Ask } from "@shared/live-protocol.ts"
+import type { Ask, ServerMessage } from "@shared/live-protocol.ts"
 
 import { live } from "@/lib/live"
 
 const KEY = "fitz:conversation"
 /** This window's conversation: an id the page makes, kept for the window's life so that loading the page again opens
  *  the same one. Another window is another conversation. */
-function conversationId(): string {
-  const kept = sessionStorage.getItem(KEY)
-  if (kept) return kept
-  const made = crypto.randomUUID()
-  sessionStorage.setItem(KEY, made)
-  return made
+export function windowConversation(): string {
+  return sessionStorage.getItem(KEY) ?? chooseConversation(crypto.randomUUID())
+}
+/** Make another conversation this window's: one from the list, or a new id for a new one. */
+export function chooseConversation(convId: string): string {
+  sessionStorage.setItem(KEY, convId)
+  return convId
+}
+
+/** One of the conversations there are. */
+export type Listed = Extract<ServerMessage, { type: "conversations" }>["conversations"][number]
+
+/** The conversations something was said in, asked for whenever `wanted` becomes true (the list is opened). null
+ *  until the server has answered. */
+export function useConversations(wanted: boolean): Listed[] | null {
+  const [listed, setListed] = useState<Listed[] | null>(null)
+  useEffect(() => {
+    if (!wanted) return
+    const stop = live().listen({
+      onOpen: () => live().send({ type: "list" }),
+      onMessage: (message) => {
+        if (message.type === "conversations") setListed(message.conversations)
+      },
+    })
+    return () => {
+      stop()
+      setListed(null)
+    }
+  }, [wanted])
+  return listed
 }
 
 /** The conversation with Claude, followed over the live channel: the server's snapshot, then each message folded onto
  *  it as the server folds it. Whenever the channel opens — the first time, or again after a drop — the conversation is
  *  asked for anew, so what was missed is in the snapshot. */
-export function useClaude() {
-  const [convId] = useState(conversationId)
+export function useClaude(convId: string) {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   // the writes Claude is waiting to be allowed
   const [asks, setAsks] = useState<Ask[]>([])

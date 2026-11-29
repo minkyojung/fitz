@@ -1,4 +1,4 @@
-import { ArrowUp02Icon, StopIcon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowUp02Icon, Clock01Icon, StopIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Fragment, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -9,9 +9,10 @@ import type { AgentChange } from "@shared/protocol.ts"
 
 import { DiffWords } from "@/components/diff-words"
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
 import { request } from "@/data/api"
-import { useClaude } from "@/hooks/use-claude"
+import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
 import { useLoad } from "@/hooks/use-load"
 import { cn } from "@/lib/utils"
 
@@ -69,12 +70,69 @@ function ConversationItem({ item, undone }: { item: Item; /** A write whose chan
   }
 }
 
-/** The conversation with Claude: what was said, what Claude is doing, and a place to write. */
+/** When a conversation was last used, as the list says it: the server's time is UTC. */
+const usedOn = (usedAt: string) => new Date(`${usedAt.replace(" ", "T")}Z`).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+
+/** The conversations there are, to open one of them. */
+function ConversationList({ current, onPick }: { current: string; onPick: (convId: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const listed = useConversations(open)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Conversations" title="Conversations" />}>
+        <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="flex max-h-96 w-80 flex-col gap-0.5 overflow-auto p-1">
+        {listed === null ? (
+          <p className="p-2 text-xs text-muted-foreground">Loading…</p>
+        ) : listed.length === 0 ? (
+          <p className="p-2 text-xs text-muted-foreground">No conversations yet.</p>
+        ) : (
+          listed.map((conversation) => (
+            <button
+              key={conversation.id}
+              type="button"
+              data-conversation-id={conversation.id}
+              aria-current={conversation.id === current || undefined}
+              className="flex items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted aria-[current=true]:bg-muted"
+              onClick={() => {
+                setOpen(false)
+                onPick(conversation.id)
+              }}
+            >
+              <span className="min-w-0 flex-1 truncate">{conversation.title ?? "Untitled"}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{usedOn(conversation.usedAt)}</span>
+            </button>
+          ))
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** Claude, beside the book: this window's conversation, a way to begin another, and the ones from before. */
 export function ClaudePanel({ changes }: {
   /** Counts the book's changes: a new number asks again which of Claude's writes stand. */
   changes: number
 }) {
-  const { conversation, asks, error, working, send, stop, answer } = useClaude()
+  const [convId, setConvId] = useState(windowConversation)
+  return (
+    <aside data-claude className="sticky top-0 flex h-svh w-96 shrink-0 flex-col text-sm">
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b pr-1 pl-3 font-medium">
+        <span className="flex-1">Claude</span>
+        <ConversationList current={convId} onPick={(id) => setConvId(chooseConversation(id))} />
+        <Button variant="ghost" size="icon-sm" aria-label="New conversation" title="New conversation" onClick={() => setConvId(chooseConversation(crypto.randomUUID()))}>
+          <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
+        </Button>
+      </div>
+      <Thread key={convId} convId={convId} changes={changes} />
+    </aside>
+  )
+}
+
+/** One conversation: what was said, what Claude is doing, and a place to write. */
+function Thread({ convId, changes }: { convId: string; changes: number }) {
+  const { conversation, asks, error, working, send, stop, answer } = useClaude(convId)
   const [draft, setDraft] = useState("")
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -120,8 +178,7 @@ export function ClaudePanel({ changes }: {
   }
 
   return (
-    <aside data-claude className="sticky top-0 flex h-svh w-96 shrink-0 flex-col text-sm">
-      <div className="flex h-10 shrink-0 items-center border-b px-3 font-medium">Claude</div>
+    <>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
         {items.length === 0 && !working && <p className="text-muted-foreground">Ask about a paragraph, a phrase, or the book.</p>}
         {items.map((item, i) => (
@@ -170,6 +227,6 @@ export function ClaudePanel({ changes }: {
           </Button>
         )}
       </div>
-    </aside>
+    </>
   )
 }

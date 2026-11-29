@@ -99,3 +99,30 @@ test("Stop asks the server to stop the turn; ⌘L opens and closes the panel", a
   await expect(panel).toBeVisible()
   await expect(panel.getByRole("textbox", { name: "Message Claude" })).toBeFocused()
 })
+
+test("a new conversation begins empty; the one before is in the list and opens again, here and after a reload", async ({ page, door }) => {
+  const { panel, composer, items } = await openPanel(page, door)
+  await composer.fill("지난 대화를 다시 여는 시험")
+  await composer.press("Enter")
+  await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+  await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+
+  await panel.getByRole("button", { name: "New conversation" }).click()
+  await expect(items).toHaveCount(0)
+  await expect(composer).toBeFocused()
+  // nothing was said in the new one: it is not in the list; the one before is, under how it began
+  await panel.getByRole("button", { name: "Conversations" }).click()
+  const listed = page.locator("[data-conversation-id]")
+  await expect(listed.filter({ hasText: "지난 대화를 다시 여는 시험" })).toHaveCount(1)
+  await expect(page.locator("[data-conversation-id][aria-current=true]")).toHaveCount(0)
+  await listed.filter({ hasText: "지난 대화를 다시 여는 시험" }).click()
+  await expect(listed).toHaveCount(0)
+  await expect(panel.locator("[data-item=user]")).toHaveCount(1)
+  await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+  await expect(composer).toBeFocused()
+  // it is this window's conversation now
+  await page.reload()
+  await expect(page.locator("[data-claude] [data-item=text]").last()).toHaveText(answers[0]!)
+  await page.locator("[data-claude]").getByRole("button", { name: "Conversations" }).click()
+  await expect(page.locator("[data-conversation-id][aria-current=true]")).toHaveText(/지난 대화를 다시 여는 시험/)
+})
