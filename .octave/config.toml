@@ -17,8 +17,9 @@ setup = "pnpm install --frozen-lockfile && scripts/dev-data.sh && ELECTRON_RUN_A
 command = "FITZ_PORT=$OCTAVE_PORT pnpm dev"
 
 # The server alone, giving the built page: open the address it prints (it carries this launch's token).
+# `pnpm run server`, not `pnpm server`: that is pnpm's own command of the same name, which runs nothing of ours.
 [scripts.run.server]
-command = "pnpm --dir app build && FITZ_PORT=$OCTAVE_PORT pnpm server"
+command = "pnpm --dir app build && FITZ_PORT=$OCTAVE_PORT pnpm run server"
 
 [[scripts.check]]
 name = "types"
