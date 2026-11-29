@@ -14,6 +14,11 @@ export const ServerConfig = z.strictObject({
   backupDir: z.string().min(1),
   /** The book's scanned pages: their pictures are given from here and from nowhere else. */
   pagesDir: z.string().min(1),
+  /** Claude's working folder: an empty folder, away from the book. Claude Code keeps a conversation's file under a name
+   *  made from this path, so a conversation is found again only while the path stays the same. */
+  agentDir: z.string().min(1),
+  /** Where copies of the conversation files are kept, against Claude Code's own 30-day sweep. */
+  sessionsDir: z.string().min(1),
   /** The built page (app/dist). */
   clientDir: z.string().min(1),
 })

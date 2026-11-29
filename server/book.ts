@@ -131,6 +131,17 @@ export function openBook(path: string) {
         return readSegments(db, "chapter", chapterId)
       },
 
+      /** The paragraphs with these ids, in book order. One that is not there is a 404 naming it. */
+      getSegments(ids: number[]): Segment[] {
+        const found = ids.map((id) => {
+          const [segment] = readSegments(db, "one", id)
+          if (!segment) throw new RequestError(404, `paragraph ${id} not found`)
+          return segment
+        })
+        const order = new Map(chapterRows.all(bookId).map((c, i) => [c.id, i]))
+        return found.sort((a, b) => (order.get(a.chapterId) ?? 0) - (order.get(b.chapterId) ?? 0) || a.idx - b.idx)
+      },
+
       /** The scanned pages in the order of the PDF. Only the file's name is kept of where the import put the picture:
        *  the server gives it from the book's pages folder (data contract §6). */
       listPages(): Page[] {

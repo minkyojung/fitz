@@ -40,6 +40,10 @@ const server = createServerProcess({
     backupDir: join(dirname(dbPath), "backups"),
     // the scanned pages sit beside the book, as the import left them
     pagesDir: process.env.FITZ_PAGES_DIR ?? join(dirname(dbPath), "pages"),
+    // Development keeps Claude's folders beside the development copy. The real ones (~/.fitz/agent, ~/.fitz/sessions)
+    // hold the translator's earlier conversations and are used only once the real book is moved (docs/assistant.md §3).
+    agentDir: process.env.FITZ_AGENT_DIR ?? join(dirname(dbPath), "agent"),
+    sessionsDir: process.env.FITZ_SESSIONS_DIR ?? join(dirname(dbPath), "sessions"),
     clientDir: join(ROOT, "app/dist"),
   },
   onCrash(words) {

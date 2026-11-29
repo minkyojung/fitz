@@ -96,6 +96,8 @@ if (process.send) {
     dbPath,
     backupDir: process.env.FITZ_BACKUP_DIR ?? join(dirname(dbPath), "backups"),
     pagesDir: process.env.FITZ_PAGES_DIR ?? join(dirname(dbPath), "pages"),
+    agentDir: process.env.FITZ_AGENT_DIR ?? join(dirname(dbPath), "agent"),
+    sessionsDir: process.env.FITZ_SESSIONS_DIR ?? join(dirname(dbPath), "sessions"),
     clientDir: process.env.FITZ_CLIENT_DIR ?? join(root, "app/dist"),
   })
   if (!config.success) die(`the settings in the environment are not usable:\n${z.prettifyError(config.error)}`)

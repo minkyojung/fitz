@@ -24,7 +24,7 @@ describe("the server as a process", () => {
   let dir: string
   let COPY: string
   let backupDir: string
-  const config = (more: Partial<ServerConfig> = {}): ServerConfig => ({ port: 0, token: TOKEN, dbPath: COPY, backupDir, pagesDir: PAGES, clientDir: join(ROOT, "app/dist"), ...more })
+  const config = (more: Partial<ServerConfig> = {}): ServerConfig => ({ port: 0, token: TOKEN, dbPath: COPY, backupDir, pagesDir: PAGES, agentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions"), clientDir: join(ROOT, "app/dist"), ...more })
   const started: ChildProcess[] = []
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "fitz-main-"))
