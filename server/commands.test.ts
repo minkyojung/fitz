@@ -330,6 +330,70 @@ describe("writing to a book", () => {
     assert.deepEqual(heard, [1])
   })
 
+  test("Claude's changes are taken back by their tool calls, newest first, as one step: the paragraphs are as they were", async () => {
+    const { update, writer, content, count } = await fixture()
+    const before = [content(2), content(3), content(4)]
+    update({ id: 3, targetDoc: doc("하나") }, { actor: "agent", toolUseId: "toolu_a" })
+    update({ id: 3, targetDoc: doc("둘") }, { actor: "agent", toolUseId: "toolu_b" })
+    update({ id: 4, targetDoc: doc("셋") }, { actor: "agent", toolUseId: "toolu_c" })
+    update({ id: 2, targetDoc: doc("넷") }, { actor: "agent", toolUseId: "toolu_other" })
+    assert.deepEqual(writer.agentChanges(["toolu_a", "toolu_b", "toolu_c", "toolu_none"]).map((c) => [c.toolUseId, c.undone]), [["toolu_a", false], ["toolu_b", false], ["toolu_c", false]])
+    const heard: string[] = []
+    const stop = writer.watch((c) => heard.push(`${c.kind} ${c.name} ${c.segmentIds} ${c.actor}`))
+    const revision = writer.revision()
+    const undone = writer.undoAgent(["toolu_a", "toolu_b", "toolu_c"])
+    stop()
+    assert.deepEqual(undone.map((c) => c.segmentIds), [[4], [3], [3]], "newest first")
+    assert.deepEqual([content(3), content(4)], [before[1], before[2]])
+    assert.notDeepEqual(content(2), before[0], "a change of another tool call stands")
+    assert.deepEqual(heard, ["undo updateSegment 4 agent", "undo updateSegment 3 agent", "undo updateSegment 3 agent"])
+    assert.equal(writer.revision(), revision + 3)
+    assert.deepEqual(writer.agentChanges(["toolu_a", "toolu_b", "toolu_c"]).map((c) => c.undone), [true, true, true])
+    assert.equal(count("SELECT count(*) FROM ops WHERE undone = 1"), 3)
+    // taken back already: nothing more to take back, and nothing said
+    assert.deepEqual(writer.undoAgent(["toolu_a", "toolu_b", "toolu_c"]), [])
+    assert.deepEqual(writer.undoAgent([]), [])
+    assert.equal(writer.revision(), revision + 3)
+  })
+
+  test("Claude's changes are not taken back over a later change to the same paragraph: none of them is", async () => {
+    const { update, writer, content, count } = await fixture()
+    update({ id: 3, targetDoc: doc("하나") }, { actor: "agent", toolUseId: "toolu_a" })
+    update({ id: 4, targetDoc: doc("둘") }, { actor: "agent", toolUseId: "toolu_b" })
+    update({ id: 4, targetDoc: doc("둘, 고침") })
+    const standing = [content(3), content(4)]
+    const revision = writer.revision()
+    assert.throws(() => writer.undoAgent(["toolu_a", "toolu_b"]), refused(409, "You changed ¶4 after this"))
+    assert.deepEqual([content(3), content(4)], standing, "not even the paragraph nobody touched since")
+    assert.equal(count("SELECT count(*) FROM ops WHERE undone = 1"), 0)
+    assert.equal(writer.revision(), revision)
+    // a later change by Claude that is not among them stands in the way too
+    update({ id: 3, targetDoc: doc("하나, 다시") }, { actor: "agent", toolUseId: "toolu_c" })
+    assert.throws(() => writer.undoAgent(["toolu_a"]), refused(409, "Claude changed ¶3 after this"))
+    // with it among them, both go
+    assert.equal(writer.undoAgent(["toolu_a", "toolu_c"]).length, 2)
+  })
+
+  test("only Claude's changes are taken back by a tool call's id, and never one from before this app", async () => {
+    const { update, writer, sql, path } = await fixture()
+    update({ id: 3, targetDoc: doc("번역자의 것") }, { actor: "translator", toolUseId: "toolu_mine" })
+    assert.deepEqual(writer.undoAgent(["toolu_mine"]), [])
+    assert.deepEqual(writer.agentChanges(["toolu_mine"]), [])
+    update({ id: 4, targetDoc: doc("옛것") }, { actor: "agent", toolUseId: "toolu_old" })
+    const opId = Number(sql.prepare("SELECT max(id) id FROM ops").get()!.id)
+    // the same book opened with that change under the floor: it is history
+    const raise = new DatabaseSync(path)
+    raise.prepare("UPDATE meta SET value = ? WHERE key = 'undo_floor'").run(String(opId))
+    raise.close()
+    const later = openWriter(path)
+    try {
+      assert.deepEqual(later.undoAgent(["toolu_old"]), [])
+      assert.deepEqual(later.agentChanges(["toolu_old"]), [])
+    } finally {
+      later.close()
+    }
+  })
+
   test("a book that is not at this app's version is not written to", async () => {
     for (const version of [0, LATEST + 1]) {
       const path = join(dir, `other-v${version}.db`)

@@ -163,9 +163,11 @@ export function openWriter(path: string) {
     const touch = () => db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_edit_at', datetime('now'))").run()
 
     /** Refuse (409, saying who changed what) if a change logged after `row`, still standing, touched something `row` touched. */
-    const refuseOverLater = (row: Row) => {
+    const refuseOverLater = (row: Row, together?: Set<number>) => {
       const mine = new Set(touches(row))
       for (const later of db.prepare("SELECT * FROM ops WHERE id > ? AND undone = 0 ORDER BY id").all(Number(row.id))) {
+        // one taken back in the same step does not stand in the way
+        if (together?.has(Number(later.id))) continue
         const key = touches(later).find((k) => mine.has(k))
         if (!key) continue
         const what = key.startsWith("seg:") ? `¶${key.slice(4)}` : `the ${key.slice(0, key.indexOf(":"))}`
@@ -211,6 +213,32 @@ export function openWriter(path: string) {
       undo: (by: By = TRANSLATOR): Change | null => step(by, 1),
       /** Do again `by`'s change taken back last. null when there is none. */
       redo: (by: By = TRANSLATOR): Change | null => step(by, 0),
+      /** Take back Claude's changes made by these tool calls — a conversation's, from a chosen turn on — newest first,
+       *  as one step. Or none of them: refused (409) if a change logged after one of them, still standing and not among
+       *  them, touched the same thing. Returns the changes taken back. Never one at or below the floor. */
+      undoAgent(toolUseIds: string[]): Change[] {
+        if (!toolUseIds.length) return []
+        const changes = inTransaction(() => {
+          const rows = db.prepare(`SELECT * FROM ops WHERE actor = 'agent' AND undone = 0 AND id > ? AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id DESC`).all(floor, ...toolUseIds)
+          const together = new Set(rows.map((row) => Number(row.id)))
+          for (const row of rows) refuseOverLater(row, together)
+          for (const row of rows) {
+            run(String(row.inverse_name), JSON.parse(String(row.inverse_params)))
+            db.prepare("UPDATE ops SET undone = 1 WHERE id = ?").run(Number(row.id))
+          }
+          if (rows.length) touch()
+          return rows.map(summary)
+        })
+        for (const change of changes) announce({ opId: change.id, name: change.name, segmentIds: change.segmentIds, kind: "undo", actor: change.actor })
+        return changes
+      },
+      /** The change each of these tool calls made, oldest first, and whether it still stands. A call that changed
+       *  nothing has none; nor has one whose change was taken back and then ended by Claude's next change. */
+      agentChanges(toolUseIds: string[]): { toolUseId: string; opId: number; segmentIds: number[]; undone: boolean }[] {
+        if (!toolUseIds.length) return []
+        return db.prepare(`SELECT id, tool_use_id, segment_ids, undone FROM ops WHERE actor = 'agent' AND id > ? AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id`).all(floor, ...toolUseIds)
+          .map((row) => ({ toolUseId: String(row.tool_use_id), opId: Number(row.id), segmentIds: JSON.parse(String(row.segment_ids)) as number[], undone: row.undone === 1 }))
+      },
       /** Keep what is being typed into one side of a paragraph (one draft per paragraph and side, the latest). Not a
        *  change to the book: nothing is logged, no version moves. */
       saveDraft(segmentId: number, side: Side, doc: Doc, baseVersion: number): void {
