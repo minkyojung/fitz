@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite"
 
 import { test as base, expect } from "@playwright/test"
 
+import { fixtureBook } from "../server/agent/fixture-book.ts"
 import { PAGES, bookCopy } from "../server/testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
@@ -18,6 +19,9 @@ const TOKEN = "e".repeat(48)
 interface WorkerFixtures {
   /** A recording that answers in place of Claude Code (server/agent/fixtures); none, and the server would start the real one. */
   recording: string | undefined
+  /** Serve the small invented book the recordings of writes were made on (server/agent/fixture-book.ts), not the copy
+   *  of the real one: a recorded write names its paragraphs and their versions. */
+  inventedBook: boolean
   /** The server's address, and the address the shell would open: it carries the token once. */
   server: { origin: string; door: string; sql: DatabaseSync }
   door: string
@@ -33,11 +37,12 @@ interface TestFixtures {
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   recording: [undefined, { option: true, scope: "worker" }],
-  server: [async ({ recording }, use) => {
+  inventedBook: [false, { option: true, scope: "worker" }],
+  server: [async ({ recording, inventedBook }, use) => {
     if (!existsSync(join(CLIENT, "index.html"))) throw new Error(`no built page at ${CLIENT} — build it with: pnpm --dir app build`)
     // a copy of its own, as the prototype left it: the server migrates it before serving, as it will a real book
     const dir = mkdtempSync(join(tmpdir(), "fitz-e2e-"))
-    const book = await bookCopy(dir, "prototype")
+    const book = inventedBook ? { path: await fixtureBook(join(dir, "book.db")), backupDir: join(dir, "backups") } : await bookCopy(dir, "prototype")
     const child = spawn(process.execPath, [join(ROOT, "server/main.ts")], { stdio: ["ignore", "inherit", "inherit", "ipc"] })
     const port = await new Promise<number>((done, fail) => {
       child.once("message", (m: { ready: { port: number } }) => done(m.ready.port))

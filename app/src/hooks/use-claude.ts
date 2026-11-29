@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 
 import { applyMessage, type Conversation } from "@shared/fold.ts"
+import type { Ask } from "@shared/live-protocol.ts"
 
 import { live } from "@/lib/live"
 
@@ -21,6 +22,8 @@ function conversationId(): string {
 export function useClaude() {
   const [convId] = useState(conversationId)
   const [conversation, setConversation] = useState<Conversation | null>(null)
+  // the writes Claude is waiting to be allowed
+  const [asks, setAsks] = useState<Ask[]>([])
   const [error, setError] = useState<string | null>(null)
   // said, and not yet heard back from the server
   const [pending, setPending] = useState(false)
@@ -32,11 +35,16 @@ export function useClaude() {
         onMessage: (message) => {
           if (message.type === "snapshot" && message.convId === convId) {
             setConversation(message.state)
+            setAsks(message.asks)
             setPending(false)
           } else if (message.type === "message" && message.convId === convId) {
             // before the snapshot there is nothing to fold onto: the snapshot will hold what these said
             setConversation((state) => (state ? applyMessage(state, message.message) : state))
             setPending(false)
+          } else if (message.type === "ask" && message.convId === convId) {
+            setAsks((asks) => [...asks.filter((ask) => ask.toolUseId !== message.ask.toolUseId), message.ask])
+          } else if (message.type === "asked" && message.convId === convId) {
+            setAsks((asks) => asks.filter((ask) => ask.toolUseId !== message.toolUseId))
           } else if (message.type === "error" && message.convId === convId) {
             setError(message.message)
             setPending(false)
@@ -48,6 +56,7 @@ export function useClaude() {
 
   return {
     conversation,
+    asks,
     error,
     working: pending || conversation?.status === "running",
     send(text: string) {
@@ -57,6 +66,10 @@ export function useClaude() {
     },
     stop() {
       live().send({ type: "stop", convId })
+    },
+    /** Answer a write Claude asked to make. The question goes when the server says it is answered. */
+    answer(toolUseId: string, decision: "allow" | "always" | "deny") {
+      live().send({ type: "answer", convId, toolUseId, decision })
     },
   }
 }

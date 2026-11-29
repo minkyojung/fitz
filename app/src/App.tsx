@@ -118,7 +118,7 @@ export function App() {
           <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
         )}
       </SidebarInset>
-      {claudeOpen && <ClaudePanel />}
+      {claudeOpen && <ClaudePanel changes={changes} />}
     </SidebarProvider>
   )
 }
