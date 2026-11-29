@@ -72,13 +72,15 @@ SDK의 기본값은 터미널용이라 앱에 맞지 않는 것이 여럿이다.
 |---|---|---|---|
 | `book` | 읽기 | 제목, 저자, 장 목록 | 2 |
 | `read` | 읽기 | 단락들(원문, 번역문, 상태, 버전). 분량 한도가 있고 `next`로 이어 읽는다 | 2 |
-| `set_translation` | 쓰기 | 단락의 번역문 전체를 초벌로. `expectVersion` 필수 | 4 |
+| `set_translation` | 쓰기 | 단락의 번역문 전체를 초벌로. `expectVersion` 필수. 한 줄이 한 블록이고 빈 줄은 버린다. 지금 번역과 같은 글이면 거절한다 | 4 |
 | `edit_translation` | 쓰기 | 인용한 구절만 바꿈 | 6 |
 | `search` | 읽기 | 원문·번역문에서 글자 그대로 찾기 | 6 |
 | `glossary` | 읽기 | 정해진 표기 | 6 |
 
 - 쓰기 도구는 `commands.ts`의 명령을 `{ actor: "agent", toolUseId }`로 부른다. `toolUseId`는 SDK가 도구 호출에 실어 주는 id이고 스트림의 `tool_use.id`와 같다.
 - `expectVersion`은 `read`가 준 `version`이다. 묻기 전에 한 번, 쓸 때 트랜잭션 안에서 한 번 확인한다. 어긋나면 "그사이 바뀌었으니 다시 읽어라"가 Claude에게 간다.
+- 묻기 전에 쓰기의 결과를 미리 계산한다(`previewWrite`: 지금 번역, 바뀔 번역, 지금 상태, 초벌로 내려가는지). 할 수 없는 쓰기(버전이 어긋남, 단락이 없음, 빈 글, 같은 글)는 이유와 함께 바로 거절하고 번역자에게 묻지 않는다.
+- `set_translation`은 번역문 전체를 바꾸므로 기존 번역의 기울임 같은 표시는 사라진다. 일부만 고치는 `edit_translation`(6번)이 표시를 지킨다.
 - 큰 결과는 Claude가 열 수 없는 파일로 빠지므로(25k 토큰 / 50k 글자), 읽기 도구는 분량을 나눈다.
 - 댓글, 주석, 용어집 쓰기, 관계 도구는 그 명령이 생긴 뒤에 붙인다.
 
@@ -89,6 +91,8 @@ SDK의 기본값은 터미널용이라 앱에 맞지 않는 것이 여럿이다.
 - 턴의 결과는 대화 파일에 없다. 그래서 턴이 끝날 때 `agent_turn`에 적고, 지난 대화를 읽을 때 합친다.
 - 턴이 끝날 때마다 대화 파일을 `sessionsDir`에 복사하고, 원래 자리에서 사라졌으면 읽거나 이어 가기 전에 되돌려 놓는다.
 - "여기부터 되돌리기": 고른 턴 이후 Claude의 편집을 새것부터 한 번에 되돌린다. 그 뒤에 같은 단락을 다른 편집이 건드렸으면 하나도 되돌리지 않는다. 번역자의 ⌘Z는 Claude의 편집을 되돌리지 않는다.
+  - 화면이 대화에서 그 턴 이후의 쓰기 도구 호출 id를 모아 HTTP 요청으로 보낸다: `agentChanges {toolUseIds}`(각 호출이 만든 편집과 아직 유효한지), `undoAgent {toolUseIds}`(한 번에 되돌리기, 막히면 409와 이유). 책에 대한 요청이므로 실시간 채널이 아니라 HTTP에 둔다.
+  - 되돌린 쓰기는 대화에 "undone"으로 표시된다. 유효한 쓰기가 남은 턴에만 "Undo from here"가 보인다.
 
 ## 6. 실시간 채널 (`/live`)
 
@@ -100,12 +104,14 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 서버 → 화면 | `changed {opId, name, segmentIds, kind: do / undo / redo, actor}` | 1 |
 | 화면 → 서버 | `start {convId}`, `open {convId}`, `send {convId, text}`, `stop {convId}` | 3 |
 | 서버 → 화면 | `snapshot {convId, state, …}`, `message {convId, message}`, `error {convId?, message}` | 3 |
-| 서버 → 화면 | `ask {convId, ask}`, `asked {convId, requestId, decision}` | 4 |
-| 화면 → 서버 | `answer {convId, requestId, decision: allow / always / deny}` | 4 |
+| 서버 → 화면 | `ask {convId, ask: {toolUseId, tool, preview}}`, `asked {convId, toolUseId, decision}` (`cancelled`: 턴이 멈춰 물음이 거둬짐) | 4 |
+| 화면 → 서버 | `answer {convId, toolUseId, decision: allow / always / deny}` | 4 |
 | 양쪽 | 대화 목록 | 5 |
 
 - 화면은 끊기면 다시 붙고(0.5 → 1 → 2 → 5초), 다시 붙으면 스냅샷부터 받는다. `bootId`가 바뀌었으면 서버가 다시 뜬 것이므로 가진 것을 버린다.
-- "늘 허락"은 그 대화 안에서만이다. Claude Code가 제안하는 방식은 설정 파일에 써서 대화보다 오래 남으므로 쓰지 않는다.
+- "늘 허락"은 그 대화 안에서만이다. Claude Code가 제안하는 방식은 설정 파일에 써서 대화보다 오래 남으므로 쓰지 않는다(실측: `suggestions`의 `destination`이 `localSettings`다). 호스트가 대화마다 기억하고, 서버를 다시 띄우면 잊는다. 늘 허락한 뒤에도 쓰기마다 미리 계산은 한다.
+- 물음은 스냅샷에도 들어 있다(`snapshot.asks`). 화면을 다시 열어도 답할 수 있다. 물음의 id는 도구 호출의 id다.
+- 턴을 멈추거나 Claude Code가 끝나면 기다리던 물음은 거둬진다(`asked … cancelled`). 그 뒤의 답은 "더는 열려 있지 않다"는 오류를 받는다.
 
 ## 7. 검사 (6번 덩어리)
 
@@ -126,12 +132,17 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | `result.user_message_uuid`가 그 턴을 시작한 메시지를 가리킨다 | 턴 기록의 열쇠 | ✅ `replay-user-messages`를 켜면 번역자 메시지가 같은 uuid로 되돌아온다(`isReplay: true`) |
 | `init`은 턴마다 온다 | 세션 id와 모델을 그때마다 받아도 같다 | ✅ (새로 잼) |
 | 끝난 블록 하나마다 `assistant` 메시지가 하나 온다 | 그 블록이 쓰이던 글의 자리를 차지한다 | ✅ (새로 잼) |
+| 허락 목록에 없는 도구는 쓸 때마다 `canUseTool`이 불린다(`permissionMode: "default"`) | 쓰기 도구는 허락 목록에 넣지 않는다 | ✅ (4번에서 잼) 옵션에 `toolUseID`, `requestId`, `mcpServer: {name: "fitz", source: "sdk"}`, `suggestions`가 온다 |
+| 물음의 `toolUseID` = 스트림의 `tool_use.id` = 도구가 받는 `extra._meta["claudecode/toolUseId"]` | 편집을 그 id로 기록한다(`ops.tool_use_id`). 대화의 도구 항목에서 편집을 찾아 되돌릴 수 있다 | ✅ (4번에서 잼) 셋이 같다 |
+| 거절하면 거절의 글이 `is_error: true`인 도구 결과로 Claude에게 간다 | 도구 항목이 "error"로 접힌다. 턴은 정상으로 끝난다 | ✅ (4번에서 잼) |
 | 이어 가기(`resume`)는 지난 메시지를 다시 보내지 않는다 | 지난 대화는 따로 읽어 접는다 | 5번에서 |
-| 멈춘 뒤에도 세션은 산다 | 다음 메시지를 그대로 보낸다 | 3번에서 |
-| 턴 도중에 보낸 메시지는 그 턴에 합쳐진다 | 되돌아온 메시지의 uuid로 턴을 가른다 | 3번에서 |
+| 멈춘 뒤에도 세션은 산다 | 다음 메시지를 그대로 보낸다 | 5번에서(아직 재지 않음) |
+| 턴 도중에 보낸 메시지는 그 턴에 합쳐진다 | 되돌아온 메시지의 uuid로 턴을 가른다 | 5번에서(아직 재지 않음) |
 | Stop hook: 매 턴 불린다. `block`이면 같은 턴이 이어진다. 던지면 통과 | §7 | 6번에서 |
-| 로그인이 없으면 `assistant.error: "authentication_failed"` | 화면에 로그인 안내 | 3번에서 |
+| 로그인이 없으면 `assistant.error: "authentication_failed"` | 화면에 로그인 안내 | 5번에서(아직 재지 않음) |
 
+- 녹화는 넷이다: `talk`(두 턴, 읽기 도구), `stop`(멈춤), `write`(두 턴, 턴마다 쓰기 하나를 허락), `refuse`(쓰기를 거절).
+- 가짜 세션(`stub-session.ts`)은 녹화 속 쓰기를 Claude Code처럼 묻고, 허락되면 실제로 쓴다. 그래서 쓰기 녹화를 재생하는 테스트는 녹화할 때와 같은 지어낸 책으로 한다(브라우저 테스트의 `inventedBook`).
 - 녹화에는 구독 사용량이 담긴 `rate_limit_event`를 넣지 않는다. 이 맥의 경로는 지워서 저장한다.
 - 녹화는 지어낸 글로 만든 작은 책(`server/agent/fixture-book.ts`)으로 한다. 실제 책의 글은 리포에 들어가지 않는다.
 
@@ -155,8 +166,8 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 0 | 이 문서와 SDK 고정 | 문서 커밋. 바이너리 서명과 로그인 확인 |
 | 1 | 실시간 채널: `/live`, `changed`, 화면의 재접속 | 한 창이 고치면 다른 창에 바로 보인다 |
 | 2 | 세션과 접기: `session.ts`, `book`·`read`, `fold`, 녹화 | 녹화로 접기 테스트. §8 표를 채움 |
-| 3 | 대화: `host`, 기록, Claude 패널 | 책에 대해 묻고 답을 받는다. 다시 붙어도 이어진다 |
-| 4 | 쓰기와 허락: `set_translation`, 허락 카드, 여기부터 되돌리기 | Claude가 한 단락을 옮기고, 허락하면 화면에 바로 보이고, 되돌려진다 |
+| 3 | 대화: `host`, 기록, Claude 패널 | 책에 대해 묻고 답을 받는다. 다시 붙어도 이어진다. **끝남(2026-11-29)**: 패널은 머리줄의 Claude 버튼이나 ⌘L로 여닫는다. 창마다 대화 하나(id는 `sessionStorage`). 답은 아직 꾸밈 없는 글이다 |
+| 4 | 쓰기와 허락: `set_translation`, 허락 카드, 여기부터 되돌리기 | Claude가 한 단락을 옮기고, 허락하면 화면에 바로 보이고, 되돌려진다. **끝남(2026-11-29)** |
 | 5 | 지난 대화: 목록, 다시 읽기, 보관과 복원 | 앱을 껐다 켜도 대화가 열리고 이어진다 |
 | 6 | 검사와 도구: Stop hook, `edit_translation`, `search`, `glossary` | 용어 표기를 어긴 번역이 되돌려 보내진다 |
 
@@ -170,3 +181,5 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 웹 검색 | AI 출구 기록과 함께 |
 | AI 출구 기록(`docs/architecture.md`의 0단계) | 첫 배포 전에 반드시 |
 | 저녁 퀴즈(Session) | 따로 |
+| 답의 마크다운 꾸밈 | UI 다듬기 때 |
+| 패널이 닫혀 있을 때 Claude가 묻거나 일하는 중임을 머리줄 버튼에 표시 | UI 다듬기 때. 지금은 패널을 열어야 물음이 보인다 |
