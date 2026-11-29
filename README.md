@@ -32,4 +32,5 @@ pnpm server           # 서버만 띄운다. 출력된 주소를 브라우저로
 - `docs/stack.md` — 무엇으로 짓는지와 이유
 - `docs/data-contract.md` — 기존 책 DB를 읽고 쓸 때 지킬 것
 - `docs/review.md` — 검수 화면
+- `docs/assistant.md` — 번역 조수(Claude): 원칙, 구조, SDK 설정, 순서
 - `docs/architecture.md` — 방향과 근거

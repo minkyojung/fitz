@@ -1,0 +1,164 @@
+# 조수 (Claude) — 번역 조수의 설계
+
+fitz의 조수는 Claude Code이고, 서버가 Claude Agent SDK로 띄운다. 이 문서는 원칙, 구조, SDK 설정, 만드는 순서를 적는다. 규칙의 출처는 프로토타입(브랜치 `minkyojung/build-ocr-translation-editor`의 `docs/agent.md`와 `server/agent/`, 2026-11-29에 읽음)과 Octave에서 실측한 하네스 규칙이다. 구현하면서 달라지면 이 문서를 같은 커밋에서 고친다.
+
+- SDK: `@anthropic-ai/claude-agent-sdk` **0.3.332**로 고정(`package.json`에 정확한 버전). Claude Code 바이너리는 SDK의 플랫폼 패키지에 든 2.1.332를 쓴다. Anthropic 서명(TeamIdentifier `Q6L2SF6YDW`)을 확인했다(2026-11-29).
+- 인증: 사용자 본인의 구독 로그인(`claude auth login`). 앱은 토큰을 읽지도 저장하지도 않는다(`docs/architecture.md` §4).
+
+## 1. 원칙
+
+| # | 원칙 | 어떻게 지키나 |
+|---|---|---|
+| 1 | 쓰기는 한 길 | Claude의 편집도 `server/commands.ts`의 명령으로 지나간다. `ops`에 `actor = 'agent'`와 그 도구 호출의 id(`tool_use_id`)가 남는다. 따로 쓰는 길은 없다 |
+| 2 | 글자만 나간다 | Claude Code의 내장 도구를 주지 않는다(파일을 열 수 없다). fitz 도구의 결과에 쪽 이미지 경로, PDF 경로, 상자 좌표가 없음을 테스트가 단언한다 |
+| 3 | 쓰기 전에 묻는다 | Claude의 쓰기는 매번 "전 / 후"를 보여 주고 번역자가 허락한다. 미리 계산한 결과를 보여 주므로, 허락한 쓰기가 그 뒤에 실패하지 않는다 |
+| 4 | 초벌까지만 | Claude는 `draft`로만 쓴다. `reviewed`·`final`인 단락을 고치면 `draft`로 내려간다. 올리는 것은 사람만 한다 |
+| 5 | Claude의 말은 증거가 아니다 | 번역이 규칙(용어 표기 등)을 지켰는지는 앱이 검사하고 앱이 기록한다 |
+| 6 | 서버만 Claude를 띄운다 | `server/agent/session.ts` 한 파일. 화면과 셸은 Claude를 시작하지 않는다 |
+
+## 2. 구조
+
+```
+화면 (React)            서버 (Node)                         Claude Code (서버의 자식)
+ Claude 패널  ⇄ WebSocket ⇄ live.ts ─ host.ts ─ session.ts ⇄ query()  ─ 모델
+ 책 화면      ⇄ HTTP      ⇄ answer.ts            tools.ts  ← MCP 도구 호출
+                              └──── commands.ts (쓰기) / book.ts (읽기) ── 책 DB
+```
+
+| 파일 | 역할 |
+|---|---|
+| `server/agent/session.ts` | Claude Code를 시작하는 유일한 곳. SDK 옵션을 전부 여기서 명시한다(§3). 메시지의 뜻은 모른다 |
+| `server/agent/tools.ts` | Claude가 쓰는 도구(프로세스 안 MCP 서버). 읽기는 `book.ts`, 쓰기는 `commands.ts` |
+| `server/agent/host.ts` | 대화 하나당 세션 하나. 스트림을 접어 상태를 쥐고, 허락을 기다리는 질문을 보관한다 |
+| `server/agent/records.ts` | 대화 목록과 턴 기록(`agent_conversation`, `agent_turn`) |
+| `server/agent/keep.ts` | 대화 파일의 보관과 복원(Claude Code가 30일 지난 대화 파일을 지운다) |
+| `server/live.ts` | WebSocket. 대화의 스냅샷과 변경분, 책의 변경 알림 |
+| `shared/fold.ts` | SDK의 메시지를 대화 상태로 접는 순수 함수. 서버와 화면이 같은 함수를 쓴다 |
+| `shared/live-protocol.ts` | WebSocket 메시지의 닫힌 목록(zod) |
+| `app/src/components/claude-*.tsx` | Claude 패널: 대화, 입력창, 허락 카드 |
+
+- 책의 조회와 저장은 HTTP 그대로다. WebSocket은 대화와 알림만 싣는다.
+- 화면은 스냅샷을 받은 뒤 같은 `fold`로 변경분을 접는다. 대화 도중에 연 창도 서버와 같은 상태에 닿는다.
+- 책이 바뀌면(누가 썼든) 서버가 모든 창에 `changed`를 보내고, 화면은 보이는 것을 다시 불러온다.
+
+## 3. 세션 옵션 (`session.ts`)
+
+SDK의 기본값은 터미널용이라 앱에 맞지 않는 것이 여럿이다. 아래를 모두 명시하고, 코드에 이유를 주석으로 단다.
+
+| 옵션 | 값 | 이유 |
+|---|---|---|
+| `pathToClaudeCodeExecutable` | SDK 플랫폼 패키지의 바이너리 | 어떤 바이너리를 쓰는지 앱이 정한다 |
+| `systemPrompt` | fitz의 글(문자열) | 코딩 조수용 기본 글을 쓰지 않는다. 번역 조수다 |
+| `tools` | `[]` (웹 검색은 뒤에) | 원칙 2: 파일 도구가 없다 |
+| `mcpServers` | `{ fitz: createSdkMcpServer(…) }` 프로세스 안 | 도구가 서버의 명령 층을 직접 부른다 |
+| `allowedTools` | 읽기 도구 | 읽기는 묻지 않는다 |
+| `permissionMode` | `"default"` | 쓰기는 매번 묻는다 |
+| `canUseTool` | 쓰기 도구 → 번역자에게 물음. 그 밖은 거절 | 원칙 3 |
+| `settingSources` | `[]` | 사용자의 `~/.claude` 설정을 섞지 않는다 |
+| `strictMcpConfig`, `skills`, `settings` | `true`, `[]`, 커넥터·자동 메모리·기본 스킬 끔 | `settingSources: []`만으로는 격리되지 않는다(프로토타입 실측) |
+| `cwd` | Claude의 작업 폴더(빈 폴더) | 대화 파일의 위치를 정한다. 책과 PDF에서 떨어져 있다 |
+| `includePartialMessages` | `true` | 글자가 오는 대로 보인다 |
+| `extraArgs` | `{ "replay-user-messages": null }` | 번역자의 메시지가 uuid와 함께 되돌아온다(턴 기록의 열쇠) |
+| `resume` | 세션 id | 이어 가기 |
+| `model`, `effort`, `thinking` | 명시. 기본 `claude-opus-5-5` / `medium` | 기본값은 터미널의 선택이다 |
+| `env` | 자기 환경에서 부모 Claude Code의 변수를 걸러 낸 것 | `env`는 환경 전체를 바꾼다. 로그인에 필요한 변수는 남긴다 |
+| `hooks.Stop` | 6번 덩어리에서 | 검사 |
+
+**작업 폴더와 대화 파일**: 실제 앱은 `~/.fitz/agent`(작업 폴더)와 `~/.fitz/sessions`(보관)을 쓴다. 옛 대화 29개가 이 경로에 묶여 있다(계약 문서 §7). **개발과 테스트는 이 폴더를 쓰지 않는다**: 셸이 서버에 `agentDir`, `sessionsDir`을 알려 주고, 개발 실행은 `dev-data/agent`, `dev-data/sessions`다. 그래서 개발 중에는 옛 대화를 열 수 없다. 실제 경로로 바꾸는 것은 실제 데이터를 옮길 때다.
+
+## 4. 도구
+
+| 도구 | 종류 | 하는 일 | 덩어리 |
+|---|---|---|---|
+| `book` | 읽기 | 제목, 저자, 장 목록 | 2 |
+| `read` | 읽기 | 단락들(원문, 번역문, 상태, 버전). 분량 한도가 있고 `next`로 이어 읽는다 | 2 |
+| `set_translation` | 쓰기 | 단락의 번역문 전체를 초벌로. `expectVersion` 필수 | 4 |
+| `edit_translation` | 쓰기 | 인용한 구절만 바꿈 | 6 |
+| `search` | 읽기 | 원문·번역문에서 글자 그대로 찾기 | 6 |
+| `glossary` | 읽기 | 정해진 표기 | 6 |
+
+- 쓰기 도구는 `commands.ts`의 명령을 `{ actor: "agent", toolUseId }`로 부른다. `toolUseId`는 SDK가 도구 호출에 실어 주는 id이고 스트림의 `tool_use.id`와 같다.
+- `expectVersion`은 `read`가 준 `version`이다. 묻기 전에 한 번, 쓸 때 트랜잭션 안에서 한 번 확인한다. 어긋나면 "그사이 바뀌었으니 다시 읽어라"가 Claude에게 간다.
+- 큰 결과는 Claude가 열 수 없는 파일로 빠지므로(25k 토큰 / 50k 글자), 읽기 도구는 분량을 나눈다.
+- 댓글, 주석, 용어집 쓰기, 관계 도구는 그 명령이 생긴 뒤에 붙인다.
+
+## 5. 대화
+
+- 대화의 목록은 `agent_conversation`(id는 화면이 만든 uuid, `session_id`는 Claude Code의 것), 턴의 기록은 `agent_turn`(끝난 이유, 시간, 비용, 검사 결과)이다. 기존 책 DB에 이미 있는 표다.
+- 대화의 내용은 Claude Code가 자기 대화 파일에 쓴다. 앱은 SDK의 `getSessionMessages`로 읽고, 파일을 직접 해석하지 않는다.
+- 턴의 결과는 대화 파일에 없다. 그래서 턴이 끝날 때 `agent_turn`에 적고, 지난 대화를 읽을 때 합친다.
+- 턴이 끝날 때마다 대화 파일을 `sessionsDir`에 복사하고, 원래 자리에서 사라졌으면 읽거나 이어 가기 전에 되돌려 놓는다.
+- "여기부터 되돌리기": 고른 턴 이후 Claude의 편집을 새것부터 한 번에 되돌린다. 그 뒤에 같은 단락을 다른 편집이 건드렸으면 하나도 되돌리지 않는다. 번역자의 ⌘Z는 Claude의 편집을 되돌리지 않는다.
+
+## 6. 실시간 채널 (`/live`)
+
+WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사한다. 메시지는 닫힌 목록이고 받을 때 검증한다.
+
+| 방향 | 메시지 | 덩어리 |
+|---|---|---|
+| 서버 → 화면 | `hello {protocol, bootId}` | 1 |
+| 서버 → 화면 | `changed {opId, name, segmentIds, kind: do / undo / redo, actor}` | 1 |
+| 화면 → 서버 | `start {convId}`, `open {convId}`, `send {convId, text}`, `stop {convId}` | 3 |
+| 서버 → 화면 | `snapshot {convId, state, …}`, `message {convId, message}`, `error {convId?, message}` | 3 |
+| 서버 → 화면 | `ask {convId, ask}`, `asked {convId, requestId, decision}` | 4 |
+| 화면 → 서버 | `answer {convId, requestId, decision: allow / always / deny}` | 4 |
+| 양쪽 | 대화 목록 | 5 |
+
+- 화면은 끊기면 다시 붙고(0.5 → 1 → 2 → 5초), 다시 붙으면 스냅샷부터 받는다. `bootId`가 바뀌었으면 서버가 다시 뜬 것이므로 가진 것을 버린다.
+- "늘 허락"은 그 대화 안에서만이다. Claude Code가 제안하는 방식은 설정 파일에 써서 대화보다 오래 남으므로 쓰지 않는다.
+
+## 7. 검사 (6번 덩어리)
+
+턴이 끝나려 할 때(Stop hook) 앱이 그 턴에 쓰인 단락을 검사한다. 어긴 것이 있으면 이유와 함께 되돌려 보내고(최대 3번), 판정은 `agent_turn.checks`에 앱이 적는다. Stop hook은 실패하면 그냥 통과시키므로(SDK의 설계) hook에 기대지 않는다.
+
+## 8. 실측해서 지킬 것
+
+프로토타입이 SDK 0.3.302 / Claude Code 2.1.302에서 잰 것이다. 0.3.332에서 다시 확인하고 결과를 이 표에 적는다.
+
+| 사실 | 대응 | 0.3.332 |
+|---|---|---|
+| `settingSources: []`만으로는 사용자의 커넥터·스킬·자동 메모리가 들어온다 | §3의 세 옵션을 함께 | 미확인 |
+| `env`는 환경 전체를 바꾼다. 부모 Claude Code의 변수가 새어 든다 | 걸러서 넘긴다 | 미확인 |
+| `allowedTools`의 도구는 `canUseTool`을 지나지 않는다 | 읽기 도구만 넣는다 | 미확인 |
+| 대화 파일에는 `result`가 없다. `getSessionMessages`는 구조화된 도구 결과를 주지 않는다 | 턴 기록을 따로 둔다. 도구 결과는 글에서 다시 읽는다 | 미확인 |
+| 이어 가기(`resume`)는 지난 메시지를 다시 보내지 않는다 | 지난 대화는 따로 읽어 접는다 | 미확인 |
+| 멈추면 `terminal_reason: "aborted_streaming"`, `is_error: true`이고 세션은 산다 | 오류로 보이지 않게 접는다 | 미확인 |
+| 턴 도중에 보낸 메시지는 그 턴에 합쳐진다 | 되돌아온 메시지의 uuid로 턴을 가른다 | 미확인 |
+| Stop hook: 매 턴 불린다. `block`이면 같은 턴이 이어진다. 던지면 통과 | §7 | 6번에서 |
+| 로그인이 없으면 `assistant.error: "authentication_failed"` | 화면에 로그인 안내 | 미확인 |
+
+## 9. 테스트
+
+| 층 | 방법 |
+|---|---|
+| `fold` | 녹화한 실제 세션(`server/agent/fixtures/*.jsonl`)으로. 손으로 만든 메시지만으로 하지 않는다. "지난 대화로 읽은 상태 = 실시간으로 접은 상태"를 계속 단언한다 |
+| `host`, `/live` | 녹화를 재생하는 가짜 세션으로. 비용이 들지 않는다 |
+| 도구 | 실제 책의 사본으로. 결과에 이미지·PDF 경로와 좌표가 없음 |
+| 화면 | 브라우저 테스트. 가짜 세션을 쓰는 서버로 |
+| 진짜 Claude | 선택해서 돌리는 테스트 하나(가장 싼 모델). `pnpm check`에는 넣지 않는다 |
+| 격리 | 테스트는 자기 설정 폴더와 작업 폴더를 쓰고, 끝난 뒤 실제 `~/.claude`와 `~/.fitz`가 그대로인지 단언한다 |
+
+## 10. 순서
+
+덩어리마다 테스트를 먼저 쓰고 커밋을 나눈다.
+
+| # | 덩어리 | 끝났다는 확인 |
+|---|---|---|
+| 0 | 이 문서와 SDK 고정 | 문서 커밋. 바이너리 서명과 로그인 확인 |
+| 1 | 실시간 채널: `/live`, `changed`, 화면의 재접속 | 한 창이 고치면 다른 창에 바로 보인다 |
+| 2 | 세션과 접기: `session.ts`, `book`·`read`, `fold`, 녹화 | 녹화로 접기 테스트. §8 표를 채움 |
+| 3 | 대화: `host`, 기록, Claude 패널 | 책에 대해 묻고 답을 받는다. 다시 붙어도 이어진다 |
+| 4 | 쓰기와 허락: `set_translation`, 허락 카드, 여기부터 되돌리기 | Claude가 한 단락을 옮기고, 허락하면 화면에 바로 보이고, 되돌려진다 |
+| 5 | 지난 대화: 목록, 다시 읽기, 보관과 복원 | 앱을 껐다 켜도 대화가 열리고 이어진다 |
+| 6 | 검사와 도구: Stop hook, `edit_translation`, `search`, `glossary` | 용어 표기를 어긴 번역이 되돌려 보내진다 |
+
+## 11. 뒤로 미루는 것
+
+| 무엇 | 언제 |
+|---|---|
+| 댓글·주석·용어집 쓰기 도구 | 그 명령을 옮긴 뒤 |
+| 리뷰·오탈자 작업과 제안 | 그 뒤 |
+| 모델과 노력 수준 바꾸기, 세션 미리 데우기, 대기 메시지, 맥락 사용량 | 대화가 선 뒤 |
+| 웹 검색 | AI 출구 기록과 함께 |
+| AI 출구 기록(`docs/architecture.md`의 0단계) | 첫 배포 전에 반드시 |
+| 저녁 퀴즈(Session) | 따로 |
