@@ -19,7 +19,7 @@ import { attachLive } from "./live.ts"
 import { createAgentHost, type AgentHost } from "./agent/host.ts"
 import { openRecords, type Records } from "./agent/records.ts"
 import { fixtureBook } from "./agent/fixture-book.ts"
-import { recording, stubSessions } from "./agent/stub-session.ts"
+import { recording, stubSessions, stubStore } from "./agent/stub-session.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
 const TOKEN = "l".repeat(48)
@@ -72,7 +72,7 @@ describe("the live channel", () => {
     server = createBookServer({ book, writer, pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
     // Claude Code is a recording here, played a message every 2 ms so that a turn takes a while
-    host = createAgentHost({ book, writer, records, agentDir: join(dir, "agent"), openSession: stubSessions("talk", { pace: 2 }).open })
+    host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession: stubSessions("talk", { pace: 2 }).open })
     live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
@@ -168,7 +168,7 @@ describe("the live channel", () => {
     tell(page.ws, { type: "send", convId: "conv-a", text: "첫 장을 읽어 줘." })
     await until(() => follow("conv-a", page.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives")
     assert.deepEqual(follow("conv-a", page.heard), foldAll(firstTurn()))
-    assert.deepEqual(follow("conv-a", page.heard), host.open("conv-a")?.state, "the page ends where the server is")
+    assert.deepEqual(follow("conv-a", page.heard), (await host.open("conv-a"))?.state, "the page ends where the server is")
   })
 
   test("a page that opens the conversation in the middle of a turn ends where the server is", async () => {
@@ -183,8 +183,19 @@ describe("the live channel", () => {
     await until(() => follow("conv-b", late.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives at the late page")
     const snapshot = late.heard.find((m) => m.type === "snapshot")
     assert.ok(snapshot?.type === "snapshot" && snapshot.working && snapshot.state.items.length > 0, "it was given the conversation as it stood, mid-turn")
-    assert.deepEqual(follow("conv-b", late.heard), host.open("conv-b")?.state)
+    assert.deepEqual(follow("conv-b", late.heard), (await host.open("conv-b"))?.state)
     assert.deepEqual(follow("conv-b", late.heard), follow("conv-b", first.heard))
+  })
+
+  test("the conversations there are can be asked for", async () => {
+    const page = connect()
+    await page.next()
+    tell(page.ws, { type: "list" })
+    const listed = await page.next()
+    assert.ok(listed.type === "conversations")
+    const mine = listed.conversations.filter((c) => c.id === "conv-a" || c.id === "conv-b")
+    assert.deepEqual(mine.map((c) => c.title).sort(), ["첫 장을 읽어 줘.", "첫 장을 읽어 줘."])
+    assert.deepEqual(listed.conversations, host.list())
   })
 
   test("stop reaches Claude Code; a conversation that is not there, or words that are not a message, get an error", async () => {
@@ -234,7 +245,7 @@ describe("a write Claude asks to make, over the live channel", () => {
     writer = openWriter(path)
     server = createBookServer({ book, writer, pagesDir: dir, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
-    host = createAgentHost({ book, writer, records, agentDir: join(dir, "agent"), openSession: stubSessions("write", { pace: 1 }).open })
+    host = createAgentHost({ book, writer, records, store: stubStore("write"), agentDir: join(dir, "agent"), openSession: stubSessions("write", { pace: 1 }).open })
     live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
@@ -293,8 +304,8 @@ describe("a write Claude asks to make, over the live channel", () => {
     const changed = first.heard.find((m) => m.type === "changed")
     assert.deepEqual(changed?.type === "changed" && { name: changed.change.name, segmentIds: changed.change.segmentIds, kind: changed.change.kind, actor: changed.change.actor }, { name: "updateSegment", segmentIds: [3], kind: "do", actor: "agent" })
     assert.equal(book.getSegments([3])[0]!.targetText, ask.preview.after)
-    await until(() => host.open("conv-w")?.working === false, "the turn ends")
-    assert.deepEqual(host.open("conv-w")?.asks, [])
+    await until(() => first.heard.some((m) => m.type === "message" && (m.message as { type?: string }).type === "result"), "the turn ends")
+    assert.deepEqual((await host.open("conv-w"))?.asks, [])
     // answered once: a second answer finds nothing waiting
     first.tell({ type: "answer", convId: "conv-w", toolUseId: ask.toolUseId, decision: "deny" } satisfies ClientMessage)
     await until(() => first.heard.filter((m) => m.type === "error").length === 3, "the late answer is refused")

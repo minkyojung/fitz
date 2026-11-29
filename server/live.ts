@@ -49,10 +49,11 @@ export function attachLive(server: Server, o: { writer: Writer; host: AgentHost;
       }
       if (!parsed?.success) return say(ws, { type: "error", message: "that is not a message this channel takes" })
       const said = parsed.data
-      try {
-        if (said.type === "start") return say(ws, { type: "snapshot", ...o.host.start(said.convId) })
+      const act = async () => {
+        if (said.type === "list") return say(ws, { type: "conversations", conversations: o.host.list() })
+        if (said.type === "start") return say(ws, { type: "snapshot", ...(await o.host.start(said.convId)) })
         if (said.type === "open") {
-          const snapshot = o.host.open(said.convId)
+          const snapshot = await o.host.open(said.convId)
           return say(ws, snapshot ? { type: "snapshot", ...snapshot } : { type: "error", convId: said.convId, message: `no conversation ${said.convId}` })
         }
         if (said.type === "send") return o.host.send(said.convId, said.text)
@@ -60,10 +61,9 @@ export function attachLive(server: Server, o: { writer: Writer; host: AgentHost;
           if (!o.host.answer(said.convId, said.toolUseId, said.decision)) say(ws, { type: "error", convId: said.convId, message: "that question is no longer open" })
           return
         }
-        if (said.type === "stop") return void o.host.stop(said.convId).catch((e: Error) => say(ws, { type: "error", convId: said.convId, message: e.message }))
-      } catch (e) {
-        say(ws, { type: "error", convId: said.convId, message: e instanceof Error ? e.message : String(e) })
+        if (said.type === "stop") return o.host.stop(said.convId)
       }
+      act().catch((e: unknown) => say(ws, { type: "error", ...("convId" in said ? { convId: said.convId } : {}), message: e instanceof Error ? e.message : String(e) }))
     })
     say(ws, { type: "hello", protocol: PROTOCOL_VERSION, bootId: o.bootId })
   })

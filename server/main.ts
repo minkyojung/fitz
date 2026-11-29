@@ -14,7 +14,8 @@ import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { ServerConfig, ToServer, type ToShell } from "../shared/shellChannel.ts"
 import { createAgentHost } from "./agent/host.ts"
 import { openRecords } from "./agent/records.ts"
-import { stubSessions } from "./agent/stub-session.ts"
+import { claudeCodeStore } from "./agent/keep.ts"
+import { stubSessions, stubStore } from "./agent/stub-session.ts"
 import { openBook } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { createBookServer } from "./http.ts"
@@ -47,7 +48,9 @@ async function start(config: ServerConfig, listening: (port: number) => void): P
   const server = createBookServer({ book, writer, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
   const records = openRecords(config.dbPath)
   // the conversations with Claude; in tests, a recording answers and no Claude Code is started
-  const host = createAgentHost({ book, writer, records, agentDir: config.agentDir, ...(config.claudeRecording ? { openSession: stubSessions(config.claudeRecording, { pace: 2 }).open } : {}) })
+  const host = config.claudeRecording
+    ? createAgentHost({ book, writer, records, agentDir: config.agentDir, store: stubStore(config.claudeRecording), openSession: stubSessions(config.claudeRecording, { pace: 2 }).open })
+    : createAgentHost({ book, writer, records, agentDir: config.agentDir, store: claudeCodeStore({ agentDir: config.agentDir, sessionsDir: config.sessionsDir }) })
   const live = attachLive(server, { writer, host, token: config.token, bootId })
   server.on("error", (e) => die(`could not listen on 127.0.0.1:${config.port}: ${e.message}`))
   server.listen(config.port, "127.0.0.1", () => listening((server.address() as AddressInfo).port))

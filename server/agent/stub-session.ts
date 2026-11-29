@@ -10,6 +10,7 @@ import { join } from "node:path"
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
+import type { SessionStore } from "./keep.ts"
 import type { Session, SessionConfig } from "./session.ts"
 import { READ_TOOLS, setTranslation } from "./tools.ts"
 
@@ -90,6 +91,38 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
           push(null)
         },
       }
+    },
+  }
+}
+
+/** A stand-in for Claude Code's files: a conversation read back is the recording as the SDK read it back when it was
+ *  made (fixtures/*.stored.json) — the whole of it, however much was replayed. Nothing is kept or put back; what was
+ *  asked for is noted. */
+export function stubStore(name: string): SessionStore & { reads: string[]; saved: string[]; restored: string[]; lose: (error: Error | null) => void } {
+  const reads: string[] = []
+  const saved: string[] = []
+  const restored: string[] = []
+  let lost: Error | null = null
+  return {
+    reads,
+    saved,
+    restored,
+    /** Make reading fail with this, as it does when the file is gone; null makes it work again. */
+    lose(error) {
+      lost = error
+    },
+    async read(sessionId) {
+      reads.push(sessionId)
+      if (lost) throw lost
+      return JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", `${name}.stored.json`), "utf8")) as unknown[]
+    },
+    save(sessionId) {
+      saved.push(sessionId)
+      return true
+    },
+    restore(sessionId) {
+      restored.push(sessionId)
+      return false
     },
   }
 }

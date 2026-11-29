@@ -3,6 +3,8 @@
 // because that file does not hold it (docs/assistant.md §5). These tables are the prototype's (db/schema.sql).
 import { DatabaseSync } from "node:sqlite"
 
+import type { KeptTurn } from "../../shared/fold.ts"
+
 export interface ConversationRecord {
   id: string
   /** Claude Code's id for it; null before its first word. */
@@ -21,6 +23,12 @@ export function openRecords(path: string) {
   const get = db.prepare("SELECT id, session_id, title, model, effort FROM agent_conversation WHERE id = ?")
   const create = db.prepare("INSERT OR IGNORE INTO agent_conversation(id, model, effort) VALUES (?, ?, ?)")
   const setSession = db.prepare("UPDATE agent_conversation SET session_id = ?, used_at = datetime('now') WHERE id = ?")
+  const setTitle = db.prepare("UPDATE agent_conversation SET title = ? WHERE id = ? AND title IS NULL")
+  const used = db.prepare("UPDATE agent_conversation SET used_at = datetime('now') WHERE session_id = ?")
+  const turns = db.prepare("SELECT user_uuid, reason, is_error, ms, cost FROM agent_turn WHERE session_id = ?")
+  // the free conversations something was said in, the one used last first. (The prototype's task conversations —
+  // review, typos — were run with other settings and are not opened here.)
+  const list = db.prepare("SELECT id, title, used_at FROM agent_conversation WHERE session_id IS NOT NULL AND task IS NULL ORDER BY used_at DESC, rowid DESC")
   const addTurn = db.prepare("INSERT OR REPLACE INTO agent_turn(session_id, user_uuid, reason, is_error, ms, cost) VALUES (?, ?, ?, ?, ?, ?)")
   return {
     conversation(id: string): ConversationRecord | null {
@@ -37,6 +45,19 @@ export function openRecords(path: string) {
     /** A turn's end, under the session and the message that began it. */
     addTurn(turn: { sessionId: string; userUuid: string; reason: string; isError: boolean; ms: number | null; cost: number | null }): void {
       addTurn.run(turn.sessionId, turn.userUuid, turn.reason, turn.isError ? 1 : 0, turn.ms, turn.cost)
+      used.run(turn.sessionId)
+    },
+    /** The turns' ends kept for a session. */
+    turns(sessionId: string): KeptTurn[] {
+      return turns.all(sessionId).map((r) => ({ userUuid: String(r.user_uuid), reason: String(r.reason), isError: r.is_error === 1, ms: r.ms === null ? null : Number(r.ms), cost: r.cost === null ? null : Number(r.cost) }))
+    },
+    /** Name a conversation that has no name yet. */
+    setTitle(id: string, title: string): void {
+      setTitle.run(title, id)
+    },
+    /** The conversations something was said in, the one used last first. `usedAt` is UTC, as SQLite writes it. */
+    list(): { id: string; title: string | null; usedAt: string }[] {
+      return list.all().map((r) => ({ id: String(r.id), title: r.title === null ? null : String(r.title), usedAt: String(r.used_at) }))
     },
     close(): void {
       db.close()

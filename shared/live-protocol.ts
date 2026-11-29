@@ -72,6 +72,8 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("send"), convId: ConvId, text: z.string().min(1).max(20_000) }),
   /** Stop the turn under way. */
   z.strictObject({ type: z.literal("stop"), convId: ConvId }),
+  /** Ask for the conversations there are: answered with `conversations`. */
+  z.strictObject({ type: z.literal("list") }),
   /** The translator's answer to a write Claude asked to make. "always": this one, and every later one by the same
    *  tool in this conversation, unasked. */
   z.strictObject({ type: z.literal("answer"), convId: ConvId, toolUseId: z.string().min(1).max(200), decision: z.enum(["allow", "always", "deny"]) }),
@@ -88,6 +90,8 @@ export const ServerMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean(), asks: z.array(Ask) }),
   /** One message from Claude Code, as it came, to be folded onto the conversation's snapshot. */
   z.strictObject({ type: z.literal("message"), convId: ConvId, message: z.unknown() }),
+  /** The conversations something was said in, the one used last first. `usedAt` is UTC ("YYYY-MM-DD HH:MM:SS"). */
+  z.strictObject({ type: z.literal("conversations"), conversations: z.array(z.strictObject({ id: ConvId, title: z.string().nullable(), usedAt: z.string() })) }),
   /** Claude asks to make a write: it waits until the translator answers, or the turn is stopped. */
   z.strictObject({ type: z.literal("ask"), convId: ConvId, ask: Ask }),
   /** A write that was asked about no longer is: answered, or withdrawn ("cancelled") when the turn stopped. */

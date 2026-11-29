@@ -1,12 +1,15 @@
 // The conversations with Claude, as the server holds them: one Claude Code per conversation, started when something
 // is first said and kept between turns. The host folds what Claude Code says into the conversation's state, keeps
-// what the app must keep itself (the session id, each turn's end), and passes every message on to whoever watches.
+// what the app must keep itself (the session id, each turn's end, a copy of the conversation's file), and passes every
+// message on to whoever watches. A conversation from before this run of the server is read back from Claude Code's
+// file, with the turns' ends put back, and gone on with under the same session.
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk"
 
-import { applyMessage, emptyConversation, type Conversation } from "../../shared/fold.ts"
+import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
 import type { Ask } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
+import type { SessionStore } from "./keep.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
 import { WRITE_TOOLS, previewWrite } from "./tools.ts"
@@ -43,10 +46,18 @@ export const permission = (decision: Decision, input: Record<string, unknown>): 
 
 export type AgentHost = ReturnType<typeof createAgentHost>
 
-export function createAgentHost({ book, writer, records, agentDir, openSession = startClaudeCode }: {
+/** A conversation's name, until someone gives it a better one: how the first thing said in it begins. */
+const titleOf = (text: string) => {
+  const line = text.trim().split("\n")[0]!.trim()
+  return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line
+}
+
+export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode }: {
   book: BookReader
   writer: Writer
   records: Records
+  /** Claude Code's files of the conversations: read back, kept, put back. */
+  store: SessionStore
   /** Claude's working folder. */
   agentDir: string
   /** How a Claude Code is started: the real one, or a stand-in that replays a recording. */
@@ -59,8 +70,12 @@ export function createAgentHost({ book, writer, records, agentDir, openSession =
     asks: Map<string, { ask: Ask; settle: (decision: Decision) => void }>
     /** The tools the translator allowed for the rest of this conversation, as this run of the server knows it. */
     always: Set<string>
+    /** What was said before this run of the server has been read back (or there was nothing to read). */
+    read: boolean
+    /** The reading under way, so that two who ask wait for the same one. */
+    reading: Promise<void> | null
   }
-  const hold = (state: Conversation): Held => ({ state, session: null, asks: new Map(), always: new Set() })
+  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), read, reading: null })
   const conversations = new Map<string, Held>()
   const watchers = new Set<(event: HostEvent) => void>()
   const say = (event: HostEvent) => {
@@ -113,9 +128,37 @@ export function createAgentHost({ book, writer, records, agentDir, openSession =
     const record = records.conversation(convId)
     if (!record) return null
     // one from before this run: its session id is what the next message goes on with
-    const conversation = hold({ ...emptyConversation, sessionId: record.sessionId, model: record.model })
+    const conversation = hold({ ...emptyConversation, sessionId: record.sessionId, model: record.model }, record.sessionId === null)
     conversations.set(convId, conversation)
     return conversation
+  }
+
+  /** Read back what was said in a conversation before this run: Claude Code's file (put back first, if it was swept
+   *  away), with the turns' ends the app kept. One that cannot be read is said so, and stays to be tried again. */
+  const readBack = (convId: string, held: Held): Promise<void> => {
+    if (held.read) return Promise.resolve()
+    return (held.reading ??= (async () => {
+      const { sessionId, model } = held.state
+      try {
+        if (!sessionId) return
+        store.restore(sessionId)
+        const read = foldStored(await store.read(sessionId), records.turns(sessionId))
+        held.state = { ...read, sessionId, model }
+        held.read = true
+      } catch (e) {
+        say({ type: "error", convId, message: `What was said in this conversation could not be read back: ${e instanceof Error ? e.message : String(e)}` })
+      } finally {
+        held.reading = null
+      }
+    })())
+  }
+  /** A copy of the conversation's file, against Claude Code's sweep. One that fails is reported; the conversation goes on. */
+  const keep = (sessionId: string | null) => {
+    try {
+      if (sessionId) store.save(sessionId)
+    } catch (e) {
+      console.error(`the file of conversation ${sessionId} could not be kept:`, e)
+    }
   }
 
   /** Read one Claude Code until it ends: fold, keep, pass on. */
@@ -127,8 +170,10 @@ export function createAgentHost({ book, writer, records, agentDir, openSession =
         const state = (conversation.state = applyMessage(before, message))
         if (state.sessionId && state.sessionId !== before.sessionId) records.setSession(convId, state.sessionId)
         const ended = state.items.length > before.items.length ? state.items.at(-1) : undefined
-        if (ended?.type === "turn" && state.sessionId && ended.userUuid)
+        if (ended?.type === "turn" && state.sessionId && ended.userUuid) {
           records.addTurn({ sessionId: state.sessionId, userUuid: ended.userUuid, reason: ended.reason, isError: ended.isError, ms: ended.ms, cost: ended.cost })
+          keep(state.sessionId)
+        }
         say({ type: "message", convId, message })
       }
     } catch (e) {
@@ -137,6 +182,8 @@ export function createAgentHost({ book, writer, records, agentDir, openSession =
       // Claude Code has gone. What was said stays; the next message starts another, going on with the same session.
       if (conversation.session === session) conversation.session = null
       withdrawAsks(conversation)
+      // once more now that it has gone: on its way out Claude Code still wrote to the file
+      keep(conversation.state.sessionId)
       conversation.state = { ...conversation.state, status: "idle", live: null }
       say({ type: "snapshot", ...snapshot(convId, conversation) })
     }
@@ -144,23 +191,34 @@ export function createAgentHost({ book, writer, records, agentDir, openSession =
 
   return {
     /** Begin a conversation under the page's id for it — or open it, if there is one already. */
-    start(convId: string): Snapshot {
+    async start(convId: string): Promise<Snapshot> {
       if (!find(convId)) {
         records.create(convId, DEFAULTS.model, DEFAULTS.effort)
-        conversations.set(convId, hold(emptyConversation))
+        conversations.set(convId, hold(emptyConversation, true))
       }
-      return snapshot(convId, find(convId)!)
+      const conversation = find(convId)!
+      await readBack(convId, conversation)
+      return snapshot(convId, conversation)
     },
-    open(convId: string): Snapshot | null {
+    /** A conversation as it stands; one from before this run is read back first. null when there is none. */
+    async open(convId: string): Promise<Snapshot | null> {
       const conversation = find(convId)
-      return conversation ? snapshot(convId, conversation) : null
+      if (!conversation) return null
+      await readBack(convId, conversation)
+      return snapshot(convId, conversation)
     },
-    /** Say something to Claude. Claude Code is started if it is not running. */
-    send(convId: string, text: string): void {
+    /** The conversations something was said in, the one used last first. */
+    list: () => records.list(),
+    /** Say something to Claude. Claude Code is started if it is not running — going on with the conversation's
+     *  session, if it had one. */
+    async send(convId: string, text: string): Promise<void> {
       const conversation = find(convId)
       if (!conversation) throw new Error(`no conversation ${convId}`)
+      // what was said before comes first: what Claude Code says now is folded onto it
+      await readBack(convId, conversation)
       if (!conversation.session) {
         const record = records.conversation(convId)
+        if (record && record.title === null) records.setTitle(convId, titleOf(text))
         const session = openSession({ cwd: agentDir, book, writer, model: record?.model ?? DEFAULTS.model, effort: (record?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined, ask: asking(convId, conversation) })
         conversation.session = session
         void follow(convId, session)
