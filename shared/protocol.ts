@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 9
+export const PROTOCOL_VERSION = 10
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -113,6 +113,12 @@ export type Change = z.infer<typeof Change>
 const none = z.strictObject({})
 
 /** Every request there is: its name, what is sent with it, what comes back. */
+/** Tool calls of Claude's, by the ids Claude Code gave them. */
+const ToolUseIds = z.array(z.string().regex(/^[\w-]{1,100}$/)).max(1000)
+/** The change a tool call of Claude's made, and whether it still stands. */
+export const AgentChange = z.strictObject({ toolUseId: z.string(), opId: z.int(), segmentIds: z.array(z.int()), undone: z.boolean() })
+export type AgentChange = z.infer<typeof AgentChange>
+
 export const REQUESTS = {
   getBook: { params: none, result: Book },
   listChapters: { params: none, result: z.array(Chapter) },
@@ -135,6 +141,12 @@ export const REQUESTS = {
   undo: { params: none, result: Change.nullable() },
   /** Do again the translator's change taken back last; null when there is none. */
   redo: { params: none, result: Change.nullable() },
+  /** The changes these tool calls of Claude's made, oldest first. A call that changed nothing has none. */
+  agentChanges: { params: z.strictObject({ toolUseIds: ToolUseIds }), result: z.array(AgentChange) },
+  /** Take back the changes these tool calls of Claude's made — a conversation's, from a chosen turn on — newest first,
+   *  as one step: the changes taken back. Refused (409), none taken back, when a later change that is not among them
+   *  touched the same thing. */
+  undoAgent: { params: z.strictObject({ toolUseIds: ToolUseIds }), result: z.array(Change) },
 } as const
 
 export type RequestName = keyof typeof REQUESTS

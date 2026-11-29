@@ -230,6 +230,33 @@ describe("the server over HTTP", () => {
     assert.equal(book.listSegments(chapter.id).length, chapter.segmentCount)
   })
 
+  test("Claude's changes are listed and taken back over HTTP by their tool calls; a later change of the translator's stands in the way", async () => {
+    const chapter = book.listChapters().find((c) => c.translatedCount < c.segmentCount)!
+    const [a, b] = book.listSegments(chapter.id).filter((s) => s.targetDoc === null)
+    const doc = (text: string) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] })
+    writer.execute("updateSegment", { id: a!.id, targetDoc: doc("Claude의 하나"), status: "draft" }, { actor: "agent", toolUseId: "toolu_http_a" })
+    writer.execute("updateSegment", { id: b!.id, targetDoc: doc("Claude의 둘"), status: "draft" }, { actor: "agent", toolUseId: "toolu_http_b" })
+    const listed = await api("agentChanges", { toolUseIds: ["toolu_http_a", "toolu_http_b", "toolu_http_none"] })
+    assert.deepEqual(listed.json().map((c: { toolUseId: string; segmentIds: number[]; undone: boolean }) => [c.toolUseId, c.segmentIds, c.undone]), [["toolu_http_a", [a!.id], false], ["toolu_http_b", [b!.id], false]])
+    // the translator's ⌘Z is not Claude's: it takes back nothing of these
+    assert.equal((await api("undo", {})).json(), null)
+    // the translator changes one of them: neither is taken back
+    const mine = await api("updateSegment", { id: b!.id, patch: { targetDoc: doc("번역자가 고침") }, expectVersion: book.getSegments([b!.id])[0]!.version })
+    assert.equal(mine.status, 200, mine.text)
+    const refusedOver = await api("undoAgent", { toolUseIds: ["toolu_http_a", "toolu_http_b"] })
+    assert.equal(refusedOver.status, 409)
+    assert.match(refusedOver.json().error, new RegExp(`You changed ¶${b!.id} after this`))
+    assert.equal(book.getSegments([a!.id])[0]!.targetText, "Claude의 하나")
+    // the translator's change taken back, both go
+    assert.ok((await api("undo", {})).json())
+    const undone = await api("undoAgent", { toolUseIds: ["toolu_http_a", "toolu_http_b"] })
+    assert.equal(undone.status, 200, undone.text)
+    assert.deepEqual(undone.json().map((c: { segmentIds: number[]; actor: string }) => [c.segmentIds, c.actor]), [[[b!.id], "agent"], [[a!.id], "agent"]])
+    assert.deepEqual(book.getSegments([a!.id, b!.id]).map((s) => s.targetDoc), [null, null])
+    assert.deepEqual((await api("agentChanges", { toolUseIds: ["toolu_http_a", "toolu_http_b"] })).json().map((c: { undone: boolean }) => c.undone), [true, true])
+    assert.equal((await api("undoAgent", { toolUseIds: ["no spaces allowed"] })).status, 400)
+  })
+
   test("a draft is kept and shown with its paragraph, and goes when the translation is saved or it is dropped", async () => {
     const chapter = book.listChapters().find((c) => c.translatedCount < c.segmentCount)!
     const was = book.listSegments(chapter.id).find((s) => s.targetDoc === null)!

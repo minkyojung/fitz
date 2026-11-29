@@ -68,6 +68,10 @@ export function answer({ book, writer }: Library, name: string, params: unknown)
       return writer.undo()
     case "redo":
       return writer.redo()
+    case "agentChanges":
+      return writer.agentChanges(sent(name).toolUseIds)
+    case "undoAgent":
+      return writer.undoAgent(sent(name).toolUseIds)
     default: {
       // every request in the protocol is answered here: a new one that is not fails to compile
       const unanswered: never = name
