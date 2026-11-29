@@ -7,8 +7,10 @@ import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import { RequestError, openBook, type BookReader } from "../book.ts"
+import { openWriter, type Writer } from "../commands.ts"
 import { bookCopy } from "../testing.ts"
-import { READ_BUDGET, bookOverview, readParagraphs } from "./tools.ts"
+import { fixtureBook } from "./fixture-book.ts"
+import { READ_BUDGET, bookOverview, previewWrite, readParagraphs, setTranslation } from "./tools.ts"
 
 describe("what Claude reads of the book", () => {
   let dir: string
@@ -102,5 +104,95 @@ describe("what Claude reads of the book", () => {
     const image = String(sql.prepare("SELECT image_path FROM page LIMIT 1").get()?.image_path)
     assert.ok(pdf.length > 5 && image.length > 5)
     for (const forbidden of [pdf, pdf.split("/").pop()!, image, "out/pages/", "/pages/page-"]) assert.ok(!text.includes(forbidden), `"${forbidden}" is in what Claude reads`)
+  })
+})
+
+describe("what Claude writes to the book", () => {
+  let dir: string
+  let n = 0
+  const open: { close: () => void }[] = []
+  before(() => { dir = mkdtempSync(join(tmpdir(), "fitz-write-tools-")) })
+  after(() => {
+    for (const o of open) o.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const refused = (status: number, message?: RegExp) => (e: unknown) => e instanceof RequestError && e.status === status && (!message || message.test(e.message))
+  /** The fixture book: ¶1 and ¶2 are translated (draft), ¶3 to ¶5 are not. */
+  const library = async () => {
+    const path = await fixtureBook(join(dir, `book-${n++}.db`))
+    const book = openBook(path)
+    const writer = openWriter(path)
+    const sql = new DatabaseSync(path, { readOnly: true })
+    open.push(book, writer, sql)
+    const row = (id: number) => ({ ...sql.prepare("SELECT * FROM segment WHERE id = ?").get(id) })
+    const ops = () => sql.prepare("SELECT name, actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
+    return { book, writer, sql, row, ops }
+  }
+
+  test("a translation is written as Claude's, as a draft, under the tool call that made it", async () => {
+    const { book, writer, row, ops } = await library()
+    const version = Number(row(3).version)
+    const wrote = setTranslation({ book, writer }, { id: 3, text: "마라가 장부를 맡았다.", expectVersion: version }, "toolu_1")
+    assert.deepEqual(wrote, { id: 3, status: "draft", version: row(3).version, targetText: "마라가 장부를 맡았다." })
+    assert.ok(Number(row(3).version) > version)
+    assert.equal(row(3).target_doc, JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "마라가 장부를 맡았다." }] }] }))
+    assert.deepEqual(ops(), [{ name: "updateSegment", actor: "agent", tool_use_id: "toolu_1", segment_ids: "[3]" }])
+    // and it is taken back by that tool call
+    assert.equal(writer.undoAgent(["toolu_1"]).length, 1)
+    assert.equal(row(3).target_doc, null)
+    assert.equal(row(3).status, "untranslated")
+  })
+
+  test("each line is a block of the translation; blank lines and the space around a line are dropped", async () => {
+    const { book, writer, row } = await library()
+    const wrote = setTranslation({ book, writer }, { id: 3, text: "  첫 줄  \n\n둘째 줄\n", expectVersion: Number(row(3).version) }, "toolu_1")
+    assert.equal(wrote.targetText, "첫 줄\n둘째 줄")
+    assert.equal(JSON.parse(String(row(3).target_doc)).content.length, 2)
+  })
+
+  test("a paragraph the translator had confirmed goes back to draft: confirming is the translator's", async () => {
+    const { book, writer, row } = await library()
+    writer.execute("updateSegment", { id: 2, status: "final" })
+    const preview = previewWrite(book, "set_translation", { id: 2, text: "항구가 먼저 깼다.", expectVersion: Number(row(2).version) })
+    assert.deepEqual(preview, { segmentId: 2, before: String(row(2).target_text), after: "항구가 먼저 깼다.", status: "final", demoted: true })
+    assert.equal(setTranslation({ book, writer }, { id: 2, text: "항구가 먼저 깼다.", expectVersion: Number(row(2).version) }, "toolu_1").status, "draft")
+  })
+
+  test("what a write would do is worked out before anyone is asked, and changes nothing", async () => {
+    const { book, row, ops } = await library()
+    const before = row(3)
+    assert.deepEqual(previewWrite(book, "set_translation", { id: 3, text: "마라가 장부를 맡았다.\n\n", expectVersion: Number(before.version) }), { segmentId: 3, before: "", after: "마라가 장부를 맡았다.", status: "untranslated", demoted: false })
+    assert.deepEqual(row(3), before)
+    assert.deepEqual(ops(), [])
+  })
+
+  test("a write that cannot be made is refused before it is asked about and when it is made, saying why — and writes nothing", async () => {
+    const { book, writer, row, ops } = await library()
+    const v = (id: number) => Number(row(id).version)
+    const cases: [Record<string, unknown>, number, RegExp][] = [
+      [{ id: 3, text: "번역", expectVersion: v(3) + 1 }, 409, /¶3 changed since you read it; read it again/],
+      [{ id: 999, text: "번역", expectVersion: 1 }, 404, /paragraph 999 not found/],
+      [{ id: 3, text: " \n ", expectVersion: v(3) }, 400, /empty/],
+      [{ id: 2, text: String(row(2).target_text), expectVersion: v(2) }, 400, /already/],
+      [{ id: 3, text: "번역" }, 400, /expectVersion/],
+      [{ id: "3", text: "번역", expectVersion: v(3) }, 400, /id/],
+      [{ id: 3, text: "번역", expectVersion: v(3), status: "final" }, 400, /status/],
+    ]
+    for (const [input, status, message] of cases) {
+      assert.throws(() => previewWrite(book, "set_translation", input), refused(status, message), JSON.stringify(input))
+      assert.throws(() => setTranslation({ book, writer }, input, "toolu_1"), refused(status, message), JSON.stringify(input))
+    }
+    assert.throws(() => previewWrite(book, "delete_everything", {}), refused(404))
+    assert.throws(() => setTranslation({ book, writer }, { id: 3, text: "번역", expectVersion: v(3) }, ""), /tool call/, "a change with no tool call to its name could not be taken back by it")
+    assert.deepEqual(ops(), [])
+  })
+
+  test("a paragraph changed between the asking and the writing is not overwritten", async () => {
+    const { book, writer, row } = await library()
+    const input = { id: 3, text: "Claude의 번역", expectVersion: Number(row(3).version) }
+    previewWrite(book, "set_translation", input)
+    writer.execute("updateSegment", { id: 3, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "번역자의 번역" }] }] } })
+    assert.throws(() => setTranslation({ book, writer }, input, "toolu_1"), refused(409, /read it again/))
+    assert.equal(row(3).target_text, "번역자의 번역")
   })
 })

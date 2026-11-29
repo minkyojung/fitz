@@ -1,10 +1,15 @@
 // The conversations with Claude, as the server holds them: one Claude Code per conversation, started when something
 // is first said and kept between turns. The host folds what Claude Code says into the conversation's state, keeps
 // what the app must keep itself (the session id, each turn's end), and passes every message on to whoever watches.
+import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk"
+
 import { applyMessage, emptyConversation, type Conversation } from "../../shared/fold.ts"
-import type { BookReader } from "../book.ts"
+import type { Ask } from "../../shared/live-protocol.ts"
+import { RequestError, type BookReader } from "../book.ts"
+import type { Writer } from "../commands.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
+import { WRITE_TOOLS, previewWrite } from "./tools.ts"
 
 /** A conversation as it stands. */
 export interface Snapshot {
@@ -12,25 +17,51 @@ export interface Snapshot {
   state: Conversation
   /** A turn is under way. */
   working: boolean
+  /** The writes Claude is waiting to be allowed. */
+  asks: Ask[]
 }
 
 export type HostEvent =
   | ({ type: "snapshot" } & Snapshot)
   /** One message from Claude Code, as it came: the page folds it as the host did. */
   | { type: "message"; convId: string; message: unknown }
+  /** Claude asks to make a write, and waits. */
+  | { type: "ask"; convId: string; ask: Ask }
+  /** A write asked about no longer is: answered, or withdrawn. */
+  | { type: "asked"; convId: string; toolUseId: string; decision: Decision }
   | { type: "error"; convId: string; message: string }
+
+/** What the translator said to a write Claude asked to make — or that the turn stopped before they said anything. */
+export type Decision = "allow" | "always" | "deny" | "cancelled"
+
+/** Claude Code's answer for each decision. "always" is kept by the host, for the conversation: the rule Claude Code
+ *  would suggest is written to a settings file and outlives it. */
+export const permission = (decision: Decision, input: Record<string, unknown>): PermissionResult =>
+  decision === "allow" || decision === "always"
+    ? { behavior: "allow", updatedInput: input }
+    : { behavior: "deny", message: decision === "deny" ? "The translator declined this. Do not try it another way; ask, or carry on without it." : "The turn was stopped before the translator answered." }
 
 export type AgentHost = ReturnType<typeof createAgentHost>
 
-export function createAgentHost({ book, records, agentDir, openSession = startClaudeCode }: {
+export function createAgentHost({ book, writer, records, agentDir, openSession = startClaudeCode }: {
   book: BookReader
+  writer: Writer
   records: Records
   /** Claude's working folder. */
   agentDir: string
   /** How a Claude Code is started: the real one, or a stand-in that replays a recording. */
   openSession?: (config: SessionConfig) => Session
 }) {
-  const conversations = new Map<string, { state: Conversation; session: Session | null }>()
+  interface Held {
+    state: Conversation
+    session: Session | null
+    /** The writes waiting for the translator, by tool call; `settle` gives Claude Code its answer. */
+    asks: Map<string, { ask: Ask; settle: (decision: Decision) => void }>
+    /** The tools the translator allowed for the rest of this conversation, as this run of the server knows it. */
+    always: Set<string>
+  }
+  const hold = (state: Conversation): Held => ({ state, session: null, asks: new Map(), always: new Set() })
+  const conversations = new Map<string, Held>()
   const watchers = new Set<(event: HostEvent) => void>()
   const say = (event: HostEvent) => {
     for (const heard of watchers) {
@@ -41,7 +72,39 @@ export function createAgentHost({ book, records, agentDir, openSession = startCl
       }
     }
   }
-  const snapshot = (convId: string, state: Conversation): Snapshot => ({ convId, state, working: state.status === "running" })
+  const snapshot = (convId: string, held: Held): Snapshot => ({ convId, state: held.state, working: held.state.status === "running", asks: [...held.asks.values()].map((a) => a.ask) })
+  /** Nobody is left to answer: the turn stopped, or its Claude Code has gone. */
+  const withdrawAsks = (held: Held) => {
+    for (const { settle } of [...held.asks.values()]) settle("cancelled")
+  }
+
+  /** A use of a tool that is not a read, put to the translator: Claude Code waits for what this resolves to. What the
+   *  write would do is worked out first — one that cannot be made is refused here, with the reason, and nobody is asked. */
+  const asking = (convId: string, held: Held): CanUseTool => async (toolName, input, { signal, toolUseID }) => {
+    if (!WRITE_TOOLS.includes(toolName)) return { behavior: "deny", message: `${toolName} is not available in this conversation.` }
+    const tool = toolName.slice("mcp__fitz__".length)
+    let preview
+    try {
+      preview = previewWrite(book, tool, input)
+    } catch (e) {
+      if (e instanceof RequestError) return { behavior: "deny", message: e.message }
+      throw e
+    }
+    if (held.always.has(tool)) return permission("always", input)
+    return new Promise((resolve) => {
+      const ask: Ask = { toolUseId: toolUseID, tool, preview }
+      const settle = (decision: Decision) => {
+        if (!held.asks.delete(toolUseID)) return
+        if (decision === "always") held.always.add(tool)
+        say({ type: "asked", convId, toolUseId: toolUseID, decision })
+        resolve(permission(decision, input))
+      }
+      held.asks.set(toolUseID, { ask, settle })
+      say({ type: "ask", convId, ask })
+      signal.addEventListener("abort", () => settle("cancelled"), { once: true })
+      if (signal.aborted) settle("cancelled")
+    })
+  }
 
   /** The conversation, if this run of the server knows it or the book's records do. */
   const find = (convId: string) => {
@@ -50,7 +113,7 @@ export function createAgentHost({ book, records, agentDir, openSession = startCl
     const record = records.conversation(convId)
     if (!record) return null
     // one from before this run: its session id is what the next message goes on with
-    const conversation = { state: { ...emptyConversation, sessionId: record.sessionId, model: record.model }, session: null }
+    const conversation = hold({ ...emptyConversation, sessionId: record.sessionId, model: record.model })
     conversations.set(convId, conversation)
     return conversation
   }
@@ -73,8 +136,9 @@ export function createAgentHost({ book, records, agentDir, openSession = startCl
     } finally {
       // Claude Code has gone. What was said stays; the next message starts another, going on with the same session.
       if (conversation.session === session) conversation.session = null
+      withdrawAsks(conversation)
       conversation.state = { ...conversation.state, status: "idle", live: null }
-      say({ type: "snapshot", ...snapshot(convId, conversation.state) })
+      say({ type: "snapshot", ...snapshot(convId, conversation) })
     }
   }
 
@@ -83,13 +147,13 @@ export function createAgentHost({ book, records, agentDir, openSession = startCl
     start(convId: string): Snapshot {
       if (!find(convId)) {
         records.create(convId, DEFAULTS.model, DEFAULTS.effort)
-        conversations.set(convId, { state: emptyConversation, session: null })
+        conversations.set(convId, hold(emptyConversation))
       }
-      return snapshot(convId, find(convId)!.state)
+      return snapshot(convId, find(convId)!)
     },
     open(convId: string): Snapshot | null {
       const conversation = find(convId)
-      return conversation ? snapshot(convId, conversation.state) : null
+      return conversation ? snapshot(convId, conversation) : null
     },
     /** Say something to Claude. Claude Code is started if it is not running. */
     send(convId: string, text: string): void {
@@ -97,15 +161,26 @@ export function createAgentHost({ book, records, agentDir, openSession = startCl
       if (!conversation) throw new Error(`no conversation ${convId}`)
       if (!conversation.session) {
         const record = records.conversation(convId)
-        const session = openSession({ cwd: agentDir, book, model: record?.model ?? DEFAULTS.model, effort: (record?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined })
+        const session = openSession({ cwd: agentDir, book, writer, model: record?.model ?? DEFAULTS.model, effort: (record?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined, ask: asking(convId, conversation) })
         conversation.session = session
         void follow(convId, session)
       }
       conversation.session.send(text)
     },
-    /** Stop the turn under way. The conversation stays. */
+    /** The translator's answer to a write Claude asked to make. False when no such write is waiting (answered
+     *  already, or withdrawn). */
+    answer(convId: string, toolUseId: string, decision: "allow" | "always" | "deny"): boolean {
+      const waiting = conversations.get(convId)?.asks.get(toolUseId)
+      if (!waiting) return false
+      waiting.settle(decision)
+      return true
+    },
+    /** Stop the turn under way. The conversation stays; a write still waiting to be allowed is withdrawn. */
     async stop(convId: string): Promise<void> {
-      await conversations.get(convId)?.session?.interrupt()
+      const conversation = conversations.get(convId)
+      if (!conversation) return
+      withdrawAsks(conversation)
+      await conversation.session?.interrupt()
     },
     /** Hear of everything from now on. Returns what stops the hearing. */
     watch(heard: (event: HostEvent) => void): () => void {
@@ -114,6 +189,7 @@ export function createAgentHost({ book, records, agentDir, openSession = startCl
     },
     /** End every Claude Code, and wait for each to have gone: on its way out it still writes to its file. */
     async close(): Promise<void> {
+      for (const conversation of conversations.values()) withdrawAsks(conversation)
       await Promise.all([...conversations.values()].map((c) => c.session?.close()))
     },
   }

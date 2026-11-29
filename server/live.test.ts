@@ -18,6 +18,7 @@ import { COOKIE, createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
 import { createAgentHost, type AgentHost } from "./agent/host.ts"
 import { openRecords, type Records } from "./agent/records.ts"
+import { fixtureBook } from "./agent/fixture-book.ts"
 import { recording, stubSessions } from "./agent/stub-session.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
@@ -71,7 +72,7 @@ describe("the live channel", () => {
     server = createBookServer({ book, writer, pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
     // Claude Code is a recording here, played a message every 2 ms so that a turn takes a while
-    host = createAgentHost({ book, records, agentDir: join(dir, "agent"), openSession: stubSessions("talk", { pace: 2 }).open })
+    host = createAgentHost({ book, writer, records, agentDir: join(dir, "agent"), openSession: stubSessions("talk", { pace: 2 }).open })
     live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
@@ -211,5 +212,92 @@ describe("the live channel", () => {
     live.close()
     await closed
     assert.equal(ws.readyState, WebSocket.CLOSED)
+  })
+})
+
+describe("a write Claude asks to make, over the live channel", () => {
+  let dir: string
+  let book: BookReader
+  let writer: Writer
+  let server: Server
+  let live: ReturnType<typeof attachLive>
+  let records: Records
+  let host: AgentHost
+  let port: number
+  const sockets: WebSocket[] = []
+
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), "fitz-live-write-"))
+    // the book the recording was made on
+    const path = await fixtureBook(join(dir, "book.db"))
+    book = openBook(path)
+    writer = openWriter(path)
+    server = createBookServer({ book, writer, pagesDir: dir, token: TOKEN, clientDir: dir, bootId: BOOT })
+    records = openRecords(path)
+    host = createAgentHost({ book, writer, records, agentDir: join(dir, "agent"), openSession: stubSessions("write", { pace: 1 }).open })
+    live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+    port = (server.address() as AddressInfo).port
+  })
+  after(async () => {
+    for (const ws of sockets) ws.terminate()
+    live?.close()
+    await new Promise((done) => server?.close(done))
+    await host?.close()
+    records?.close()
+    book?.close()
+    writer?.close()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** A page: what it has heard, and a way to say something once it is connected. */
+  const page = async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    sockets.push(ws)
+    const heard: ServerMessage[] = []
+    ws.on("message", (data) => heard.push(ServerMessage.parse(JSON.parse(String(data)))))
+    await new Promise((done) => ws.once("open", done))
+    return { heard, tell: (message: unknown) => ws.send(JSON.stringify(message)) }
+  }
+  const until = async (done: () => boolean, what: string) => {
+    for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 10))
+    assert.ok(done(), what)
+  }
+
+  test("the write is put to every page with what it would do; a page's answer makes it, and the book's change is said", async () => {
+    const first = await page()
+    first.tell({ type: "start", convId: "conv-w" } satisfies ClientMessage)
+    first.tell({ type: "send", convId: "conv-w", text: "¶3을 옮겨서 넣어 줘." } satisfies ClientMessage)
+    await until(() => first.heard.some((m) => m.type === "ask"), "the write is asked about")
+    const asked = first.heard.find((m) => m.type === "ask")
+    assert.ok(asked?.type === "ask" && asked.convId === "conv-w")
+    const { ask } = asked
+    assert.deepEqual({ tool: ask.tool, segmentId: ask.preview.segmentId, before: ask.preview.before }, { tool: "set_translation", segmentId: 3, before: "" })
+    assert.equal(book.getSegments([3])[0]!.targetDoc, null, "nothing is written while it waits")
+    // a page that opens the conversation now is given the question too
+    const late = await page()
+    late.tell({ type: "open", convId: "conv-w" } satisfies ClientMessage)
+    await until(() => late.heard.some((m) => m.type === "snapshot"), "the late page has the conversation")
+    const snapshot = late.heard.find((m) => m.type === "snapshot")
+    assert.deepEqual(snapshot?.type === "snapshot" && snapshot.asks, [ask])
+
+    // what is not an answer is not taken, and answers nothing
+    first.tell({ type: "answer", convId: "conv-w", toolUseId: ask.toolUseId, decision: "cancelled" })
+    first.tell({ type: "answer", convId: "conv-w", toolUseId: "toolu_nobody", decision: "allow" } satisfies ClientMessage)
+    await until(() => first.heard.filter((m) => m.type === "error").length === 2, "both are refused")
+    assert.equal(book.getSegments([3])[0]!.targetDoc, null)
+
+    late.tell({ type: "answer", convId: "conv-w", toolUseId: ask.toolUseId, decision: "allow" } satisfies ClientMessage)
+    await until(() => first.heard.some((m) => m.type === "changed"), "the book's change is said")
+    assert.deepEqual(first.heard.filter((m) => m.type === "asked"), [{ type: "asked", convId: "conv-w", toolUseId: ask.toolUseId, decision: "allow" }])
+    const changed = first.heard.find((m) => m.type === "changed")
+    assert.deepEqual(changed?.type === "changed" && { name: changed.change.name, segmentIds: changed.change.segmentIds, kind: changed.change.kind, actor: changed.change.actor }, { name: "updateSegment", segmentIds: [3], kind: "do", actor: "agent" })
+    assert.equal(book.getSegments([3])[0]!.targetText, ask.preview.after)
+    await until(() => host.open("conv-w")?.working === false, "the turn ends")
+    assert.deepEqual(host.open("conv-w")?.asks, [])
+    // answered once: a second answer finds nothing waiting
+    first.tell({ type: "answer", convId: "conv-w", toolUseId: ask.toolUseId, decision: "deny" } satisfies ClientMessage)
+    await until(() => first.heard.filter((m) => m.type === "error").length === 3, "the late answer is refused")
+    assert.equal(book.getSegments([3])[0]!.targetText, ask.preview.after)
   })
 })

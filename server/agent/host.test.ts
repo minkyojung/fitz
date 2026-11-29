@@ -8,8 +8,10 @@ import { after, before, describe, test } from "node:test"
 
 import { foldAll } from "../../shared/fold.ts"
 import { openBook, type BookReader } from "../book.ts"
+import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
 import { createAgentHost, type HostEvent } from "./host.ts"
+import { FIXTURE_PARAGRAPHS } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
 import { DEFAULTS } from "./session.ts"
 import { recording, stubSessions } from "./stub-session.ts"
@@ -20,24 +22,27 @@ describe("the host of the conversations", () => {
   let dir: string
   let path: string
   let book: BookReader
+  let writer: Writer
   let records: Records
   let sql: DatabaseSync
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "fitz-host-"))
     path = await fixtureBook(join(dir, "book.db"))
     book = openBook(path)
+    writer = openWriter(path)
     records = openRecords(path)
     sql = new DatabaseSync(path, { readOnly: true })
   })
   after(() => {
     book?.close()
+    writer?.close()
     records?.close()
     sql?.close()
     rmSync(dir, { recursive: true, force: true })
   })
   const make = (name = "talk") => {
     const sessions = stubSessions(name)
-    const host = createAgentHost({ book, records, agentDir: join(dir, "agent"), openSession: sessions.open })
+    const host = createAgentHost({ book, writer, records, agentDir: join(dir, "agent"), openSession: sessions.open })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
     return { host, sessions, heard }
@@ -140,5 +145,139 @@ describe("the host of the conversations", () => {
     await host.stop("nobody")
     assert.equal(sessions.opened.length, 0)
     await host.close()
+  })
+})
+
+describe("the writes Claude asks to make", () => {
+  let dir: string
+  let n = 0
+  const open: { close: () => void }[] = []
+  before(() => { dir = mkdtempSync(join(tmpdir(), "fitz-host-asks-")) })
+  after(() => {
+    for (const o of open) o.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  /** A host on a fixture book of its own, as the recording found it: ¶3 to ¶5 are not translated. */
+  const make = async (name: "write" | "refuse") => {
+    const path = await fixtureBook(join(dir, `book-${n++}.db`))
+    const book = openBook(path)
+    const writer = openWriter(path)
+    const records = openRecords(path)
+    const sql = new DatabaseSync(path, { readOnly: true })
+    open.push(book, writer, records, sql)
+    const sessions = stubSessions(name)
+    const host = createAgentHost({ book, writer, records, agentDir: join(dir, "agent"), openSession: sessions.open })
+    const heard: HostEvent[] = []
+    host.watch((event) => heard.push(event))
+    const target = (id: number) => sql.prepare("SELECT target_text FROM segment WHERE id = ?").get(id)?.target_text
+    const ops = () => sql.prepare("SELECT actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
+    const asks = () => heard.flatMap((e) => (e.type === "ask" ? [e.ask] : []))
+    const tools = (convId: string) => host.open(convId)!.state.items.flatMap((i) => (i.type === "tool" && i.name === "mcp__fitz__set_translation" ? [i] : []))
+    return { host, writer, sessions, heard, target, ops, asks, tools }
+  }
+
+  test("a write waits for the translator: what it would do is shown, nothing is written, and Claude Code hears nothing until the answer", async () => {
+    const { host, heard, target, ops, asks, tools } = await make("write")
+    host.start("c")
+    host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    assert.equal(asks().length, 1)
+    const ask = asks()[0]!
+    assert.equal(ask.tool, "set_translation")
+    assert.deepEqual({ ...ask.preview, after: "" }, { segmentId: 3, before: "", after: "", status: "untranslated", demoted: false })
+    assert.ok(ask.preview.after.length > 10)
+    // the question is about the tool call the conversation shows, still running
+    assert.deepEqual(tools("c").map((t) => [t.id, t.status]), [[ask.toolUseId, "running"]])
+    assert.deepEqual(host.open("c")!.asks, [ask])
+    assert.equal(host.open("c")!.working, true)
+    assert.equal(target(3), null)
+    assert.deepEqual(ops(), [])
+    assert.deepEqual(heard.filter((e) => e.type === "asked"), [])
+
+    assert.equal(host.answer("c", ask.toolUseId, "allow"), true)
+    await settle()
+    assert.deepEqual(heard.filter((e) => e.type === "asked"), [{ type: "asked", convId: "c", toolUseId: ask.toolUseId, decision: "allow" }])
+    assert.equal(target(3), ask.preview.after)
+    assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[3]" }])
+    assert.deepEqual(tools("c").map((t) => t.status), ["done"])
+    assert.deepEqual(host.open("c")!.asks, [])
+    assert.equal(host.open("c")!.working, false)
+    assert.equal(host.answer("c", ask.toolUseId, "allow"), false, "answered once")
+    await host.close()
+  })
+
+  test("a write the translator declines is not made, and Claude is told so", async () => {
+    const { host, heard, target, ops, asks, tools } = await make("refuse")
+    host.start("c")
+    host.send("c", "¶5를 옮겨서 넣어 줘.")
+    await settle()
+    const ask = asks()[0]!
+    assert.equal(ask.preview.segmentId, 5)
+    host.answer("c", ask.toolUseId, "deny")
+    await settle()
+    assert.deepEqual(heard.filter((e) => e.type === "asked").map((e) => e.type === "asked" && e.decision), ["deny"])
+    assert.equal(target(5), null)
+    assert.deepEqual(ops(), [])
+    const [tool] = tools("c")
+    assert.deepEqual([tool!.status, tool!.result], ["error", "The translator declined this. Do not try it another way; ask, or carry on without it."])
+    assert.equal(host.open("c")!.working, false)
+    await host.close()
+  })
+
+  test("allowed for the conversation, later writes by the tool are made unasked — in that conversation only", async () => {
+    const { host, target, ops, asks } = await make("write")
+    host.start("c")
+    host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    host.answer("c", asks()[0]!.toolUseId, "always")
+    await settle()
+    host.send("c", "¶4도.")
+    await settle()
+    assert.equal(asks().length, 1, "the second write was not asked about")
+    assert.ok(String(target(4)).length > 10)
+    assert.equal(ops().length, 2)
+    await host.close()
+  })
+
+  test("a turn stopped while a write waits: the question is withdrawn and nothing is written", async () => {
+    const { host, sessions, heard, target, ops, asks } = await make("write")
+    host.start("c")
+    host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    const ask = asks()[0]!
+    await host.stop("c")
+    await settle()
+    assert.deepEqual(heard.filter((e) => e.type === "asked"), [{ type: "asked", convId: "c", toolUseId: ask.toolUseId, decision: "cancelled" }])
+    assert.equal(sessions.opened[0]!.interrupted, 1)
+    assert.equal(target(3), null)
+    assert.deepEqual(ops(), [])
+    assert.deepEqual(host.open("c")!.asks, [])
+    assert.equal(host.answer("c", ask.toolUseId, "allow"), false, "too late to allow")
+    await host.close()
+  })
+
+  test("a write that cannot be made is refused with its reason, and the translator is not asked", async () => {
+    const { host, writer, target, ops, asks, tools } = await make("write")
+    // the translator writes ¶3 first: the version Claude read is no longer the paragraph's
+    writer.execute("updateSegment", { id: 3, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "번역자의 번역" }] }] } })
+    host.start("c")
+    host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    assert.deepEqual(asks(), [])
+    assert.equal(target(3), "번역자의 번역")
+    assert.deepEqual(ops().map((o) => o.actor), ["translator"])
+    assert.equal(tools("c").length, 1)
+    await host.close()
+  })
+
+  test("a host that closes while a write waits does not hang, and writes nothing", async () => {
+    const { host, target, asks } = await make("write")
+    host.start("c")
+    host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    assert.equal(asks().length, 1)
+    await host.close()
+    assert.equal(target(3), null)
+    assert.equal(FIXTURE_PARAGRAPHS[2]!.target, undefined, "¶3 starts untranslated in the fixture")
   })
 })

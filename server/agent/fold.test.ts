@@ -73,7 +73,7 @@ describe("the fold", () => {
   })
 
   test("read back from Claude Code's file, a conversation folds to the same as it did live — but for the turns' ends, which the file does not hold", () => {
-    for (const name of ["talk", "stop"]) {
+    for (const name of ["talk", "stop", "write", "refuse"]) {
       const was = foldAll(live(name)).items.filter((i) => i.type !== "turn")
       const read = foldAll(stored(name)).items
       assert.deepEqual(read, was, name)

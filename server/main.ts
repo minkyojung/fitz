@@ -47,7 +47,7 @@ async function start(config: ServerConfig, listening: (port: number) => void): P
   const server = createBookServer({ book, writer, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
   const records = openRecords(config.dbPath)
   // the conversations with Claude; in tests, a recording answers and no Claude Code is started
-  const host = createAgentHost({ book, records, agentDir: config.agentDir, ...(config.claudeRecording ? { openSession: stubSessions(config.claudeRecording, { pace: 2 }).open } : {}) })
+  const host = createAgentHost({ book, writer, records, agentDir: config.agentDir, ...(config.claudeRecording ? { openSession: stubSessions(config.claudeRecording, { pace: 2 }).open } : {}) })
   const live = attachLive(server, { writer, host, token: config.token, bootId })
   server.on("error", (e) => die(`could not listen on 127.0.0.1:${config.port}: ${e.message}`))
   server.listen(config.port, "127.0.0.1", () => listening((server.address() as AddressInfo).port))

@@ -1,12 +1,21 @@
 // A stand-in for Claude Code that replays a recording (fixtures/*.jsonl): each message sent is answered with the
 // recording's next turn — everything up to and including its `result`. For tests of what stands on a session; it
 // spends nothing and starts no process.
+//
+// A write in the recording is asked about as Claude Code asks (the session's `ask`), the replay waiting for the
+// answer; allowed, it is made — on the book the session was given, which must be the recording's (the fixture book).
+// What the recording says next is what was recorded: a test answers as the recording's translator did.
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
 import type { Session, SessionConfig } from "./session.ts"
+import { READ_TOOLS, setTranslation } from "./tools.ts"
+
+/** The uses of tools in a message of Claude's. */
+const toolUses = (message: SDKMessage): { id: string; name: string; input: Record<string, unknown> }[] =>
+  message.type === "assistant" ? (message.message.content as { type: string }[]).filter((block) => block.type === "tool_use") as never : []
 
 export const recording = (name: string): SDKMessage[] =>
   readFileSync(join(import.meta.dirname, "fixtures", `${name}.jsonl`), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as SDKMessage)
@@ -37,6 +46,17 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
       const record = { config, sent: [] as string[], interrupted: 0, closed: false, die: (error?: Error) => push(error ?? null) }
       opened.push(record)
       let turn = 0
+      /** The asking under way, if any: stopping the turn withdraws it. */
+      let asking: AbortController | null = null
+      const useTool = async (use: { id: string; name: string; input: Record<string, unknown> }) => {
+        if (READ_TOOLS.includes(use.name)) return
+        asking = new AbortController()
+        const answer = config.ask ? await config.ask(use.name, use.input, { signal: asking.signal, toolUseID: use.id, requestId: use.id }) : null
+        asking = null
+        if (answer?.behavior !== "allow") return
+        if (use.name !== "mcp__fitz__set_translation") throw new Error(`the stand-in for Claude Code cannot use ${use.name}`)
+        setTranslation({ book: config.book, writer: config.writer }, answer.updatedInput ?? use.input, use.id)
+      }
       return {
         messages: (async function* () {
           for (;;) {
@@ -50,6 +70,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
             if (next instanceof Error) throw next
             if (pace) await new Promise((resolve) => setTimeout(resolve, pace))
             yield next
+            for (const use of toolUses(next)) await useTool(use)
           }
         })(),
         send(text: string) {
@@ -62,6 +83,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         },
         async interrupt() {
           record.interrupted++
+          asking?.abort()
         },
         async close() {
           record.closed = true

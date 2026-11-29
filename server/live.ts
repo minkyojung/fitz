@@ -56,6 +56,10 @@ export function attachLive(server: Server, o: { writer: Writer; host: AgentHost;
           return say(ws, snapshot ? { type: "snapshot", ...snapshot } : { type: "error", convId: said.convId, message: `no conversation ${said.convId}` })
         }
         if (said.type === "send") return o.host.send(said.convId, said.text)
+        if (said.type === "answer") {
+          if (!o.host.answer(said.convId, said.toolUseId, said.decision)) say(ws, { type: "error", convId: said.convId, message: "that question is no longer open" })
+          return
+        }
         if (said.type === "stop") return void o.host.stop(said.convId).catch((e: Error) => say(ws, { type: "error", convId: said.convId, message: e.message }))
       } catch (e) {
         say(ws, { type: "error", convId: said.convId, message: e instanceof Error ? e.message : String(e) })

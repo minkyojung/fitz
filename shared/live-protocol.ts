@@ -40,6 +40,25 @@ const _back: ConversationState = {} as Conversation
 void _same
 void _back
 
+/** A write Claude asks to make, put to the translator before it is made: which tool call, and what it would do. */
+export const Ask = z.strictObject({
+  /** The tool call's id: the same as the tool item's in the conversation. */
+  toolUseId: z.string().min(1),
+  /** The tool, by its own name: set_translation. */
+  tool: z.string(),
+  preview: z.strictObject({
+    segmentId: z.int(),
+    /** The translation as it is ("" for none) and as it would be. */
+    before: z.string(),
+    after: z.string(),
+    /** The paragraph's status now. */
+    status: z.string(),
+    /** It was confirmed, and would go back to draft. */
+    demoted: z.boolean(),
+  }),
+})
+export type Ask = z.infer<typeof Ask>
+
 /** The page's id for a conversation: a uuid it made. */
 const ConvId = z.string().min(1).max(100)
 
@@ -53,6 +72,9 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("send"), convId: ConvId, text: z.string().min(1).max(20_000) }),
   /** Stop the turn under way. */
   z.strictObject({ type: z.literal("stop"), convId: ConvId }),
+  /** The translator's answer to a write Claude asked to make. "always": this one, and every later one by the same
+   *  tool in this conversation, unasked. */
+  z.strictObject({ type: z.literal("answer"), convId: ConvId, toolUseId: z.string().min(1).max(200), decision: z.enum(["allow", "always", "deny"]) }),
 ])
 export type ClientMessage = z.infer<typeof ClientMessage>
 
@@ -63,9 +85,13 @@ export const ServerMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("hello"), protocol: z.int(), bootId: z.string().min(1) }),
   z.strictObject({ type: z.literal("changed"), change: BookChange }),
   /** A conversation as it stands. What the page held of it is replaced; messages for it before this one are in it. */
-  z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean() }),
+  z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean(), asks: z.array(Ask) }),
   /** One message from Claude Code, as it came, to be folded onto the conversation's snapshot. */
   z.strictObject({ type: z.literal("message"), convId: ConvId, message: z.unknown() }),
+  /** Claude asks to make a write: it waits until the translator answers, or the turn is stopped. */
+  z.strictObject({ type: z.literal("ask"), convId: ConvId, ask: Ask }),
+  /** A write that was asked about no longer is: answered, or withdrawn ("cancelled") when the turn stopped. */
+  z.strictObject({ type: z.literal("asked"), convId: ConvId, toolUseId: z.string(), decision: z.enum(["allow", "always", "deny", "cancelled"]) }),
   /** What the page sent could not be taken, or a conversation's Claude Code failed. */
   z.strictObject({ type: z.literal("error"), convId: ConvId.optional(), message: z.string() }),
 ])

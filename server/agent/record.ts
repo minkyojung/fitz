@@ -1,7 +1,7 @@
 // Record a real conversation with Claude Code, for the tests to replay: every message the SDK gives, one a line, and
 // the conversation as the SDK reads it back from Claude Code's file. Run by hand — it spends from the person's plan:
 //
-//   node server/agent/record.ts <scenario>        (talk | stop)
+//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse)
 //
 // It talks about the fixture book (invented text), in a working folder of its own, on the cheapest model, and removes
 // the conversation's file when it is done. Paths of this machine are written out of what it keeps.
@@ -11,14 +11,22 @@ import { join, resolve } from "node:path"
 
 import { deleteSession, getSessionMessages, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
+import { DatabaseSync } from "node:sqlite"
+
 import { openBook } from "../book.ts"
+import { openWriter } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
+import { permission } from "./host.ts"
 import { openSession } from "./session.ts"
 
-const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage) => boolean }> = {
+const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage) => boolean; answer?: "allow" | "deny" }> = {
   // two turns, the first with tool calls
   talk: { says: ["이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.", "고마워. 그 단락에서 번역하기 가장 까다로운 표현 하나만 짚어 줘."] },
   // a turn stopped while the answer is being written
+  // two turns, each writing one paragraph's translation, which the translator allows
+  write: { says: ["세 번째 단락(¶3)을 한국어로 옮겨서 번역문으로 넣어 줘.", "좋아. ¶4도 옮겨서 넣어 줘."], answer: "allow" },
+  // a write the translator declines
+  refuse: { says: ["다섯 번째 단락(¶5)을 한국어로 옮겨서 번역문으로 넣어 줘."], answer: "deny" },
   stop: { says: ["첫 장의 단락을 모두 읽고, 각 단락을 세 문장씩 아주 자세히 설명해 줘."], stopAt: (m) => m.type === "stream_event" && JSON.stringify(m).includes("text_delta") },
 }
 
@@ -35,8 +43,21 @@ const fixtures = resolve(import.meta.dirname, "fixtures")
 /** This machine's paths, written out. */
 const scrub = (text: string) => text.replaceAll(work, "/work").replaceAll(homedir(), "/home")
 
-const book = openBook(await fixtureBook(join(work, "book.db")))
-const session = openSession({ cwd, book, model: "claude-haiku-5-5", effort: "low" })
+const bookPath = await fixtureBook(join(work, "book.db"))
+const book = openBook(bookPath)
+const writer = openWriter(bookPath)
+/** The tool calls the translator was asked about, by the id Claude Code gave each. */
+const asked: string[] = []
+const session = openSession({
+  cwd, book, writer, model: "claude-haiku-5-5", effort: "low",
+  // the translator's answer is the scenario's, given at once
+  ask: async (toolName, input, options) => {
+    const { signal: _signal, ...said } = options
+    console.log("asked:", JSON.stringify({ toolName, input, options: said }))
+    asked.push(String((options as { toolUseID?: string }).toolUseID))
+    return permission(scenario.answer ?? "deny", input)
+  },
+})
 const lines: string[] = []
 let sessionId: string | undefined
 let turn = 0
@@ -64,6 +85,14 @@ for await (const message of session.messages) {
   }
 }
 await session.close()
+// what was measured of writes: the id a tool call is asked about under, the id the stream gave it, and the id its
+// change was logged under are one and the same
+const sql = new DatabaseSync(bookPath, { readOnly: true })
+const logged = sql.prepare("SELECT name, actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((row) => ({ ...row }))
+sql.close()
+const streamed = lines.map((line) => JSON.parse(line)).filter((m) => m.type === "assistant").flatMap((m) => m.message.content).filter((b: { type: string; name?: string }) => b.type === "tool_use" && b.name?.includes("set_translation")).map((b: { id: string }) => b.id)
+if (asked.length || logged.length) console.log("writes:", JSON.stringify({ asked, streamed, logged }))
+writer.close()
 book.close()
 
 writeFileSync(join(fixtures, `${name}.jsonl`), lines.join("\n") + "\n")

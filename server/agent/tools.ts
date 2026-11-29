@@ -4,7 +4,9 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 
+import type { Segment } from "../../shared/protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
+import type { Writer } from "../commands.ts"
 
 /** Characters of source and translation one read may return. A tool result past Claude Code's own limit (25k tokens)
  *  is moved to a file Claude cannot open here, so a long read stops and says how to go on. */
@@ -61,6 +63,69 @@ export function readParagraphs(book: BookReader, { ids, chapterId, around, from 
   return { segments }
 }
 
+// --- writes: Claude's door. Each is the agent's change, under the id of the tool call that made it, and each is put
+// to the translator first (host.ts) with what it would do.
+
+export const WRITE_TOOL_NAMES = ["set_translation"] as const
+/** The names as Claude Code knows them. Not among the allowed tools: every use is asked about. */
+export const WRITE_TOOLS = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
+
+const SET_TRANSLATION = {
+  id: z.number().int().describe("The paragraph's id"),
+  text: z.string().max(50_000).describe("The whole Korean translation. Each line is one block; blank lines are dropped"),
+  expectVersion: z.number().int().describe("The paragraph's `version` as read gave it"),
+}
+const SetTranslation = z.strictObject(SET_TRANSLATION)
+
+/** What a write would do, worked out before the translator is asked: the translation as it is and as it would be. */
+export interface WritePreview {
+  segmentId: number
+  /** "" for no translation yet. */
+  before: string
+  after: string
+  /** The paragraph's status now. */
+  status: string
+  /** It was confirmed (reviewed or final) and would go back to draft. */
+  demoted: boolean
+}
+
+/** The write as it would be made, or the reason it cannot be (a RequestError, said to Claude). */
+function plannedTranslation(book: BookReader, input: unknown) {
+  const parsed = SetTranslation.safeParse(input)
+  if (!parsed.success) throw new RequestError(400, `set_translation: ${z.prettifyError(parsed.error)}`)
+  const { id, text, expectVersion } = parsed.data
+  const current = book.getSegments([id])[0]!
+  if (current.version !== expectVersion) throw new RequestError(409, `¶${id} changed since you read it; read it again before writing`)
+  // one block a line: blank lines and the space around a line are not part of the translation
+  const blocks = text.split("\n").map((line) => line.trim()).filter(Boolean)
+  if (!blocks.length) throw new RequestError(400, "set_translation: the translation is empty")
+  const after = blocks.join("\n")
+  if (after === (current.targetText ?? "")) throw new RequestError(400, `¶${id}'s translation is already this text`)
+  return { id, expectVersion, current, after, targetDoc: { type: "doc", content: blocks.map((block) => ({ type: "paragraph", content: [{ type: "text", text: block }] })) } }
+}
+
+/** What Claude's write would do. Nothing is written. */
+export function previewWrite(book: BookReader, name: string, input: unknown): WritePreview {
+  if (name !== "set_translation") throw new RequestError(404, `${name} is not something Claude can write with`)
+  const { id, current, after } = plannedTranslation(book, input)
+  return { segmentId: id, before: current.targetText ?? "", after, status: current.status, demoted: current.status === "reviewed" || current.status === "final" }
+}
+
+/** Write a paragraph's translation — always as a draft: confirming is the translator's. Over the version read gave:
+ *  checked here, and again by the command inside its transaction, the same check the editor's saves get. */
+export function setTranslation({ book, writer }: { book: BookReader; writer: Writer }, input: unknown, toolUseId: string) {
+  const { id, expectVersion, targetDoc } = plannedTranslation(book, input)
+  // without the tool call's id the change could not be found again by its turn, to be taken back
+  if (!toolUseId) throw new Error("set_translation: the tool call has no id")
+  let saved
+  try {
+    saved = writer.execute("updateSegment", { id, targetDoc, status: "draft", expectVersion }, { actor: "agent", toolUseId }) as Segment
+  } catch (e) {
+    throw e instanceof RequestError && e.status === 409 ? new RequestError(409, `¶${id} changed since you read it; read it again before writing`) : e
+  }
+  return { id, status: saved.status, version: saved.version, targetText: saved.targetText }
+}
+
 /** A tool's answer: as text for the model, and as it is for whoever reads the stream. */
 const result = (data: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data })
 /** What went wrong, said to Claude as the tool's error: it can read again, or say so. */
@@ -76,7 +141,15 @@ const answer = (make: () => Record<string, unknown>) => async () => {
 // read tools never change anything; alwaysLoad keeps them in the prompt, so Claude does not have to look them up first
 const READ_ONLY = { annotations: { readOnlyHint: true }, alwaysLoad: true }
 
-export function fitzServer({ book }: { book: BookReader }) {
+/** The id Claude Code gives a tool call, as it hands it to the tool (measured, 2.1.332): the same as the stream's
+ *  tool_use.id. "" when it is not there. */
+const toolUseIdOf = (extra: unknown): string => {
+  const meta = typeof extra === "object" && extra !== null ? (extra as { _meta?: unknown })._meta : undefined
+  const id = typeof meta === "object" && meta !== null ? (meta as Record<string, unknown>)["claudecode/toolUseId"] : undefined
+  return typeof id === "string" ? id : ""
+}
+
+export function fitzServer({ book, writer }: { book: BookReader; writer: Writer }) {
   return createSdkMcpServer({
     name: "fitz",
     version: "1",
@@ -95,6 +168,15 @@ export function fitzServer({ book }: { book: BookReader }) {
         },
         (args) => answer(() => readParagraphs(book, args))(),
         READ_ONLY,
+      ),
+      tool(
+        "set_translation",
+        "Write a paragraph's Korean translation, replacing all of what is there. The translator is shown the change and decides whether it is made. " +
+          "It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
+          "if the paragraph changed since, nothing is written and you must read it again.",
+        SET_TRANSLATION,
+        (args, extra) => answer(() => setTranslation({ book, writer }, args, toolUseIdOf(extra)))(),
+        { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }, alwaysLoad: true },
       ),
     ],
   })

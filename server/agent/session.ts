@@ -9,12 +9,15 @@ import { dirname, join } from "node:path"
 import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
 
 import type { BookReader } from "../book.ts"
+import type { Writer } from "../commands.ts"
 import { READ_TOOLS, fitzServer } from "./tools.ts"
 
 export const DEFAULTS = { model: "claude-opus-5-5", effort: "medium" } as const
 export type Effort = NonNullable<Options["effort"]>
 
-const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters) and read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version). You cannot open files or pages; ask the translator for anything the tools do not give you.`
+const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters), read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version) and set_translation (write a paragraph's translation). You cannot open files or pages; ask the translator for anything the tools do not give you.
+
+Writing: use set_translation only when the translator asks you to put a translation in — not when they ask what you would suggest. Each write is shown to the translator, who allows or declines it; if they decline, do not try it another way — ask, or carry on without it. Pass the version read gave you; if the paragraph changed since, read it again first.`
 
 /** Claude as a fellow translator. A string, so it replaces Claude Code's coding prompt. The working rules and the
  *  translator's principles are the prototype's, in the translator's own words. */
@@ -97,6 +100,8 @@ export interface SessionConfig {
   /** Claude's working folder; made if it is not there. Its path names where Claude Code keeps the conversation's file. */
   cwd: string
   book: BookReader
+  /** Claude's writes go through it, as the agent's. */
+  writer: Writer
   model?: string
   effort?: Effort
   /** A session id to go on with; none starts a new one. */
@@ -105,7 +110,7 @@ export interface SessionConfig {
   ask?: CanUseTool
 }
 
-export function sessionOptions({ cwd, book, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask }: SessionConfig): Options {
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask }: SessionConfig): Options {
   return {
     pathToClaudeCodeExecutable: claudeBinary(),
     cwd,
@@ -121,7 +126,7 @@ export function sessionOptions({ cwd, book, model = DEFAULTS.model, effort = DEF
     skills: [],
     settings: { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true },
     tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened
-    mcpServers: { fitz: fitzServer({ book }) },
+    mcpServers: { fitz: fitzServer({ book, writer }) },
     allowedTools: READ_TOOLS, // reading never asks
     permissionMode: "default", // not bypass: anything that is not a read is asked about
     canUseTool: async (toolName, input, options) => (ask ? ask(toolName, input, options) : { behavior: "deny", message: `${toolName} is not available in this conversation.` }),
