@@ -21,13 +21,16 @@ const toolLabel = (name: string) => name.replace(/^mcp__fitz__/, "")
 
 const NO_CHANGES: AgentChange[] = []
 
+/** What Claude asks to do with each tool that writes. */
+const ASKS: Record<Ask["tool"], string> = { set_translation: "Write the translation of", edit_translation: "Change words in the translation of" }
+
 /** A write Claude asks to make: what it would do, and the translator's answer. */
 function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (decision: "allow" | "always" | "deny") => void }) {
   const { segmentId, before, after, status, demoted } = ask.preview
   return (
     <div data-ask role="group" aria-label={`Claude asks to write ¶${segmentId}`} className="flex flex-col gap-2 rounded-2xl border p-3">
       <div className="text-xs font-medium">
-        Write the translation of ¶{segmentId}?{demoted && <span className="font-normal text-muted-foreground"> It is {status}, and becomes a draft.</span>}
+        {ASKS[ask.tool]} ¶{segmentId}?{demoted && <span className="font-normal text-muted-foreground"> It is {status}, and becomes a draft.</span>}
       </div>
       <p data-diff lang="ko" className="leading-relaxed break-keep whitespace-pre-wrap">
         {/* a first translation is all new: shown as it is, not as one long insertion */}

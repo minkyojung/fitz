@@ -7,10 +7,14 @@ import type { Page } from "@playwright/test"
 
 import { expect } from "./server.ts"
 
-/** The translations Claude asked to write in a recording, in order. */
-export const written = (name: string): { id: number; text: string }[] =>
+/** What Claude asked to write in a recording, with each tool, in order. */
+const asked = <Input>(name: string, tool: string): Input[] =>
   readFileSync(join(import.meta.dirname, `../server/agent/fixtures/${name}.jsonl`), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line))
-    .filter((m) => m.type === "assistant").flatMap((m) => m.message.content).filter((b: { type: string; name?: string }) => b.type === "tool_use" && b.name === "mcp__fitz__set_translation").map((b: { input: { id: number; text: string } }) => b.input)
+    .filter((m) => m.type === "assistant").flatMap((m) => m.message.content).filter((b: { type: string; name?: string }) => b.type === "tool_use" && b.name === `mcp__fitz__${tool}`).map((b: { input: Input }) => b.input)
+/** The translations Claude asked to write in a recording, in order. */
+export const written = (name: string) => asked<{ id: number; text: string }>(name, "set_translation")
+/** The changes of words Claude asked to make in a recording, in order. */
+export const edited = (name: string) => asked<{ id: number; quote: string; replacement: string }>(name, "edit_translation")
 
 export async function openPanel(page: Page, door: string) {
   await page.goto(door)
