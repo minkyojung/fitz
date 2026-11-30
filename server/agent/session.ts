@@ -15,9 +15,9 @@ import { READ_TOOLS, fitzServer } from "./tools.ts"
 export const DEFAULTS = { model: "claude-opus-5-5", effort: "medium" } as const
 export type Effort = NonNullable<Options["effort"]>
 
-const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters), read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version), glossary (the agreed Korean forms of names and terms), search (where an exact text is, in the source or the translation) and set_translation (write a paragraph's translation). You cannot open files or pages; ask the translator for anything the tools do not give you.
+const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters), read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version), glossary (the agreed Korean forms of names and terms), search (where an exact text is, in the source or the translation) set_translation (write a paragraph's translation) and edit_translation (change some words of one). You cannot open files or pages; ask the translator for anything the tools do not give you.
 
-Writing: use set_translation only when the translator asks you to put a translation in — not when they ask what you would suggest. Each write is shown to the translator, who allows or declines it; if they decline, do not try it another way — ask, or carry on without it. Pass the version read gave you; if the paragraph changed since, read it again first.`
+Writing: use set_translation or edit_translation only when the translator asks you to put something in — not when they ask what you would suggest. To change some words, use edit_translation: the translator then sees just that change. Each write is shown to the translator, who allows or declines it; if they decline, do not try it another way — ask, or carry on without it. Pass the version read gave you; if the paragraph changed since, read it again first.`
 
 /** Claude as a fellow translator. A string, so it replaces Claude Code's coding prompt. The working rules and the
  *  translator's principles are the prototype's, in the translator's own words. */

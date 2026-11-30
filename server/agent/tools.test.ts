@@ -6,11 +6,12 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
+import { WRITE_TOOL_NAMES } from "../../shared/live-protocol.ts"
 import { RequestError, openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { bookCopy } from "../testing.ts"
 import { fixtureBook } from "./fixture-book.ts"
-import { READ_BUDGET, SEARCH_LIMIT, bookOverview, glossaryEntries, makeWrite, previewWrite, readParagraphs, searchBook } from "./tools.ts"
+import { READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, readParagraphs, searchBook } from "./tools.ts"
 
 describe("what Claude reads of the book", () => {
   let dir: string
@@ -256,5 +257,79 @@ describe("what Claude writes to the book", () => {
     writer.execute("updateSegment", { id: 3, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "번역자의 번역" }] }] } })
     assert.throws(() => makeWrite({ book, writer }, "set_translation", input, "toolu_1"), refused(409, /read it again/))
     assert.equal(row(3).target_text, "번역자의 번역")
+  })
+
+  const EM = [{ type: "italic" }]
+  const text = (value: string, marks?: { type: string }[]) => ({ type: "text", text: value, ...(marks && { marks }) })
+  const docOf = (...blocks: ReturnType<typeof text>[][]) => ({ type: "doc", content: blocks.map((content) => ({ type: "paragraph", content })) })
+
+  test("edit_translation changes the quoted words only: the other words, the other blocks and their marks stay", async () => {
+    const { book, writer, row, ops } = await library()
+    const [first, second] = [[text("노란 "), text("바나나", EM), text("를 샀다.")], [text("두 번째 블록.")]]
+    writer.execute("updateSegment", { id: 3, targetDoc: docOf(first, second), status: "reviewed" })
+    const was = row(3)
+    const input = { id: 3, quote: "노란", replacement: "초록", expectVersion: Number(was.version) }
+    assert.deepEqual(previewWrite(book, "edit_translation", input), { segmentId: 3, before: "노란 바나나를 샀다.\n두 번째 블록.", after: "초록 바나나를 샀다.\n두 번째 블록.", status: "reviewed", demoted: true })
+    assert.deepEqual(row(3), was, "the preview changes nothing")
+    const wrote = makeWrite({ book, writer }, "edit_translation", input, "toolu_e1")
+    assert.deepEqual(wrote, { id: 3, status: "draft", version: row(3).version, targetText: "초록 바나나를 샀다.\n두 번째 블록." })
+    assert.deepEqual(JSON.parse(String(row(3).target_doc)), docOf([text("초록 "), ...first.slice(1)], second))
+    assert.deepEqual(ops().at(-1), { name: "updateSegment", actor: "agent", tool_use_id: "toolu_e1", segment_ids: "[3]" })
+    // an empty replacement takes the words out
+    makeWrite({ book, writer }, "edit_translation", { id: 3, quote: " 블록", replacement: "", expectVersion: Number(row(3).version) }, "toolu_e2")
+    assert.equal(row(3).target_text, "초록 바나나를 샀다.\n두 번째.")
+    // and both are taken back: the marks, the words and the status as they were
+    assert.equal(writer.undoAgent(["toolu_e1", "toolu_e2"]).length, 2)
+    assert.deepEqual([row(3).target_doc, row(3).status], [was.target_doc, "reviewed"])
+  })
+
+  test("edit_translation is refused, before it is asked about and when it is made, when it cannot change just those words", async () => {
+    const { book, writer, row, ops } = await library()
+    writer.execute("updateSegment", { id: 3, targetDoc: docOf([text("바나나 한 개.")], [text("바나나 두 개.")], [text("가나가나가")]) })
+    const before = [row(3), ops()]
+    const v = Number(row(3).version)
+    const cases: [Record<string, unknown>, number, RegExp][] = [
+      [{ quote: "바나나", replacement: "사과" }, 400, /more than once.*quote more/],
+      [{ quote: "가나가", replacement: "x" }, 400, /more than once/],
+      [{ quote: "포도", replacement: "사과" }, 400, /“포도” is not in ¶3's translation/],
+      [{ quote: "개.\n바나나", replacement: "개. 바나나" }, 400, /one block/],
+      [{ quote: "한 개", replacement: "한\n개" }, 400, /one block/],
+      [{ quote: "바나나 한 개.", replacement: " " }, 400, /empty a block.*set_translation/],
+      [{ quote: "한 개", replacement: "한 개" }, 400, /already this text/],
+      [{ quote: "", replacement: "x" }, 400, /quote/],
+      [{ quote: "한 개" }, 400, /replacement/],
+      [{ quote: "한 개", replacement: "두 개", status: "final" }, 400, /status/],
+      // the version comes first: words that went with a change are not reported as missing
+      [{ quote: "포도", replacement: "사과", expectVersion: v - 1 }, 409, /¶3 changed since you read it/],
+      [{ id: 4, quote: "장부", replacement: "책", expectVersion: Number(row(4).version) }, 400, /no translation yet.*set_translation/],
+      [{ id: 999, quote: "x", replacement: "y" }, 404, /paragraph 999 not found/],
+    ]
+    for (const [given, status, message] of cases) {
+      const input = { id: 3, expectVersion: v, ...given }
+      assert.throws(() => previewWrite(book, "edit_translation", input), refused(status, message), JSON.stringify(input))
+      assert.throws(() => makeWrite({ book, writer }, "edit_translation", input, "toolu_1"), refused(status, message), JSON.stringify(input))
+    }
+    assert.throws(() => makeWrite({ book, writer }, "edit_translation", { id: 3, quote: "한 개", replacement: "두 개", expectVersion: v }, ""), /tool call/)
+    assert.deepEqual([row(3), ops()], before, "nothing was written")
+  })
+
+  test("words that stand where a block breaks, or run over a mark's edge, are found as they read", async () => {
+    const { book, writer, row } = await library()
+    writer.execute("updateSegment", { id: 3, targetDoc: docOf([text("앞 "), text("기울인", EM), text(" 뒤")], [text("끝")]) })
+    const edit = (quote: string, replacement: string) => makeWrite({ book, writer }, "edit_translation", { id: 3, quote, replacement, expectVersion: Number(row(3).version) }, "toolu_1")
+    edit("앞 기울", "새 ")
+    assert.deepEqual(JSON.parse(String(row(3).target_doc)), docOf([text("새 "), text("인", EM), text(" 뒤")], [text("끝")]))
+    edit("끝", "마지막")
+    assert.equal(row(3).target_text, "새 인 뒤\n마지막")
+    // a blank line the translator left is theirs: it stands in the way of no other edit
+    writer.execute("updateSegment", { id: 3, targetDoc: docOf([text("첫 줄")], [], [text("셋째 줄")]) })
+    edit("셋째", "마지막")
+    assert.equal(row(3).target_text, "첫 줄\n\n마지막 줄")
+    assert.throws(() => edit("첫 줄", ""), refused(400, /empty a block/))
+  })
+
+  test("every tool Claude can read or write with is served, and no other", async () => {
+    const { book, writer } = await library()
+    assert.deepEqual(fitzTools({ book, writer }).map((t) => t.name).sort(), [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES].sort())
   })
 })

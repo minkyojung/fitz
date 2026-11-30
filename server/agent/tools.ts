@@ -8,7 +8,7 @@ import { acceptedForms } from "../../shared/glossary-rule.ts"
 import type { WriteToolName } from "../../shared/live-protocol.ts"
 import type { Doc, Segment } from "../../shared/protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
-import { docText } from "../command-kit.ts"
+import { docText, replaceRange } from "../command-kit.ts"
 import type { Writer } from "../commands.ts"
 
 /** Characters of source and translation one read may return. A tool result past Claude Code's own limit (25k tokens)
@@ -115,6 +115,14 @@ const SET_TRANSLATION = {
 }
 const SetTranslation = z.strictObject(SET_TRANSLATION)
 
+const EDIT_TRANSLATION = {
+  id: z.number().int().describe("The paragraph's id"),
+  quote: z.string().min(1).max(5_000).describe("The exact words of the translation to change: found once in it, within one block"),
+  replacement: z.string().max(50_000).describe("What they become; empty to take them out"),
+  expectVersion: z.number().int().describe("The paragraph's `version` as read gave it"),
+}
+const EditTranslation = z.strictObject(EDIT_TRANSLATION)
+
 /** A write as it would be made: the paragraph as it is, and the translation it would have. */
 interface Plan {
   current: Segment
@@ -144,6 +152,22 @@ const PLANS: Record<WriteToolName, (book: BookReader, input: unknown) => Plan> =
     const blocks = text.split("\n").map((line) => line.trim()).filter(Boolean)
     if (!blocks.length) throw new RequestError(400, "set_translation: the translation is empty")
     return { current, targetDoc: { type: "doc", content: blocks.map((block) => ({ type: "paragraph", content: [{ type: "text", text: block }] })) } }
+  },
+  edit_translation(book, input) {
+    const { id, quote, replacement, expectVersion } = sent(EditTranslation, "edit_translation", input)
+    // the version first: words that went with a change are not reported as missing
+    const current = asRead(book, id, expectVersion)
+    if (!current.targetDoc || !current.targetText?.trim()) throw new RequestError(400, `¶${id} has no translation yet; write it with set_translation`)
+    if (/[\r\n]/.test(quote + replacement)) throw new RequestError(400, "edit_translation changes words within one block; to change the blocks, use set_translation")
+    const text = docText(current.targetDoc)
+    const at = text.indexOf(quote)
+    if (at === -1) throw new RequestError(400, `“${quote}” is not in ¶${id}'s translation`)
+    if (text.indexOf(quote, at + 1) !== -1) throw new RequestError(400, `“${quote}” is in ¶${id}'s translation more than once; quote more of it`)
+    const targetDoc = replaceRange(current.targetDoc, at, at + quote.length, replacement)
+    // a blank line already there is the translator's; this edit may not make another
+    const blanks = (doc: Doc) => docText(doc).split("\n").filter((block) => !block.trim()).length
+    if (blanks(targetDoc) > blanks(current.targetDoc)) throw new RequestError(400, "the edit would empty a block; to take a block out, use set_translation")
+    return { current, targetDoc }
   },
 }
 
@@ -213,53 +237,62 @@ const toolUseIdOf = (extra: unknown): string => {
 }
 
 export function fitzServer({ book, writer }: { book: BookReader; writer: Writer }) {
-  return createSdkMcpServer({
-    name: "fitz",
-    version: "1",
-    tools: [
-      tool("book", "The book being translated: its title and author, and its chapters in order with how many paragraphs each has and how many are translated.", {}, answer(() => bookOverview(book)), READ_ONLY),
-      tool(
-        "read",
-        "Read paragraphs: the English source, the Korean translation so far (empty if none), its status, and its version. " +
-          "Give `ids`, or `chapterId` for a whole chapter. With one id, `around: n` adds n paragraphs before and after it in the same chapter. " +
-          "Long reads stop part way and return `next`: call read again with exactly those arguments to continue.",
-        {
-          ids: z.array(z.number().int()).min(1).max(200).optional().describe("Paragraph ids, returned in book order"),
-          chapterId: z.number().int().optional().describe("Read a chapter's paragraphs in order"),
-          around: z.number().int().min(1).max(10).optional().describe("With exactly one id: paragraphs on each side to include"),
-          from: z.number().int().min(0).optional().describe("With chapterId: start at this paragraph idx (as given in `next`)"),
-        },
-        (args) => answer(() => readParagraphs(book, args))(),
-        READ_ONLY,
-      ),
-      tool(
-        "glossary",
-        "The book's glossary: each English term with its agreed Korean form (`translation`), the other accepted forms (`aliases`), and its kind. " +
-          "Write a term in its agreed form; an empty translation means the form is not decided yet.",
-        {},
-        answer(() => glossaryEntries(book)),
-        READ_ONLY,
-      ),
-      tool(
-        "search",
-        "Find the paragraphs whose English source — or, with side \"target\", whose Korean translation — holds the exact text (case counts). " +
-          `Gives each paragraph's id and chapter, how many times the text is in it, and the words around the first. At most ${SEARCH_LIMIT} paragraphs, in book order; \`total\` says how many there are.`,
-        {
-          query: z.string().min(1).max(500).describe("The exact text to find"),
-          side: z.enum(["source", "target"]).optional().describe("source (the default): the English; target: the translation so far"),
-        },
-        (args) => answer(() => searchBook(book, args))(),
-        READ_ONLY,
-      ),
-      tool(
-        "set_translation",
-        "Write a paragraph's Korean translation, replacing all of what is there. The translator is shown the change and decides whether it is made. " +
-          "It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
-          "if the paragraph changed since, nothing is written and you must read it again.",
-        SET_TRANSLATION,
-        (args, extra) => answer(() => makeWrite({ book, writer }, "set_translation", args, toolUseIdOf(extra)))(),
-        WRITES,
-      ),
-    ],
-  })
+  return createSdkMcpServer({ name: "fitz", version: "1", tools: fitzTools({ book, writer }) })
+}
+
+export function fitzTools({ book, writer }: { book: BookReader; writer: Writer }) {
+  return [
+    tool("book", "The book being translated: its title and author, and its chapters in order with how many paragraphs each has and how many are translated.", {}, answer(() => bookOverview(book)), READ_ONLY),
+    tool(
+      "read",
+      "Read paragraphs: the English source, the Korean translation so far (empty if none), its status, and its version. " +
+        "Give `ids`, or `chapterId` for a whole chapter. With one id, `around: n` adds n paragraphs before and after it in the same chapter. " +
+        "Long reads stop part way and return `next`: call read again with exactly those arguments to continue.",
+      {
+        ids: z.array(z.number().int()).min(1).max(200).optional().describe("Paragraph ids, returned in book order"),
+        chapterId: z.number().int().optional().describe("Read a chapter's paragraphs in order"),
+        around: z.number().int().min(1).max(10).optional().describe("With exactly one id: paragraphs on each side to include"),
+        from: z.number().int().min(0).optional().describe("With chapterId: start at this paragraph idx (as given in `next`)"),
+      },
+      (args) => answer(() => readParagraphs(book, args))(),
+      READ_ONLY,
+    ),
+    tool(
+      "glossary",
+      "The book's glossary: each English term with its agreed Korean form (`translation`), the other accepted forms (`aliases`), and its kind. " +
+        "Write a term in its agreed form; an empty translation means the form is not decided yet.",
+      {},
+      answer(() => glossaryEntries(book)),
+      READ_ONLY,
+    ),
+    tool(
+      "search",
+      "Find the paragraphs whose English source — or, with side \"target\", whose Korean translation — holds the exact text (case counts). " +
+        `Gives each paragraph's id and chapter, how many times the text is in it, and the words around the first. At most ${SEARCH_LIMIT} paragraphs, in book order; \`total\` says how many there are.`,
+      {
+        query: z.string().min(1).max(500).describe("The exact text to find"),
+        side: z.enum(["source", "target"]).optional().describe("source (the default): the English; target: the translation so far"),
+      },
+      (args) => answer(() => searchBook(book, args))(),
+      READ_ONLY,
+    ),
+    tool(
+      "set_translation",
+      "Write a paragraph's Korean translation, replacing all of what is there. The translator is shown the change and decides whether it is made. " +
+        "It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
+        "if the paragraph changed since, nothing is written and you must read it again.",
+      SET_TRANSLATION,
+      (args, extra) => answer(() => makeWrite({ book, writer }, "set_translation", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+    tool(
+      "edit_translation",
+      "Change some words of a paragraph's Korean translation and keep the rest as it is. `quote` is the exact words to change, found once in the translation; `replacement` is what they become. " +
+        "The translator is shown the change and decides whether it is made. It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
+        "if the paragraph changed since, nothing is written and you must read it again. For a first translation, or to change most of one, use set_translation.",
+      EDIT_TRANSLATION,
+      (args, extra) => answer(() => makeWrite({ book, writer }, "edit_translation", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+  ]
 }

@@ -42,7 +42,7 @@ void _back
 
 /** The tools Claude writes to the book with: every use is put to the translator first. Named here once, for the server
  *  that asks and the page that shows what was written. */
-export const WRITE_TOOL_NAMES = ["set_translation"] as const
+export const WRITE_TOOL_NAMES = ["set_translation", "edit_translation"] as const
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number]
 /** The names as Claude Code knows them. */
 export const WRITE_TOOLS: string[] = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
