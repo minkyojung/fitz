@@ -4,7 +4,9 @@
 //
 // A write in the recording is asked about as Claude Code asks (the session's `ask`), the replay waiting for the
 // answer; allowed, it is made — on the book the session was given, which must be the recording's (the fixture book).
-// What the recording says next is what was recorded: a test answers as the recording's translator did.
+// What the recording says next is what was recorded: a test answers as the recording's translator did. So with the end
+// of a turn: the session's `stop` is asked where Claude Code asked it, and an answer other than the recorded one is an
+// error — what comes next would not have happened.
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -20,6 +22,12 @@ const toolUses = (message: SDKMessage): { id: string; name: string; input: Recor
 
 export const recording = (name: string): SDKMessage[] =>
   readFileSync(join(import.meta.dirname, "fixtures", `${name}.jsonl`), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as SDKMessage)
+
+/** What the app sent back when the turn would have ended, as Claude Code passes it on (measured, 2.1.332). */
+const isSentBack = (message: SDKMessage): boolean =>
+  message.type === "user" && message.isSynthetic === true && JSON.stringify(message.message.content).includes("Stop hook feedback:")
+/** A turn that ran to its end: one the translator stopped, or that failed, is not put to the app. */
+const ranToItsEnd = (message: SDKMessage): boolean => message.type === "result" && message.terminal_reason === "completed"
 
 /** What a test may look at and do to the sessions it stood in for. */
 export interface StubSessions {
@@ -47,6 +55,14 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
       const record = { config, sent: [] as string[], interrupted: 0, closed: false, die: (error?: Error) => push(error ?? null) }
       opened.push(record)
       let turn = 0
+      /** The turn being replayed was stopped. */
+      let interrupted = false
+      /** Ask the app, where Claude Code did, whether the turn may end; the recording says what it answered. */
+      const wouldEnd = (sentBack: boolean) => {
+        if (!config.stop || interrupted) return
+        const answer = config.stop(new AbortController().signal)
+        if ((answer !== null) !== sentBack) throw new Error(`the recording ${name} was ${sentBack ? "" : "not "}sent back here`)
+      }
       /** The asking under way, if any: stopping the turn withdraws it. */
       let asking: AbortController | null = null
       const useTool = async (use: { id: string; name: string; input: Record<string, unknown> }) => {
@@ -55,7 +71,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         const answer = config.ask ? await config.ask(use.name, use.input, { signal: asking.signal, toolUseID: use.id, requestId: use.id }) : null
         asking = null
         if (answer?.behavior !== "allow") return
-        makeWrite({ book: config.book, writer: config.writer }, use.name.replace("mcp__fitz__", ""), answer.updatedInput ?? use.input, use.id)
+        makeWrite({ book: config.book, writer: config.writer, wrote: config.wrote }, use.name.replace("mcp__fitz__", ""), answer.updatedInput ?? use.input, use.id)
       }
       return {
         messages: (async function* () {
@@ -69,12 +85,15 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
             if (next === null) return
             if (next instanceof Error) throw next
             if (pace) await new Promise((resolve) => setTimeout(resolve, pace))
+            if (isSentBack(next)) wouldEnd(true)
+            else if (ranToItsEnd(next)) wouldEnd(false)
             yield next
             for (const use of toolUses(next)) await useTool(use)
           }
         })(),
         send(text: string) {
           record.sent.push(text)
+          interrupted = false
           const messages = turns[turn++ % turns.length]!
           for (const message of messages) push(message)
           // the uuid Claude Code echoes for this message, as recorded
@@ -83,6 +102,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         },
         async interrupt() {
           record.interrupted++
+          interrupted = true
           asking?.abort()
         },
         async close() {
