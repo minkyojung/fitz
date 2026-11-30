@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import type { Item } from "@shared/fold.ts"
-import type { Ask } from "@shared/live-protocol.ts"
+import { WRITE_TOOLS, type Ask } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
 import { DiffWords } from "@/components/diff-words"
@@ -19,8 +19,6 @@ import { cn } from "@/lib/utils"
 /** What a tool is, in a word or two. Names come as Claude Code knows them: mcp__fitz__read. */
 const toolLabel = (name: string) => name.replace(/^mcp__fitz__/, "")
 
-/** The tools that write to the book, as Claude Code names them. */
-const WRITES = new Set(["mcp__fitz__set_translation"])
 const NO_CHANGES: AgentChange[] = []
 
 /** A write Claude asks to make: what it would do, and the translator's answer. */
@@ -140,7 +138,7 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
   const liveText = conversation?.live?.kind === "text" ? conversation.live.text : null
 
   // Claude's writes in this conversation, and which of their changes still stand in the book
-  const wrote = items.flatMap((item) => (item.type === "tool" && WRITES.has(item.name) && item.status === "done" ? [item.id] : []))
+  const wrote = items.flatMap((item) => (item.type === "tool" && WRITE_TOOLS.includes(item.name) && item.status === "done" ? [item.id] : []))
   const loaded = useLoad(wrote.join(" "), (signal) => (wrote.length ? request("agentChanges", { toolUseIds: wrote }, signal) : Promise.resolve(NO_CHANGES)), changes)
   const made = loaded.status === "ready" ? loaded.data : NO_CHANGES
   const undone = new Set(made.filter((change) => change.undone).map((change) => change.toolUseId))

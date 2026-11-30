@@ -6,13 +6,13 @@
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk"
 
 import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
-import type { Ask } from "../../shared/live-protocol.ts"
+import { WRITE_TOOL_NAMES, type Ask } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import type { SessionStore } from "./keep.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
-import { WRITE_TOOLS, previewWrite } from "./tools.ts"
+import { previewWrite } from "./tools.ts"
 
 /** A conversation as it stands. */
 export interface Snapshot {
@@ -96,8 +96,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   /** A use of a tool that is not a read, put to the translator: Claude Code waits for what this resolves to. What the
    *  write would do is worked out first — one that cannot be made is refused here, with the reason, and nobody is asked. */
   const asking = (convId: string, held: Held): CanUseTool => async (toolName, input, { signal, toolUseID }) => {
-    if (!WRITE_TOOLS.includes(toolName)) return { behavior: "deny", message: `${toolName} is not available in this conversation.` }
-    const tool = toolName.slice("mcp__fitz__".length)
+    const tool = WRITE_TOOL_NAMES.find((name) => toolName === `mcp__fitz__${name}`)
+    if (!tool) return { behavior: "deny", message: `${toolName} is not available in this conversation.` }
     let preview
     try {
       preview = previewWrite(book, tool, input)

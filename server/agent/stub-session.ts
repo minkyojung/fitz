@@ -12,7 +12,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
 import type { SessionStore } from "./keep.ts"
 import type { Session, SessionConfig } from "./session.ts"
-import { READ_TOOLS, setTranslation } from "./tools.ts"
+import { READ_TOOLS, makeWrite } from "./tools.ts"
 
 /** The uses of tools in a message of Claude's. */
 const toolUses = (message: SDKMessage): { id: string; name: string; input: Record<string, unknown> }[] =>
@@ -55,8 +55,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         const answer = config.ask ? await config.ask(use.name, use.input, { signal: asking.signal, toolUseID: use.id, requestId: use.id }) : null
         asking = null
         if (answer?.behavior !== "allow") return
-        if (use.name !== "mcp__fitz__set_translation") throw new Error(`the stand-in for Claude Code cannot use ${use.name}`)
-        setTranslation({ book: config.book, writer: config.writer }, answer.updatedInput ?? use.input, use.id)
+        makeWrite({ book: config.book, writer: config.writer }, use.name.replace("mcp__fitz__", ""), answer.updatedInput ?? use.input, use.id)
       }
       return {
         messages: (async function* () {

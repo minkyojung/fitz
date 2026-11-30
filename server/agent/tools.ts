@@ -5,8 +5,10 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 
 import { acceptedForms } from "../../shared/glossary-rule.ts"
-import type { Segment } from "../../shared/protocol.ts"
+import type { WriteToolName } from "../../shared/live-protocol.ts"
+import type { Doc, Segment } from "../../shared/protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
+import { docText } from "../command-kit.ts"
 import type { Writer } from "../commands.ts"
 
 /** Characters of source and translation one read may return. A tool result past Claude Code's own limit (25k tokens)
@@ -106,16 +108,51 @@ export function searchBook(book: BookReader, args: { query: string; side?: "sour
 // --- writes: Claude's door. Each is the agent's change, under the id of the tool call that made it, and each is put
 // to the translator first (host.ts) with what it would do.
 
-export const WRITE_TOOL_NAMES = ["set_translation"] as const
-/** The names as Claude Code knows them. Not among the allowed tools: every use is asked about. */
-export const WRITE_TOOLS = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
-
 const SET_TRANSLATION = {
   id: z.number().int().describe("The paragraph's id"),
   text: z.string().max(50_000).describe("The whole Korean translation. Each line is one block; blank lines are dropped"),
   expectVersion: z.number().int().describe("The paragraph's `version` as read gave it"),
 }
 const SetTranslation = z.strictObject(SET_TRANSLATION)
+
+/** A write as it would be made: the paragraph as it is, and the translation it would have. */
+interface Plan {
+  current: Segment
+  targetDoc: Doc
+}
+
+/** What was sent, as the tool expects it, or a 400 saying what is wrong with it. */
+const sent = <S extends z.ZodType>(schema: S, name: WriteToolName, input: unknown): z.infer<S> => {
+  const parsed = schema.safeParse(input)
+  if (!parsed.success) throw new RequestError(400, `${name}: ${z.prettifyError(parsed.error)}`)
+  return parsed.data
+}
+const changedSince = (id: number) => new RequestError(409, `¶${id} changed since you read it; read it again before writing`)
+/** The paragraph, if it is still at the version Claude read. */
+const asRead = (book: BookReader, id: number, expectVersion: number): Segment => {
+  const current = book.getSegments([id])[0]!
+  if (current.version !== expectVersion) throw changedSince(id)
+  return current
+}
+
+/** What each tool would write, from what Claude sent — or the reason it cannot (a RequestError, said to Claude). */
+const PLANS: Record<WriteToolName, (book: BookReader, input: unknown) => Plan> = {
+  set_translation(book, input) {
+    const { id, text, expectVersion } = sent(SetTranslation, "set_translation", input)
+    const current = asRead(book, id, expectVersion)
+    // one block a line: blank lines and the space around a line are not part of the translation
+    const blocks = text.split("\n").map((line) => line.trim()).filter(Boolean)
+    if (!blocks.length) throw new RequestError(400, "set_translation: the translation is empty")
+    return { current, targetDoc: { type: "doc", content: blocks.map((block) => ({ type: "paragraph", content: [{ type: "text", text: block }] })) } }
+  },
+}
+
+function planned(book: BookReader, name: string, input: unknown): Plan {
+  if (!Object.hasOwn(PLANS, name)) throw new RequestError(404, `${name} is not something Claude can write with`)
+  const plan = PLANS[name as WriteToolName](book, input)
+  if (docText(plan.targetDoc) === (plan.current.targetText ?? "")) throw new RequestError(400, `¶${plan.current.id}'s translation is already this text`)
+  return plan
+}
 
 /** What a write would do, worked out before the translator is asked: the translation as it is and as it would be. */
 export interface WritePreview {
@@ -129,41 +166,25 @@ export interface WritePreview {
   demoted: boolean
 }
 
-/** The write as it would be made, or the reason it cannot be (a RequestError, said to Claude). */
-function plannedTranslation(book: BookReader, input: unknown) {
-  const parsed = SetTranslation.safeParse(input)
-  if (!parsed.success) throw new RequestError(400, `set_translation: ${z.prettifyError(parsed.error)}`)
-  const { id, text, expectVersion } = parsed.data
-  const current = book.getSegments([id])[0]!
-  if (current.version !== expectVersion) throw new RequestError(409, `¶${id} changed since you read it; read it again before writing`)
-  // one block a line: blank lines and the space around a line are not part of the translation
-  const blocks = text.split("\n").map((line) => line.trim()).filter(Boolean)
-  if (!blocks.length) throw new RequestError(400, "set_translation: the translation is empty")
-  const after = blocks.join("\n")
-  if (after === (current.targetText ?? "")) throw new RequestError(400, `¶${id}'s translation is already this text`)
-  return { id, expectVersion, current, after, targetDoc: { type: "doc", content: blocks.map((block) => ({ type: "paragraph", content: [{ type: "text", text: block }] })) } }
-}
-
 /** What Claude's write would do. Nothing is written. */
 export function previewWrite(book: BookReader, name: string, input: unknown): WritePreview {
-  if (name !== "set_translation") throw new RequestError(404, `${name} is not something Claude can write with`)
-  const { id, current, after } = plannedTranslation(book, input)
-  return { segmentId: id, before: current.targetText ?? "", after, status: current.status, demoted: current.status === "reviewed" || current.status === "final" }
+  const { current, targetDoc } = planned(book, name, input)
+  return { segmentId: current.id, before: current.targetText ?? "", after: docText(targetDoc), status: current.status, demoted: current.status === "reviewed" || current.status === "final" }
 }
 
-/** Write a paragraph's translation — always as a draft: confirming is the translator's. Over the version read gave:
- *  checked here, and again by the command inside its transaction, the same check the editor's saves get. */
-export function setTranslation({ book, writer }: { book: BookReader; writer: Writer }, input: unknown, toolUseId: string) {
-  const { id, expectVersion, targetDoc } = plannedTranslation(book, input)
+/** Make Claude's write — always as a draft: confirming is the translator's. Over the version read gave: checked when it
+ *  is planned, and again by the command inside its transaction, the same check the editor's saves get. */
+export function makeWrite({ book, writer }: { book: BookReader; writer: Writer }, name: string, input: unknown, toolUseId: string) {
+  const { current, targetDoc } = planned(book, name, input)
   // without the tool call's id the change could not be found again by its turn, to be taken back
-  if (!toolUseId) throw new Error("set_translation: the tool call has no id")
+  if (!toolUseId) throw new Error(`${name}: the tool call has no id`)
   let saved
   try {
-    saved = writer.execute("updateSegment", { id, targetDoc, status: "draft", expectVersion }, { actor: "agent", toolUseId }) as Segment
+    saved = writer.execute("updateSegment", { id: current.id, targetDoc, status: "draft", expectVersion: current.version }, { actor: "agent", toolUseId }) as Segment
   } catch (e) {
-    throw e instanceof RequestError && e.status === 409 ? new RequestError(409, `¶${id} changed since you read it; read it again before writing`) : e
+    throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
   }
-  return { id, status: saved.status, version: saved.version, targetText: saved.targetText }
+  return { id: saved.id, status: saved.status, version: saved.version, targetText: saved.targetText }
 }
 
 /** A tool's answer: as text for the model, and as it is for whoever reads the stream. */
@@ -180,6 +201,8 @@ const answer = (make: () => Record<string, unknown>) => async () => {
 }
 // read tools never change anything; alwaysLoad keeps them in the prompt, so Claude does not have to look them up first
 const READ_ONLY = { annotations: { readOnlyHint: true }, alwaysLoad: true }
+
+const WRITES = { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }, alwaysLoad: true }
 
 /** The id Claude Code gives a tool call, as it hands it to the tool (measured, 2.1.332): the same as the stream's
  *  tool_use.id. "" when it is not there. */
@@ -234,8 +257,8 @@ export function fitzServer({ book, writer }: { book: BookReader; writer: Writer 
           "It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
           "if the paragraph changed since, nothing is written and you must read it again.",
         SET_TRANSLATION,
-        (args, extra) => answer(() => setTranslation({ book, writer }, args, toolUseIdOf(extra)))(),
-        { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }, alwaysLoad: true },
+        (args, extra) => answer(() => makeWrite({ book, writer }, "set_translation", args, toolUseIdOf(extra)))(),
+        WRITES,
       ),
     ],
   })

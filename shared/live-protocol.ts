@@ -40,12 +40,19 @@ const _back: ConversationState = {} as Conversation
 void _same
 void _back
 
+/** The tools Claude writes to the book with: every use is put to the translator first. Named here once, for the server
+ *  that asks and the page that shows what was written. */
+export const WRITE_TOOL_NAMES = ["set_translation"] as const
+export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number]
+/** The names as Claude Code knows them. */
+export const WRITE_TOOLS: string[] = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
+
 /** A write Claude asks to make, put to the translator before it is made: which tool call, and what it would do. */
 export const Ask = z.strictObject({
   /** The tool call's id: the same as the tool item's in the conversation. */
   toolUseId: z.string().min(1),
-  /** The tool, by its own name: set_translation. */
-  tool: z.string(),
+  /** The tool, by its own name. */
+  tool: z.enum(WRITE_TOOL_NAMES),
   preview: z.strictObject({
     segmentId: z.int(),
     /** The translation as it is ("" for none) and as it would be. */
