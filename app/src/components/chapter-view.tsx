@@ -1,3 +1,5 @@
+import { useEffect } from "react"
+
 import type { Chapter, Segment } from "@shared/protocol.ts"
 
 import { LoadError } from "@/components/load-error"
@@ -8,16 +10,23 @@ import { useLoad } from "@/hooks/use-load"
 import { useSegmentEdits } from "@/hooks/use-segment-edits"
 
 /** A chapter's paragraphs: the source on the left, its translation on the right, which a click opens for editing. */
-export function ChapterView({ chapter, changes, onChanged }: {
+export function ChapterView({ chapter, changes, goTo, onChanged }: {
   chapter: Chapter
   /** Counts the book's changes: a new number loads the paragraphs again. */
   changes: number
+  /** The paragraph to bring into view, once it is there. */
+  goTo: { segmentId: number } | null
   /** Called once this view has changed what the server holds. */
   onChanged: () => void
 }) {
   const loaded = useLoad(chapter.id, (signal) => request("listSegments", { chapterId: chapter.id }, signal), changes)
   const segments: Segment[] = loaded.status === "ready" ? loaded.data : []
   const edits = useSegmentEdits({ side: "target", segments, setSegments: (s) => loaded.status === "ready" && loaded.set(s), onChanged })
+
+  const there = goTo !== null && segments.some((s) => s.id === goTo.segmentId)
+  useEffect(() => {
+    if (there) document.querySelector(`[data-segment-id="${goTo.segmentId}"]`)?.scrollIntoView({ block: "center" })
+  }, [goTo, there])
 
   if (loaded.status === "loading")
     return (

@@ -1,4 +1,4 @@
-import { Book02Icon, DocumentValidationIcon, TranslateIcon } from "@hugeicons/core-free-icons"
+import { Book02Icon, DocumentValidationIcon, TextFontIcon, TranslateIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import type { Book, Chapter } from "@shared/protocol.ts"
@@ -31,6 +31,7 @@ export function AppSidebar({
   chapters,
   selectedId,
   onPick,
+  glossary,
   ...props
 }: React.ComponentProps<typeof Sidebar> & {
   book: Book
@@ -39,6 +40,8 @@ export function AppSidebar({
   chapters: Chapter[]
   selectedId: number | null
   onPick: (chapterId: number) => void
+  /** The glossary: whether it is what is shown, how many of its terms have no form decided, and opening it. */
+  glossary: { open: boolean; undecided: number; onOpen: () => void }
 }) {
   return (
     <Sidebar variant="inset" {...props}>
@@ -61,7 +64,7 @@ export function AppSidebar({
           <SidebarMenu>
             {STAGES.map((s) => (
               <SidebarMenuItem key={s.stage} data-stage={s.stage}>
-                <SidebarMenuButton isActive={s.stage === stage} aria-current={s.stage === stage ? "true" : undefined} onClick={() => onStage(s.stage)}>
+                <SidebarMenuButton isActive={!glossary.open && s.stage === stage} aria-current={!glossary.open && s.stage === stage ? "true" : undefined} onClick={() => onStage(s.stage)}>
                   <HugeiconsIcon icon={s.icon} strokeWidth={2} />
                   <span>{s.label}</span>
                 </SidebarMenuButton>
@@ -70,13 +73,25 @@ export function AppSidebar({
           </SidebarMenu>
         </SidebarGroup>
         <SidebarGroup>
+          <SidebarGroupLabel>Reference</SidebarGroupLabel>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={glossary.open} aria-current={glossary.open ? "true" : undefined} onClick={glossary.onOpen}>
+                <HugeiconsIcon icon={TextFontIcon} strokeWidth={2} />
+                <span>Glossary</span>
+              </SidebarMenuButton>
+              {glossary.undecided > 0 && <SidebarMenuBadge data-glossary-undecided title="Terms with no form decided">{glossary.undecided}</SidebarMenuBadge>}
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
+        <SidebarGroup>
           <SidebarGroupLabel>Chapters</SidebarGroupLabel>
           <SidebarMenu>
             {chapters.map((chapter) => (
               <SidebarMenuItem key={chapter.id} data-chapter-id={chapter.id}>
                 <SidebarMenuButton
-                  isActive={chapter.id === selectedId}
-                  aria-current={chapter.id === selectedId ? "true" : undefined}
+                  isActive={!glossary.open && chapter.id === selectedId}
+                  aria-current={!glossary.open && chapter.id === selectedId ? "true" : undefined}
                   className="pr-14"
                   onClick={() => onPick(chapter.id)}
                 >

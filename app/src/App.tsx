@@ -6,6 +6,7 @@ import { usePanelRef } from "react-resizable-panels"
 import { AppSidebar, type Stage } from "@/components/app-sidebar"
 import { ChapterView } from "@/components/chapter-view"
 import { ClaudePanel } from "@/components/claude-panel"
+import { GlossaryView } from "@/components/glossary-view"
 import { LoadError } from "@/components/load-error"
 import { ReviewView } from "@/components/review-view"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
@@ -34,11 +35,15 @@ export function App() {
   // hello first: a server of another protocol is asked nothing else
   const loaded = useLoad("book", async (signal) => {
     await hello(signal)
-    const [book, chapters, pages] = await Promise.all([request("getBook", {}, signal), request("listChapters", {}, signal), request("listPages", {}, signal)])
-    return { book, chapters, pages }
+    const [book, chapters, pages, glossary] = await Promise.all([request("getBook", {}, signal), request("listChapters", {}, signal), request("listPages", {}, signal), request("listGlossary", {}, signal)])
+    return { book, chapters, pages, glossary }
   }, changes)
   const [stage, setStage] = useState<Stage>("translate")
   const [pickedId, setPickedId] = useState<number | null>(null)
+  // the glossary, in place of the chapter
+  const [glossaryOpen, setGlossaryOpen] = useState(false)
+  // the paragraph the chapter is opened at, when it was come to from elsewhere; a new object goes there again
+  const [goTo, setGoTo] = useState<{ segmentId: number } | null>(null)
   // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
   const [arrivalPage, setArrivalPage] = useState<number | null>(null)
   // where the chapter scrolls; the window itself never does
@@ -65,7 +70,7 @@ export function App() {
   if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
   if (loaded.status === "error") return <div className="flex min-h-svh items-center justify-center p-6"><LoadError what="The book could not be opened" error={loaded.error} retry={loaded.retry} /></div>
 
-  const { book, chapters, pages } = loaded.data
+  const { book, chapters, pages, glossary } = loaded.data
   const chapter = chapters.find((c) => c.id === pickedId) ?? chapters[0]
 
   return (
@@ -74,14 +79,21 @@ export function App() {
       <AppSidebar
         book={book}
         stage={stage}
-        onStage={setStage}
+        onStage={(next) => {
+          setStage(next)
+          setGlossaryOpen(false)
+          setGoTo(null)
+        }}
         chapters={chapters}
         selectedId={chapter?.id ?? null}
         onPick={(id) => {
           setPickedId(id)
           setArrivalPage(null)
+          setGlossaryOpen(false)
+          setGoTo(null)
           body.current?.scrollTo({ top: 0 })
         }}
+        glossary={{ open: glossaryOpen, undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setGlossaryOpen(true) }}
       />
       {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
       <SidebarInset className="min-w-0 overflow-hidden">
@@ -99,11 +111,11 @@ export function App() {
                 <Breadcrumb>
                   <BreadcrumbList>
                     <BreadcrumbItem className="hidden md:block">{book.title}</BreadcrumbItem>
-                    {chapter && (
+                    {(glossaryOpen || chapter) && (
                       <>
                         <BreadcrumbSeparator className="hidden md:block" />
                         <BreadcrumbItem>
-                          <BreadcrumbPage>{chapter.title}</BreadcrumbPage>
+                          <BreadcrumbPage>{glossaryOpen ? "Glossary" : chapter!.title}</BreadcrumbPage>
                         </BreadcrumbItem>
                       </>
                     )}
@@ -115,7 +127,21 @@ export function App() {
                 <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
               </Button>
             </header>
-            {chapter && stage === "review" ? (
+            {glossaryOpen ? (
+              <div key="glossary" ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                <GlossaryView
+                  terms={glossary}
+                  onChanged={bookChanged}
+                  onGo={({ segmentId, chapterId }) => {
+                    setGlossaryOpen(false)
+                    setStage("translate")
+                    setPickedId(chapterId)
+                    setArrivalPage(null)
+                    setGoTo({ segmentId })
+                  }}
+                />
+              </div>
+            ) : chapter && stage === "review" ? (
               <ReviewView
                 key={chapter.id}
                 chapter={chapter}
@@ -131,7 +157,7 @@ export function App() {
               />
             ) : chapter ? (
               <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                <ChapterView key={chapter.id} chapter={chapter} changes={changes} onChanged={bookChanged} />
+                <ChapterView key={chapter.id} chapter={chapter} changes={changes} goTo={goTo} onChanged={bookChanged} />
               </div>
             ) : (
               <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
