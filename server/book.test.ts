@@ -176,6 +176,16 @@ describe("the development copy of the book", () => {
     assert.equal(writer.revision(), 0, "nothing was written")
   })
 
+  test("the notes placed in a paragraph's translation: which, and the words each is placed at", () => {
+    const rows = sql.prepare("SELECT id, segment_id, kind, tgt_exact FROM note WHERE tgt_exact IS NOT NULL ORDER BY segment_id, id").all()
+    assert.ok(rows.length > 10, "the copy has notes placed in translations")
+    const bySegment = new Map<number, unknown[]>()
+    for (const r of rows) bySegment.set(Number(r.segment_id), [...(bySegment.get(Number(r.segment_id)) ?? []), { id: r.id, kind: r.kind, quote: r.tgt_exact }])
+    for (const [id, notes] of bySegment) assert.deepEqual(book.placedNotes(id), notes)
+    const without = Number(sql.prepare("SELECT segment_id FROM note GROUP BY segment_id HAVING count(tgt_exact) = 0 LIMIT 1").get()?.segment_id)
+    assert.deepEqual(book.placedNotes(without), [], "a note that is not placed in the translation is not one of them")
+  })
+
   test("reading leaves the file as it was", () => {
     assert.equal(sha(COPY), shaBefore)
     // a WAL database has its -wal and -shm beside it while it is open; a rollback journal would mean a write

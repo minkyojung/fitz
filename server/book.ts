@@ -87,6 +87,10 @@ const GlossaryRow = z.strictObject({
 })
 export type GlossaryRow = z.infer<typeof GlossaryRow>
 
+/** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
+const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
+export type PlacedNote = z.infer<typeof PlacedNote>
+
 /** A paragraph a search found: where it is, and the text it was found in. */
 export interface Found {
   id: number
@@ -125,6 +129,7 @@ export function openBook(path: string) {
     const chapterExists = db.prepare("SELECT 1 FROM chapter WHERE id = ? AND book_id = ?")
     const pageRows = db.prepare("SELECT page_no, pdf_index, image_path FROM page WHERE book_id = ? ORDER BY pdf_index")
     const glossaryRows = db.prepare("SELECT term, translation, aliases, kind FROM glossary WHERE book_id = ? ORDER BY term COLLATE NOCASE")
+    const noteRows = db.prepare("SELECT id, kind, tgt_exact AS quote FROM note WHERE segment_id = ? AND tgt_exact <> '' ORDER BY id")
     // instr: the exact text, case and all. The column is chosen here, never from what was asked.
     const search = {
       source: db.prepare("SELECT s.id, s.chapter_id, c.title, s.source_text AS text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND instr(s.source_text, ?) > 0 ORDER BY c.idx, s.idx"),
@@ -177,6 +182,11 @@ export function openBook(path: string) {
       /** The book's glossary, by term. */
       listGlossary(): GlossaryRow[] {
         return glossaryRows.all(bookId).map((r) => checked(GlossaryRow, `glossary entry ${String(r.term)}`, () => ({ ...r })))
+      },
+
+      /** The notes placed in a paragraph's translation, with the words each is placed at. */
+      placedNotes(segmentId: number): PlacedNote[] {
+        return noteRows.all(segmentId).map((r) => checked(PlacedNote, `note ${String(r.id)}`, () => ({ ...r })))
       },
 
       /** The paragraphs whose source (or translation) holds `text` exactly, in book order. */
