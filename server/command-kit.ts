@@ -1,5 +1,6 @@
 // What the commands that write to a book share (commands.ts, structure.ts).
 import type { DatabaseSync } from "node:sqlite"
+import { isDeepStrictEqual } from "node:util"
 
 import { z } from "zod"
 
@@ -39,3 +40,40 @@ export const checkVersion = (row: Row, expectVersion: number | undefined) => {
 /** Plain text of a document: text nodes joined, paragraphs joined by a newline. */
 export const docText = (doc: Doc) => doc.content.map((p) => (p.content ?? []).map((n) => n.text).join("")).join("\n")
 export const textDoc = (text: string): Doc => ({ type: "doc", content: [{ type: "paragraph", content: text ? [{ type: "text", text }] : [] }] })
+
+type TextNode = { type: "text"; text: string; marks?: { type: string }[] }
+
+/** A document with a range of its text (offsets into docText) replaced, the rest as it was. The range is within one
+ *  block. The new words take the marks of the first they replace. Pieces left empty go, and pieces left side by side
+ *  with the same marks become one, as the editor keeps them: otherwise loading the paragraph would look like a change. */
+export function replaceRange(doc: Doc, from: number, to: number, text: string): Doc {
+  let start = 0
+  let replaced = false
+  const content = doc.content.map((block) => {
+    const nodes = (block.content ?? []) as TextNode[]
+    const blockStart = start
+    const blockEnd = blockStart + nodes.reduce((length, node) => length + node.text.length, 0)
+    start = blockEnd + 1 // the break between blocks
+    if (from < blockStart || to > blockEnd) return block
+    replaced = true
+    const out: TextNode[] = []
+    let at = blockStart
+    let placed = false
+    for (const node of nodes) {
+      const nodeStart = at
+      const nodeEnd = (at += node.text.length)
+      let kept = node.text
+      if (nodeEnd > from && nodeStart < to) {
+        kept = node.text.slice(0, Math.max(0, from - nodeStart)) + (placed ? "" : text) + node.text.slice(to - nodeStart)
+        placed = true
+      }
+      if (!kept) continue
+      const last = out.at(-1)
+      if (last && isDeepStrictEqual(last.marks, node.marks)) out[out.length - 1] = { ...last, text: last.text + kept }
+      else out.push({ ...node, text: kept })
+    }
+    return { ...block, content: out }
+  })
+  if (!replaced) throw new RequestError(400, "the words to replace run across two blocks")
+  return { ...doc, content }
+}
