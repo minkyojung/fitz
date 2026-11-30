@@ -135,7 +135,11 @@ test("the panel is inside the page's card, beside the book: its width is dragged
   await expect(page.locator("[data-slot=sidebar-inset] [data-claude]")).toHaveCount(1)
   const width = async () => Math.round((await panel.boundingBox())!.width)
   expect(await width()).toBe(384)
-  // the book is beside it, and still scrolls
+  // the book is beside it, and still scrolls (on a chapter longer than the window: the first may be a dedication of one line)
+  const sizes = (await page.locator("[data-chapter-id] [data-slot=sidebar-menu-badge]").allInnerTexts()).map((text) => Number(text.split("/").at(-1)))
+  const long = sizes.findIndex((n) => n >= 20)
+  await page.locator("[data-chapter-id] button").nth(long).click()
+  await expect(page.locator("[data-segment-id]")).toHaveCount(sizes[long]!)
   const book = (await page.locator("[data-body]").boundingBox())!
   expect(book.x + book.width).toBeLessThanOrEqual((await panel.boundingBox())!.x)
   await page.locator("[data-segment-id]").last().scrollIntoViewIfNeeded()

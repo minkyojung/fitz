@@ -232,7 +232,8 @@ describe("the server over HTTP", () => {
   })
 
   test("Claude's changes are listed and taken back over HTTP by their tool calls; a later change of the translator's stands in the way", async () => {
-    const chapter = book.listChapters().find((c) => c.translatedCount < c.segmentCount)!
+    // two paragraphs not yet translated, in one chapter (the dedication has one paragraph)
+    const chapter = book.listChapters().find((c) => c.segmentCount - c.translatedCount >= 2)!
     const [a, b] = book.listSegments(chapter.id).filter((s) => s.targetDoc === null)
     const doc = (text: string) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] })
     writer.execute("updateSegment", { id: a!.id, targetDoc: doc("Claude의 하나"), status: "draft" }, { actor: "agent", toolUseId: "toolu_http_a" })

@@ -1,5 +1,5 @@
 // The review screen: the scan beside the paragraphs, always on the same page. Checked against the book the server holds.
-import type { DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "node:sqlite"
 
 import type { Page } from "@playwright/test"
 
@@ -66,6 +66,8 @@ test("↓ and ↑ choose the next and previous paragraph, and the scan follows",
   const rows = segments(sql, chapter.id)
   const turn = rows.findIndex((s, i) => i > 0 && s.pageStart !== rows[i - 1]!.pageStart)
   const { shown, selected } = await review(page, door, chapter.id)
+  // the chapter's paragraphs are there, its first chosen: a key pressed before that moves nothing
+  await expect(selected).toHaveAttribute("data-segment-id", String(rows[0]!.id))
   for (let i = 0; i < turn; i++) await page.keyboard.press("ArrowDown")
   await expect(selected).toHaveAttribute("data-segment-id", String(rows[turn]!.id))
   await expect(shown).toHaveAttribute("data-page-no", String(rows[turn]!.pageStart))
@@ -276,16 +278,22 @@ test("an emptied source is refused and kept as a draft, which comes back after a
 // ---- what was changed since the OCR
 
 test("a paragraph changed since the OCR is marked, and shows word by word what was changed", async ({ page, door, sql }) => {
-  // the copy has OCR slips fixed by hand: "winglow" became "window"
-  const fixed = sql.prepare("SELECT id, chapter_id FROM segment WHERE ocr_text LIKE '%winglow%' AND source_text LIKE '%window%'").get()
-  expect(fixed, "the copy has the winglow → window fix").toBeTruthy()
-  const chapterId = Number(fixed!.chapter_id)
+  // an OCR slip fixed by hand, as another writer would: "winglow" was read where the page says "window"
+  const slip = sql.prepare("SELECT id, chapter_id, source_text, version FROM segment WHERE ocr_text = source_text AND source_text LIKE '% window, %' ORDER BY id LIMIT 1").get()
+  expect(slip, "the copy has a paragraph with “window,” in it").toBeTruthy()
+  const read = String(slip!.source_text).replace(" window, ", " winglow, ")
+  const seed = new DatabaseSync(sql.location()!)
+  seed.exec("PRAGMA busy_timeout = 5000")
+  seed.prepare("UPDATE segment SET ocr_text = ? WHERE id = ?").run(read, Number(slip!.id))
+  seed.close()
+  const fixed = { id: Number(slip!.id), chapter_id: Number(slip!.chapter_id) }
+  const chapterId = fixed.chapter_id
   await review(page, door, chapterId)
   const marked = sql.prepare("SELECT id FROM segment WHERE chapter_id = ? AND ocr_text IS NOT NULL AND ocr_text <> source_text ORDER BY idx").all(chapterId).map((r) => String(r.id))
   await expect(page.locator("[data-segment-id]:has([data-edited])")).toHaveCount(marked.length)
   expect(await page.locator("[data-segment-id]:has([data-edited])").evaluateAll((els) => els.map((el) => el.getAttribute("data-segment-id")))).toEqual(marked)
 
-  await page.locator(`[data-segment-id="${fixed!.id}"] [data-edited]`).click()
+  await page.locator(`[data-segment-id="${fixed.id}"] [data-edited]`).click()
   const diff = page.locator("[data-diff]")
   await expect(diff).toBeVisible()
   await expect(diff.locator("del")).toHaveText(["winglow,"])

@@ -12,9 +12,14 @@ async function scrolls(page: Page, key: string, why: string) {
   await expect.poll(() => scrolled(page), { message: `${key} ${why}` }).toBeGreaterThan(0)
 }
 
+/** The book on a chapter that is more than the window holds (the first may be a dedication of one line). */
 async function open(page: Page, door: string) {
   await page.goto(door)
-  await expect(page.locator("[data-segment-id]").first()).toBeVisible()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  const sizes = (await page.locator("[data-chapter-id] [data-slot=sidebar-menu-badge]").allInnerTexts()).map((text) => Number(text.split("/").at(-1)))
+  const long = sizes.findIndex((n) => n >= 20)
+  await page.locator("[data-chapter-id] button").nth(long).click()
+  await expect(page.locator("[data-segment-id]")).toHaveCount(sizes[long]!)
 }
 
 test("the chapter scrolls under the header; the window does not scroll, and no scrollbar shows", async ({ page, door }) => {
