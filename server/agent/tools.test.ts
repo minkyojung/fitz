@@ -328,6 +328,20 @@ describe("what Claude writes to the book", () => {
     assert.throws(() => edit("첫 줄", ""), refused(400, /empty a block/))
   })
 
+  test("a write says which paragraph it wrote and the translation that was there, once it is made — and only then", async () => {
+    const { book, writer, row } = await library()
+    const wrote: [number, string][] = []
+    const lib = { book, writer, wrote: (id: number, before: string) => { wrote.push([id, before]) } }
+    const was = String(row(2).target_text)
+    previewWrite(book, "edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: Number(row(2).version) })
+    assert.throws(() => makeWrite(lib, "edit_translation", { id: 2, quote: "없는 말", replacement: "x", expectVersion: Number(row(2).version) }, "toolu_1"), refused(400))
+    assert.deepEqual(wrote, [], "neither a preview nor a refused write")
+    makeWrite(lib, "edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: Number(row(2).version) }, "toolu_1")
+    makeWrite(lib, "set_translation", { id: 3, text: "마라가 장부를 맡았다.", expectVersion: Number(row(3).version) }, "toolu_2")
+    makeWrite(lib, "edit_translation", { id: 3, quote: "마라", replacement: "그녀", expectVersion: Number(row(3).version) }, "toolu_3")
+    assert.deepEqual(wrote, [[2, was], [3, ""], [3, "마라가 장부를 맡았다."]])
+  })
+
   test("every tool Claude can read or write with is served, and no other", async () => {
     const { book, writer } = await library()
     assert.deepEqual(fitzTools({ book, writer }).map((t) => t.name).sort(), [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES].sort())

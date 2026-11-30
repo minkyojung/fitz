@@ -1,0 +1,63 @@
+// How a Claude Code is started: the options that decide what it may do. No process is started here.
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, before, describe, test } from "node:test"
+
+import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk"
+
+import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
+import { openBook, type BookReader } from "../book.ts"
+import { openWriter, type Writer } from "../commands.ts"
+import { fixtureBook } from "./fixture-book.ts"
+import { sessionOptions, type SessionConfig } from "./session.ts"
+
+describe("the options a Claude Code is started with", () => {
+  let dir: string
+  let book: BookReader
+  let writer: Writer
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), "fitz-session-"))
+    const path = await fixtureBook(join(dir, "book.db"))
+    book = openBook(path)
+    writer = openWriter(path)
+  })
+  after(() => {
+    book?.close()
+    writer?.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const options = (more: Partial<SessionConfig> = {}) => sessionOptions({ cwd: dir, book, writer, ...more })
+  /** The one Stop hook, called as Claude Code calls it. */
+  const stopHook = (more: Partial<SessionConfig>, signal = new AbortController().signal) => {
+    const matchers = options(more).hooks?.Stop ?? []
+    assert.equal(matchers.length, 1)
+    assert.equal(matchers[0]!.hooks.length, 1)
+    const hook: HookCallback = matchers[0]!.hooks[0]!
+    return hook({ hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal })
+  }
+
+  test("nothing of Claude Code's own and nothing of the person's: only the fitz tools, and every write is asked about", async () => {
+    const o = options()
+    assert.deepEqual([o.tools, o.settingSources, o.skills, o.strictMcpConfig, o.permissionMode], [[], [], [], true, "default"])
+    assert.deepEqual(Object.keys(o.mcpServers ?? {}), ["fitz"])
+    assert.ok(WRITE_TOOLS.every((name) => !o.allowedTools?.includes(name)), "a write is never allowed beforehand")
+    const answer = await o.canUseTool!(WRITE_TOOLS[0]!, {}, { signal: new AbortController().signal, toolUseID: "t", requestId: "r" })
+    assert.equal(answer?.behavior, "deny", "with nobody to ask, it is refused")
+  })
+
+  test("a turn that would end is put to the app: what it says goes back to Claude, or nothing and the turn ends", async () => {
+    assert.deepEqual(await stopHook({ stop: () => "¶3: …" }), { decision: "block", reason: "¶3: …" })
+    assert.deepEqual(await stopHook({ stop: () => null }), {})
+    // the signal Claude Code gives is the app's to look at: the translator may have stopped the turn
+    const stopped = AbortSignal.abort()
+    let given: AbortSignal | null = null
+    await stopHook({ stop: (signal) => { given = signal; return null } }, stopped)
+    assert.equal(given, stopped)
+  })
+
+  test("with nobody to put it to, there is no hook: a turn ends as it would", () => {
+    assert.equal(options().hooks, undefined)
+  })
+})

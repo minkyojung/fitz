@@ -109,9 +109,14 @@ export interface SessionConfig {
   resume?: string
   /** Asked before a tool that is not a read is used. Without it, such a tool is refused. */
   ask?: CanUseTool
+  /** Told of each of Claude's writes once it is made: the paragraph, and the translation it had before ("" for none). */
+  wrote?: (segmentId: number, before: string) => void
+  /** Asked when Claude would end its turn: what to send back to it, the same turn going on, or null to let it end. The
+   *  signal is aborted when the turn is stopped meanwhile. */
+  stop?: (signal: AbortSignal) => string | null
 }
 
-export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask }: SessionConfig): Options {
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, stop }: SessionConfig): Options {
   return {
     pathToClaudeCodeExecutable: claudeBinary(),
     cwd,
@@ -127,10 +132,16 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     skills: [],
     settings: { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true },
     tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened
-    mcpServers: { fitz: fitzServer({ book, writer }) },
+    mcpServers: { fitz: fitzServer({ book, writer, wrote }) },
     allowedTools: READ_TOOLS, // reading never asks
     permissionMode: "default", // not bypass: anything that is not a read is asked about
     canUseTool: async (toolName, input, options) => (ask ? ask(toolName, input, options) : { behavior: "deny", message: `${toolName} is not available in this conversation.` }),
+    // a hook of the SDK's, not of a settings file: nothing the model does turns it off. What it must not be relied on
+    // for: one that throws lets the turn end (the SDK ignores onFailure on Stop), so the app keeps the verdict itself
+    ...(stop && { hooks: { Stop: [{ hooks: [async (_input, _toolUseId, { signal }) => {
+      const reason = stop(signal)
+      return reason === null ? {} : { decision: "block" as const, reason }
+    }] }] } }),
     includePartialMessages: true, // text as it is written
     extraArgs: { "replay-user-messages": null }, // the echo of what was sent, with its uuid: off by default
     // env replaces the whole environment; the state events say when the session is idle or running

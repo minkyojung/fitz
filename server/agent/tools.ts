@@ -7,9 +7,9 @@ import { z } from "zod"
 import { acceptedForms } from "../../shared/glossary-rule.ts"
 import type { WriteToolName } from "../../shared/live-protocol.ts"
 import type { Doc, Segment } from "../../shared/protocol.ts"
+import type { Library } from "../answer.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import { docText, replaceRange } from "../command-kit.ts"
-import type { Writer } from "../commands.ts"
 
 /** Characters of source and translation one read may return. A tool result past Claude Code's own limit (25k tokens)
  *  is moved to a file Claude cannot open here, so a long read stops and says how to go on. */
@@ -196,9 +196,15 @@ export function previewWrite(book: BookReader, name: string, input: unknown): Wr
   return { segmentId: current.id, before: current.targetText ?? "", after: docText(targetDoc), status: current.status, demoted: current.status === "reviewed" || current.status === "final" }
 }
 
+/** What Claude's tools work on. `wrote` hears of each write once it is made: the paragraph, and the translation it had
+ *  before ("" for none). It is told in the tool's own call, so it never waits on what Claude Code streams. */
+export interface AgentLibrary extends Library {
+  wrote?: (segmentId: number, before: string) => void
+}
+
 /** Make Claude's write — always as a draft: confirming is the translator's. Over the version read gave: checked when it
  *  is planned, and again by the command inside its transaction, the same check the editor's saves get. */
-export function makeWrite({ book, writer }: { book: BookReader; writer: Writer }, name: string, input: unknown, toolUseId: string) {
+export function makeWrite({ book, writer, wrote }: AgentLibrary, name: string, input: unknown, toolUseId: string) {
   const { current, targetDoc } = planned(book, name, input)
   // without the tool call's id the change could not be found again by its turn, to be taken back
   if (!toolUseId) throw new Error(`${name}: the tool call has no id`)
@@ -208,6 +214,7 @@ export function makeWrite({ book, writer }: { book: BookReader; writer: Writer }
   } catch (e) {
     throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
   }
+  wrote?.(saved.id, current.targetText ?? "")
   return { id: saved.id, status: saved.status, version: saved.version, targetText: saved.targetText }
 }
 
@@ -236,11 +243,12 @@ const toolUseIdOf = (extra: unknown): string => {
   return typeof id === "string" ? id : ""
 }
 
-export function fitzServer({ book, writer }: { book: BookReader; writer: Writer }) {
-  return createSdkMcpServer({ name: "fitz", version: "1", tools: fitzTools({ book, writer }) })
+export function fitzServer(library: AgentLibrary) {
+  return createSdkMcpServer({ name: "fitz", version: "1", tools: fitzTools(library) })
 }
 
-export function fitzTools({ book, writer }: { book: BookReader; writer: Writer }) {
+export function fitzTools(library: AgentLibrary) {
+  const { book } = library
   return [
     tool("book", "The book being translated: its title and author, and its chapters in order with how many paragraphs each has and how many are translated.", {}, answer(() => bookOverview(book)), READ_ONLY),
     tool(
@@ -282,7 +290,7 @@ export function fitzTools({ book, writer }: { book: BookReader; writer: Writer }
         "It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
         "if the paragraph changed since, nothing is written and you must read it again.",
       SET_TRANSLATION,
-      (args, extra) => answer(() => makeWrite({ book, writer }, "set_translation", args, toolUseIdOf(extra)))(),
+      (args, extra) => answer(() => makeWrite(library, "set_translation", args, toolUseIdOf(extra)))(),
       WRITES,
     ),
     tool(
@@ -291,7 +299,7 @@ export function fitzTools({ book, writer }: { book: BookReader; writer: Writer }
         "The translator is shown the change and decides whether it is made. It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
         "if the paragraph changed since, nothing is written and you must read it again. For a first translation, or to change most of one, use set_translation.",
       EDIT_TRANSLATION,
-      (args, extra) => answer(() => makeWrite({ book, writer }, "edit_translation", args, toolUseIdOf(extra)))(),
+      (args, extra) => answer(() => makeWrite(library, "edit_translation", args, toolUseIdOf(extra)))(),
       WRITES,
     ),
   ]
