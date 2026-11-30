@@ -135,7 +135,7 @@ export function ReviewView({ chapter, chapters, pages, arrivalPage, changes, onC
               )}
             </div>
           )}
-          <div className="min-h-0 flex-1 overflow-auto px-3 pb-8">
+          <div className="no-scrollbar min-h-0 flex-1 overflow-auto px-3 pb-8">
             {loaded.status === "loading" && (
               <div className="flex flex-col gap-3 pt-3" aria-busy="true">
                 {[0, 1, 2].map((i) => <Skeleton key={i} className="h-16" />)}

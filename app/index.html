@@ -7,6 +7,8 @@
     <title>fitz</title>
   </head>
   <body>
+    <!-- what the window is moved by, whatever the page shows: its top, down to the header's foot -->
+    <div aria-hidden="true" class="app-drag pointer-events-none fixed inset-x-0 top-0 h-[calc(var(--header-height)+--spacing(2))]"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

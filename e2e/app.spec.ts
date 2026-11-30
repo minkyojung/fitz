@@ -105,6 +105,55 @@ test("the window is closed off from Node and from other sites", async () => {
   expect(await launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1)
 })
 
+test("the page's header is the window's: level with its buttons, clear of them, and the window is moved by it", async () => {
+  const launched = await launch()
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-segment-id]").first()).toBeVisible()
+  const rect = async (selector: string) => (await page.locator(selector).first().boundingBox())!
+
+  // no title bar above the page
+  const { height, buttons } = await launched.app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows()[0]!
+    return { height: w.getBounds().height, buttons: w.getWindowButtonPosition() }
+  })
+  expect(await page.evaluate(() => innerHeight)).toBe(height)
+  // the window's buttons are 14 high, and the area they are in says so: 25 above, 25 below
+  const header = await rect("header")
+  expect(header.height).toBe(48)
+  expect(header.y + header.height / 2, "the header's middle is the buttons'").toBe(buttons!.y + 7)
+
+  // a button where the window is moved by is the page's to click; a popup over it too
+  const strip = page.locator("body > [aria-hidden=true]").first()
+  const region = (el: Element) => getComputedStyle(el).getPropertyValue("app-region")
+  expect(await strip.evaluate(region)).toBe("drag")
+  expect((await strip.boundingBox())!).toEqual({ x: 0, y: 0, width: await page.evaluate(() => innerWidth), height: header.y + header.height })
+  await page.getByRole("button", { name: "Claude" }).click()
+  await page.getByRole("button", { name: "Conversations" }).click()
+  await expect(page.locator("[data-slot=popover-content]")).toBeVisible()
+  const onStrip = await page.locator("button, a[href], input, textarea, [data-base-ui-portal] > *").evaluateAll((all, foot) => all
+    .filter((el) => el.getBoundingClientRect().top < foot || el.matches("[data-base-ui-portal] > *"))
+    .map((el) => [el.getAttribute("aria-label") ?? el.textContent, getComputedStyle(el).getPropertyValue("app-region")]), header.y + header.height)
+  expect(onStrip.length, "the trigger, Claude, its panel's two, and the popup").toBeGreaterThanOrEqual(5)
+  expect(onStrip.filter(([, r]) => r !== "no-drag")).toEqual([])
+  await page.keyboard.press("Escape")
+
+  // with the sidebar put away, what stands first in the header begins after the buttons, however large the page is drawn
+  await page.locator("[data-slot=sidebar-trigger]").click()
+  await expect(page.locator("[data-slot=sidebar][data-state=collapsed]")).toHaveCount(1)
+  const width = await page.evaluate(() => innerWidth)
+  for (const zoom of [0.5, 0.8, 1, 1.5, 2]) {
+    await launched.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(z), zoom)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(Math.floor(width / zoom))
+    // where things come to rest, not where they pass on the way
+    await expect.poll(() => page.evaluate(() => document.getAnimations().length), { message: "all is still" }).toBe(0)
+    // three of 14, 9 apart: the last one ends at 80
+    expect((await rect("[data-slot=sidebar-trigger]")).x * zoom, `the trigger is right of the window's buttons at ${zoom}`).toBeGreaterThanOrEqual(80)
+    const { y, height: tall } = await rect("header")
+    expect((y + tall) * zoom, `the window's buttons are within the header at ${zoom}`).toBeGreaterThanOrEqual(buttons!.y + 14)
+  }
+})
+
 test("a server that dies is started again and the book comes back", async () => {
   const launched = await launch()
   running = launched

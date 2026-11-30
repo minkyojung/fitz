@@ -70,6 +70,11 @@ function createWindow(running: RunningServer): BrowserWindow {
     height: 800,
     // shown once the page has drawn, over the page's own background: no white flash
     show: false,
+    // No title bar of the system's: the page's header is in its place, and only the window's three buttons stay, at the
+    // middle of it. The overlay tells the page where they are, in CSS (env(titlebar-area-*), app/src/index.css).
+    titleBarStyle: "hidden",
+    titleBarOverlay: true,
+    trafficLightPosition: { x: 20, y: 25 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   })

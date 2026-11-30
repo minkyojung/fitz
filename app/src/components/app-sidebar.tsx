@@ -42,7 +42,9 @@ export function AppSidebar({
 }) {
   return (
     <Sidebar variant="inset" {...props}>
-      <SidebarHeader>
+      {/* the window's buttons stand here */}
+      <div className="h-(--header-height) shrink-0" />
+      <SidebarHeader className="pt-0">
         <div className="flex items-center gap-2 p-2">
           <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
             <HugeiconsIcon icon={Book02Icon} strokeWidth={2} className="size-4" />
