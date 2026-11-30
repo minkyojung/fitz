@@ -1,4 +1,4 @@
-import { AiChat02Icon } from "@hugeicons/core-free-icons"
+import { SidebarRightIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { usePanelRef } from "react-resizable-panels"
@@ -110,9 +110,9 @@ export function App() {
                   </BreadcrumbList>
                 </Breadcrumb>
               </div>
-              <Button variant={claudeOpen ? "secondary" : "ghost"} size="sm" className="app-no-drag mr-4 ml-auto" aria-pressed={claudeOpen} onClick={toggleClaude}>
-                <HugeiconsIcon icon={AiChat02Icon} strokeWidth={2} />
-                Claude
+              {/* the left trigger's mirror image */}
+              <Button variant="ghost" size="icon-sm" className="app-no-drag mr-3 ml-auto" aria-label="Claude" title="Claude" aria-pressed={claudeOpen} onClick={toggleClaude}>
+                <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
               </Button>
             </header>
             {chapter && stage === "review" ? (
