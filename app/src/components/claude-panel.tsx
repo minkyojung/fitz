@@ -119,8 +119,8 @@ export function ClaudePanel({ changes }: {
 }) {
   const [convId, setConvId] = useState(windowConversation)
   return (
-    <aside data-claude className="flex h-svh w-96 shrink-0 flex-col text-sm">
-      <div className="mt-2 flex h-(--header-height) shrink-0 items-center gap-1 border-b pr-1 pl-3 font-medium">
+    <aside data-claude className="flex h-full flex-col text-sm">
+      <div className="flex h-(--header-height) shrink-0 items-center gap-1 border-b pr-1 pl-3 font-medium">
         <span className="flex-1">Claude</span>
         <ConversationList current={convId} onPick={(id) => setConvId(chooseConversation(id))} />
         <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="New conversation" title="New conversation" onClick={() => setConvId(chooseConversation(crypto.randomUUID()))}>

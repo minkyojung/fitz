@@ -1,6 +1,7 @@
 import { AiChat02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useCallback, useEffect, useRef, useState } from "react"
+import { usePanelRef } from "react-resizable-panels"
 
 import { AppSidebar, type Stage } from "@/components/app-sidebar"
 import { ChapterView } from "@/components/chapter-view"
@@ -9,6 +10,7 @@ import { LoadError } from "@/components/load-error"
 import { ReviewView } from "@/components/review-view"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { hello, request } from "@/data/api"
@@ -18,6 +20,8 @@ import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
 
 const CLAUDE_OPEN = "fitz:claude-open"
+/** How wide Claude's panel is until it is dragged. */
+const CLAUDE_WIDTH = 384
 
 export function App() {
   // The book changed (a save, an undo): everything on screen is asked for again. The server holds the book; the page
@@ -44,6 +48,9 @@ export function App() {
   const [claudeOpen, setClaudeOpen] = useState(() => sessionStorage.getItem(CLAUDE_OPEN) === "1")
   const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
   useEffect(() => sessionStorage.setItem(CLAUDE_OPEN, claudeOpen ? "1" : "0"), [claudeOpen])
+  // how wide it was dragged, in pixels: closed and opened again, it is as wide
+  const claude = usePanelRef()
+  const [claudeWidth, setClaudeWidth] = useState(CLAUDE_WIDTH)
   // ⌘L from anywhere, an editor included
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -78,52 +85,69 @@ export function App() {
       />
       {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
       <SidebarInset className="min-w-0 overflow-hidden">
-        <header className="flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
-          <div className="flex items-center gap-2 px-4">
-            <SidebarTrigger className="app-no-drag -ml-1" />
-            <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-auto" />
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem className="hidden md:block">{book.title}</BreadcrumbItem>
-                {chapter && (
-                  <>
-                    <BreadcrumbSeparator className="hidden md:block" />
-                    <BreadcrumbItem>
-                      <BreadcrumbPage>{chapter.title}</BreadcrumbPage>
-                    </BreadcrumbItem>
-                  </>
-                )}
-              </BreadcrumbList>
-            </Breadcrumb>
-          </div>
-          <Button variant={claudeOpen ? "secondary" : "ghost"} size="sm" className="app-no-drag mr-4 ml-auto" aria-pressed={claudeOpen} onClick={toggleClaude}>
-            <HugeiconsIcon icon={AiChat02Icon} strokeWidth={2} />
-            Claude
-          </Button>
-        </header>
-        {chapter && stage === "review" ? (
-          <ReviewView
-            key={chapter.id}
-            chapter={chapter}
-            chapters={chapters}
-            pages={pages}
-            arrivalPage={arrivalPage}
-            changes={changes}
-            onChanged={bookChanged}
-            onChapter={(id, pageNo) => {
-              setPickedId(id)
-              setArrivalPage(pageNo)
-            }}
-          />
-        ) : chapter ? (
-          <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-            <ChapterView key={chapter.id} chapter={chapter} changes={changes} onChanged={bookChanged} />
-          </div>
-        ) : (
-          <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
-        )}
+        <ResizablePanelGroup
+          orientation="horizontal"
+          onLayoutChanged={(_, { isUserInteraction }) => {
+            if (isUserInteraction && claude.current) setClaudeWidth(Math.round(claude.current.getSize().inPixels))
+          }}
+        >
+          <ResizablePanel id="book" minSize="40%" className="flex flex-col">
+            <header className="flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
+              <div className="flex items-center gap-2 px-4">
+                <SidebarTrigger className="app-no-drag -ml-1" />
+                <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-auto" />
+                <Breadcrumb>
+                  <BreadcrumbList>
+                    <BreadcrumbItem className="hidden md:block">{book.title}</BreadcrumbItem>
+                    {chapter && (
+                      <>
+                        <BreadcrumbSeparator className="hidden md:block" />
+                        <BreadcrumbItem>
+                          <BreadcrumbPage>{chapter.title}</BreadcrumbPage>
+                        </BreadcrumbItem>
+                      </>
+                    )}
+                  </BreadcrumbList>
+                </Breadcrumb>
+              </div>
+              <Button variant={claudeOpen ? "secondary" : "ghost"} size="sm" className="app-no-drag mr-4 ml-auto" aria-pressed={claudeOpen} onClick={toggleClaude}>
+                <HugeiconsIcon icon={AiChat02Icon} strokeWidth={2} />
+                Claude
+              </Button>
+            </header>
+            {chapter && stage === "review" ? (
+              <ReviewView
+                key={chapter.id}
+                chapter={chapter}
+                chapters={chapters}
+                pages={pages}
+                arrivalPage={arrivalPage}
+                changes={changes}
+                onChanged={bookChanged}
+                onChapter={(id, pageNo) => {
+                  setPickedId(id)
+                  setArrivalPage(pageNo)
+                }}
+              />
+            ) : chapter ? (
+              <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                <ChapterView key={chapter.id} chapter={chapter} changes={changes} onChanged={bookChanged} />
+              </div>
+            ) : (
+              <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
+            )}
+          </ResizablePanel>
+          {claudeOpen && (
+            <>
+              {/* its top is where the window is moved by: there too it is dragged, not the window */}
+              <ResizableHandle className="app-no-drag" />
+              <ResizablePanel id="claude" panelRef={claude} defaultSize={`${claudeWidth}px`} minSize="320px" maxSize="50%" groupResizeBehavior="preserve-pixel-size">
+                <ClaudePanel changes={changes} />
+              </ResizablePanel>
+            </>
+          )}
+        </ResizablePanelGroup>
       </SidebarInset>
-      {claudeOpen && <ClaudePanel changes={changes} />}
     </SidebarProvider>
   )
 }

@@ -129,3 +129,33 @@ test("a new conversation begins empty; the one before is in the list and opens a
   await page.locator("[data-claude]").getByRole("button", { name: "Conversations" }).click()
   await expect(page.locator("[data-conversation-id][aria-current=true]")).toHaveText(/지난 대화를 다시 여는 시험/)
 })
+
+test("the panel is inside the page's card, beside the book: its width is dragged, kept while it is closed, and never under its least", async ({ page, door }) => {
+  const { panel } = await openPanel(page, door)
+  await expect(page.locator("[data-slot=sidebar-inset] [data-claude]")).toHaveCount(1)
+  const width = async () => Math.round((await panel.boundingBox())!.width)
+  expect(await width()).toBe(384)
+  // the book is beside it, and still scrolls
+  const book = (await page.locator("[data-body]").boundingBox())!
+  expect(book.x + book.width).toBeLessThanOrEqual((await panel.boundingBox())!.x)
+  await page.locator("[data-segment-id]").last().scrollIntoViewIfNeeded()
+  await expect.poll(() => page.locator("[data-body]").evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+
+  const handle = page.locator("[data-slot=sidebar-inset] > [data-slot=resizable-panel-group] > [data-slot=resizable-handle]")
+  const drag = async (by: number) => {
+    const at = (await handle.boundingBox())!
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(at.x + at.width / 2 + by, at.y + at.height / 2, { steps: 5 })
+    await page.mouse.up()
+  }
+  await drag(-100)
+  await expect.poll(width).toBe(484)
+  await page.locator("header").click()
+  await page.keyboard.press("ControlOrMeta+l")
+  await expect(panel).toBeHidden()
+  await page.keyboard.press("ControlOrMeta+l")
+  await expect.poll(width).toBe(484)
+  await drag(600)
+  await expect.poll(width).toBe(320)
+})
