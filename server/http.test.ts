@@ -5,6 +5,7 @@ import { request, type IncomingHttpHeaders, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import { Hello, PROTOCOL_VERSION } from "../shared/protocol.ts"
@@ -255,6 +256,40 @@ describe("the server over HTTP", () => {
     assert.deepEqual(book.getSegments([a!.id, b!.id]).map((s) => s.targetDoc), [null, null])
     assert.deepEqual((await api("agentChanges", { toolUseIds: ["toolu_http_a", "toolu_http_b"] })).json().map((c: { undone: boolean }) => c.undone), [true, true])
     assert.equal((await api("undoAgent", { toolUseIds: ["no spaces allowed"] })).status, 400)
+  })
+
+  test("the glossary over HTTP: listed, a term added, changed, taken away, each a change that ⌘Z takes back", async () => {
+    const list = async () => (await api("listGlossary", {})).json() as { term: string; translation: string; aliases: string; kind: string; mentions: number }[]
+    const before = await list()
+    assert.ok(before.length > 10)
+    const term = "zzq unheard of"
+    const added = await api("setGlossaryTerm", { term, translation: "들어 보지 못한", aliases: "", kind: "other", was: null })
+    assert.equal(added.status, 200, added.text)
+    assert.deepEqual(added.json(), { term, translation: "들어 보지 못한", aliases: "", kind: "other" })
+    assert.deepEqual((await list()).find((e) => e.term === term), { ...added.json(), mentions: 0, first: null })
+    // another page that saw nothing there, and one that saw something else
+    assert.equal((await api("setGlossaryTerm", { term, translation: "다른 것", aliases: "", kind: "other", was: null })).status, 409)
+    const { translation, aliases, kind } = added.json()
+    const changed = await api("setGlossaryTerm", { term, translation: "금시초문", aliases: "처음 듣는", kind: "other", was: { translation, aliases, kind } })
+    assert.equal(changed.status, 200, changed.text)
+    const stale = await api("setGlossaryTerm", { term, translation: "늦은 저장", aliases: "", kind: "other", was: { translation, aliases, kind } })
+    assert.equal(stale.status, 409)
+    assert.match(stale.json().error, /changed since it was read/)
+    assert.equal((await api("removeGlossaryTerm", { term, was: { translation, aliases, kind } })).status, 409)
+    const removed = await api("removeGlossaryTerm", { term, was: { translation: "금시초문", aliases: "처음 듣는", kind } })
+    assert.deepEqual([removed.status, removed.json()], [200, null])
+    assert.deepEqual(await list(), before)
+    // a term a relation uses stays
+    const sql = new DatabaseSync(join(dir, "book/book.db"), { readOnly: true })
+    const inRelation = String(sql.prepare("SELECT from_term t FROM relation LIMIT 1").get()?.t)
+    sql.close()
+    const used = before.find((e) => e.term === inRelation)!
+    const kept = await api("removeGlossaryTerm", { term: used.term, was: { translation: used.translation, aliases: used.aliases, kind: used.kind } })
+    assert.equal(kept.status, 409)
+    assert.match(kept.json().error, /relation/)
+    // each was a change: ⌘Z takes them back, newest first
+    for (const name of ["removeGlossaryWord", "setGlossaryTerm", "setGlossaryTerm"]) assert.equal((await api("undo", {})).json().name, name)
+    assert.deepEqual(await list(), before)
   })
 
   test("a draft is kept and shown with its paragraph, and goes when the translation is saved or it is dropped", async () => {

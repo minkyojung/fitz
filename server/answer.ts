@@ -64,6 +64,12 @@ export function answer({ book, writer }: Library, name: string, params: unknown)
       writer.dropDraft(segmentId, side)
       return null
     }
+    case "listGlossary":
+      return book.glossaryInBook()
+    case "setGlossaryTerm":
+      return writer.execute("setGlossaryTerm", { bookId: book.getBook().id, ...sent(name) })
+    case "removeGlossaryTerm":
+      return writer.execute("removeGlossaryWord", { bookId: book.getBook().id, ...sent(name) })
     case "undo":
       return writer.undo()
     case "redo":

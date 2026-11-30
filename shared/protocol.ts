@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 11
+export const PROTOCOL_VERSION = 12
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -100,6 +100,23 @@ export const SegmentPatch = z.strictObject({
 })
 export type SegmentPatch = z.infer<typeof SegmentPatch>
 
+export const GLOSSARY_KINDS = ["person", "place", "org", "work", "other"] as const
+/** What a glossary term is agreed to be in Korean. */
+const agreed = {
+  /** The agreed form; empty while it is not decided. */
+  translation: z.string(),
+  /** Other accepted forms, separated by commas. */
+  aliases: z.string(),
+  kind: z.enum(GLOSSARY_KINDS),
+}
+export const GlossaryTerm = z.strictObject({ term: z.string(), ...agreed })
+export type GlossaryTerm = z.infer<typeof GlossaryTerm>
+/** A term, and where it is in the book: in how many paragraphs of the source, and the first of them. */
+export const GlossaryTermInBook = GlossaryTerm.extend({ mentions: z.int(), first: z.strictObject({ segmentId: z.int(), chapterId: z.int() }).nullable() })
+export type GlossaryTermInBook = z.infer<typeof GlossaryTermInBook>
+/** What a page last saw of a term: a change that names something else than what is there is refused (409). */
+const GlossarySeen = z.strictObject(agreed)
+
 /** A logged change, as undo and redo name it. */
 export const Change = z.strictObject({
   id: z.int(),
@@ -137,6 +154,13 @@ export const REQUESTS = {
   mergeWithNext: { params: z.strictObject({ id: z.int(), expectVersion: z.int() }), result: Segment },
   /** Put a new paragraph after the one at `afterIdx` (-1: first) — a caption the import left out of a page. */
   insertSegment: { params: z.strictObject({ chapterId: z.int(), afterIdx: z.int(), kind: z.enum(SEGMENT_KINDS), text: z.string(), pageNo: z.int() }), result: Segment },
+  /** The book's glossary, by term. */
+  listGlossary: { params: none, result: z.array(GlossaryTermInBook) },
+  /** Add a term (`was` null) or change one. `was` is what the page last saw of it: if it is not what is there, nothing
+   *  is written (409). */
+  setGlossaryTerm: { params: z.strictObject({ term: z.string(), ...agreed, was: GlossarySeen.nullable() }), result: GlossaryTerm },
+  /** Take a term out of the glossary. Refused (409) when a relation uses it. */
+  removeGlossaryTerm: { params: z.strictObject({ term: z.string(), was: GlossarySeen }), result: z.null() },
   /** Take back the translator's last change still standing; null when there is none. Refused (409) when a later change touched the same thing. */
   undo: { params: none, result: Change.nullable() },
   /** Do again the translator's change taken back last; null when there is none. */

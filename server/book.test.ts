@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import type { Doc } from "../shared/protocol.ts"
+import { termPattern } from "../shared/glossary-rule.ts"
 import { answer } from "./answer.ts"
 import { RequestError, openBook, openReadOnly } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
@@ -165,6 +166,14 @@ describe("the development copy of the book", () => {
     refused("updateSegment", { id: 1, patch: { status: "draft" } }, 400)
     refused("updateSegment", { id: 1, patch: { nonsense: 1 }, expectVersion: 0 }, 400)
     refused("undo", { extra: 1 }, 400)
+    // a change to the glossary says what it saw
+    refused("setGlossaryTerm", { term: "x", translation: "", aliases: "", kind: "other" }, 400)
+    refused("setGlossaryTerm", { term: "x", translation: "", aliases: "", kind: "animal", was: null }, 400)
+    refused("setGlossaryTerm", { bookId: 1, term: "x", translation: "", aliases: "", kind: "other", was: null }, 400)
+    refused("removeGlossaryTerm", { term: "x" }, 400)
+    refused("removeGlossaryTerm", { term: "x", was: null }, 400)
+    refused("removeGlossaryWord", { bookId: 1, term: "x" }, 404)
+    assert.deepEqual(answer(library, "listGlossary", {}), book.glossaryInBook())
     // Claude's changes are named by tool call ids, and by nothing that is not one
     refused("undoAgent", {}, 400)
     refused("undoAgent", { toolUseIds: "toolu_1" }, 400)
@@ -174,6 +183,20 @@ describe("the development copy of the book", () => {
     assert.deepEqual(answer(library, "agentChanges", { toolUseIds: ["toolu_nobody"] }), [])
     assert.deepEqual(answer(library, "undoAgent", { toolUseIds: ["toolu_nobody"] }), [])
     assert.equal(writer.revision(), 0, "nothing was written")
+  })
+
+  test("the glossary: every term by its name, and in how many paragraphs of the source it is, and where first", () => {
+    const rows = sql.prepare("SELECT term, translation, aliases, kind FROM glossary ORDER BY term COLLATE NOCASE").all()
+    assert.deepEqual(book.listGlossary(), rows.map((r) => ({ term: r.term, translation: r.translation, aliases: r.aliases ?? "", kind: r.kind })))
+    const sources = sql.prepare("SELECT s.id, s.chapter_id, s.source_text FROM segment s JOIN chapter c ON c.id = s.chapter_id ORDER BY c.idx, s.idx").all()
+    const listed = book.glossaryInBook()
+    assert.deepEqual(listed.map(({ mentions: _m, first: _f, ...entry }) => entry), book.listGlossary())
+    for (const entry of listed) {
+      const in_ = sources.filter((s) => termPattern(entry.term).test(String(s.source_text)))
+      assert.equal(entry.mentions, in_.length, entry.term)
+      assert.deepEqual(entry.first, in_[0] ? { segmentId: in_[0].id, chapterId: in_[0].chapter_id } : null, entry.term)
+    }
+    assert.ok(listed.some((e) => e.mentions > 5))
   })
 
   test("the notes placed in a paragraph's translation: which, and the words each is placed at", () => {

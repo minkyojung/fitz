@@ -6,13 +6,14 @@ import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 
 import { acceptedForms } from "../shared/glossary-rule.ts"
+import { GLOSSARY_KINDS } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
 import { type Command, type Row, sent } from "./command-kit.ts"
 
 /** One line of text, without the space around it. */
 const Line = z.string().trim().max(200).regex(/^[^\r\n]*$/, "one line")
 const Aliases = z.string().max(1000).regex(/^[^\r\n]*$/, "one line")
-const Kind = z.enum(["person", "place", "org", "work", "other"])
+const Kind = z.enum(GLOSSARY_KINDS)
 /** What the writer last saw of the term (null, when it is set: no such term). Not part of the logged command: redo must not depend
  *  on it. */
 const Was = z.strictObject({ translation: z.string(), aliases: z.string(), kind: Kind })
