@@ -165,6 +165,16 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     }
   }
 
+  /** Keep something in the book's records. One that cannot be kept is told; the conversation goes on without it. */
+  const record = (convId: string, what: string, write: () => void) => {
+    try {
+      write()
+    } catch (e) {
+      console.error(`${what} of conversation ${convId} could not be kept:`, e)
+      say({ type: "error", convId, message: `${what} could not be kept: ${e instanceof Error ? e.message : String(e)}` })
+    }
+  }
+
   /** Read one Claude Code until it ends: fold, keep, pass on. */
   async function follow(convId: string, session: Session) {
     const conversation = conversations.get(convId)!
@@ -172,11 +182,13 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       for await (const message of session.messages) {
         const before = conversation.state
         const state = (conversation.state = applyMessage(before, message))
-        if (state.sessionId && state.sessionId !== before.sessionId) records.setSession(convId, state.sessionId)
+        const { sessionId } = state
+        if (sessionId && sessionId !== before.sessionId) record(convId, "The conversation's session", () => records.setSession(convId, sessionId))
         const ended = state.items.length > before.items.length ? state.items.at(-1) : undefined
-        if (ended?.type === "turn" && state.sessionId && ended.userUuid) {
-          records.addTurn({ sessionId: state.sessionId, userUuid: ended.userUuid, reason: ended.reason, isError: ended.isError, ms: ended.ms, cost: ended.cost })
-          keep(state.sessionId)
+        if (ended?.type === "turn" && sessionId && ended.userUuid) {
+          const turn = { sessionId, userUuid: ended.userUuid, reason: ended.reason, isError: ended.isError, ms: ended.ms, cost: ended.cost }
+          record(convId, "The turn's end", () => records.addTurn(turn))
+          keep(sessionId)
         }
         say({ type: "message", convId, message })
       }
@@ -221,9 +233,9 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       // what was said before comes first: what Claude Code says now is folded onto it
       await readBack(convId, conversation)
       if (!conversation.session) {
-        const record = records.conversation(convId)
-        if (record && record.title === null) records.setTitle(convId, titleOf(text))
-        const session = openSession({ cwd: agentDir, book, writer, model: record?.model ?? DEFAULTS.model, effort: (record?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined, ask: asking(convId, conversation) })
+        const kept = records.conversation(convId)
+        if (kept && kept.title === null) record(convId, "The conversation's name", () => records.setTitle(convId, titleOf(text)))
+        const session = openSession({ cwd: agentDir, book, writer, model: kept?.model ?? DEFAULTS.model, effort: (kept?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined, ask: asking(convId, conversation) })
         conversation.session = session
         void follow(convId, session)
       }

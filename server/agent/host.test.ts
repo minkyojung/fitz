@@ -237,6 +237,28 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
+  test("a record that cannot be kept is told, and the conversation goes on: the same Claude Code, the next turn", async () => {
+    const sessions = stubSessions("talk")
+    const store = stubStore("talk")
+    const broken = { ...records, setSession: () => { throw new Error("the disk is full") }, addTurn: () => { throw new Error("the disk is full") } }
+    const host = createAgentHost({ book, writer, records: broken, store, agentDir: join(dir, "agent"), openSession: sessions.open })
+    const heard: HostEvent[] = []
+    host.watch((event) => heard.push(event))
+    await host.start("conv-13")
+    await host.send("conv-13", "하나")
+    await settle()
+    assert.equal((await host.open("conv-13"))!.state.items.at(-1)?.type, "turn", "the turn was followed to its end")
+    const errors = heard.filter((e) => e.type === "error")
+    assert.ok(errors.length >= 1 && errors.every((e) => e.type === "error" && e.convId === "conv-13" && /could not be kept: the disk is full/.test(e.message)))
+    assert.deepEqual(heard.filter((e) => e.type === "message").map((e) => e.type === "message" && e.message), firstTurn("talk"), "every message was still passed on")
+    assert.equal(store.saved.length, 1, "what does not depend on the record is still done")
+    await host.send("conv-13", "둘")
+    await settle()
+    assert.equal(sessions.opened.length, 1, "the same Claude Code")
+    assert.equal((await host.open("conv-13"))!.state.items.filter((i) => i.type === "turn").length, 2)
+    await host.close()
+  })
+
   test("the conversations something was said in are listed, the one used last first, each named from how it began", async () => {
     const { host } = make()
     await host.start("conv-10")
