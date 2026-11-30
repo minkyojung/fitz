@@ -263,6 +263,12 @@ export function openWriter(path: string) {
         if (!db.prepare("SELECT 1 FROM segment WHERE id = ?").get(segmentId)) throw new RequestError(404, `paragraph ${segmentId} not found`)
         db.prepare("INSERT OR REPLACE INTO draft(segment_id, side, doc, base_version, saved_at) VALUES (?, ?, ?, ?, datetime('now'))").run(segmentId, side, JSON.stringify(doc), baseVersion)
       },
+      /** The translator has looked at how a paragraph's source changed when the book moved to another edition. Not a
+       *  change to the book: nothing is logged, no version moves. The first look is the one kept. */
+      seeSourceChange(segmentId: number): void {
+        if (!db.prepare("SELECT 1 FROM segment WHERE id = ?").get(segmentId)) throw new RequestError(404, `paragraph ${segmentId} not found`)
+        db.prepare("UPDATE source_before SET seen_at = datetime('now') WHERE segment_id = ? AND seen_at IS NULL").run(segmentId)
+      },
       dropDraft(segmentId: number, side: Side): void {
         db.prepare("DELETE FROM draft WHERE segment_id = ? AND side = ?").run(segmentId, side)
       },

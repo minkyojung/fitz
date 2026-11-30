@@ -107,7 +107,7 @@ describe("the development copy of the book", () => {
       sourceText: row.source_text, sourceDoc: JSON.parse(String(row.source_doc)), ocrText: row.ocr_text,
       boxes: sql.prepare("SELECT page_no pageNo, x0, y0, x1, y1 FROM segment_box WHERE segment_id = ? ORDER BY page_no").all(Number(row.id)).map((b) => ({ ...b })),
       targetText: row.target_text, targetDoc: JSON.parse(String(row.target_doc)),
-      status: row.status, verified: row.verified === 1, version: row.version, drafts: { source: null, target: null },
+      status: row.status, verified: row.verified === 1, version: row.version, drafts: { source: null, target: null }, sourceBefore: null,
     })
   })
 
@@ -304,7 +304,7 @@ describe("databases that are not as the contract says", () => {
     try {
       const [s] = book.listSegments(1)
       assert.deepEqual(s?.sourceDoc.content[0]?.content?.[0], { type: "text", text: "Moby-Dick", marks: [{ type: "italic" }] })
-      assert.deepEqual(book.listChapters()[0], { id: 1, idx: 0, title: "One", startPage: null, segmentCount: 1, translatedCount: 0, confirmedCount: 0, verifiedCount: 0 })
+      assert.deepEqual(book.listChapters()[0], { id: 1, idx: 0, title: "One", startPage: null, segmentCount: 1, translatedCount: 0, confirmedCount: 0, verifiedCount: 0, sourceChangedCount: 0 })
     } finally {
       book.close()
     }

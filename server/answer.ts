@@ -64,6 +64,9 @@ export function answer({ book, writer }: Library, name: string, params: unknown)
       writer.dropDraft(segmentId, side)
       return null
     }
+    case "seenSourceChange":
+      writer.seeSourceChange(sent(name).id)
+      return null
     case "listGlossary":
       return book.glossaryInBook()
     case "setGlossaryTerm":

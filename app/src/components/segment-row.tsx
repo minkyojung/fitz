@@ -2,6 +2,7 @@ import type { Doc, Segment } from "@shared/protocol.ts"
 
 import { DocText } from "@/components/doc-text"
 import { SegmentEditor } from "@/components/segment-editor"
+import { SourceChangedMark } from "@/components/source-changed-mark"
 import { Button } from "@/components/ui/button"
 import type { SideEdit } from "@/hooks/use-segment-edits"
 import { caretAt } from "@/lib/caret"
@@ -20,7 +21,12 @@ const STATUS_DOT: Record<Segment["status"], string> = { untranslated: "bg-border
 const EMPTY: Doc = { type: "doc", content: [{ type: "paragraph" }] }
 
 /** One paragraph: its source, its status, its translation — which a click opens for editing. */
-export function SegmentRow({ segment, target: t }: { segment: Segment; target: SideEdit }) {
+export function SegmentRow({ segment, target: t, onSourceSeen }: {
+  segment: Segment
+  target: SideEdit
+  /** Called once the translator has looked at how the paragraph's source changed under its translation. */
+  onSourceSeen: () => void
+}) {
   const target = t.shown
   const { draft, editing, onEdit, onLeave, onCancel, onDraft, onDiscard } = t
   const side = cn("flex min-w-0 flex-col gap-2 text-sm leading-relaxed", KIND_STYLE[segment.kind])
@@ -33,6 +39,7 @@ export function SegmentRow({ segment, target: t }: { segment: Segment; target: S
     >
       <div data-side="source" lang="en" className={side}>
         <DocText doc={segment.sourceDoc} />
+        {segment.sourceBefore !== null && <SourceChangedMark segmentId={segment.id} before={segment.sourceBefore} after={segment.sourceText} onSeen={onSourceSeen} />}
       </div>
       <span role="img" aria-label={STATUS_LABEL[segment.status]} title={STATUS_LABEL[segment.status]} className={cn("mt-2 size-1.5 rounded-full", STATUS_DOT[segment.status])} />
       {editing ? (

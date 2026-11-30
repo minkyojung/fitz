@@ -92,12 +92,16 @@ export function AppSidebar({
                 <SidebarMenuButton
                   isActive={!glossary.open && chapter.id === selectedId}
                   aria-current={!glossary.open && chapter.id === selectedId ? "true" : undefined}
-                  className="pr-14"
+                  className={chapter.sourceChangedCount > 0 && stage === "translate" ? "pr-20" : "pr-14"}
                   onClick={() => onPick(chapter.id)}
                 >
                   <span>{chapter.title}</span>
                 </SidebarMenuButton>
                 <SidebarMenuBadge>
+                  {/* translations to look at again: their source changed when the book moved to another edition */}
+                  {stage === "translate" && chapter.sourceChangedCount > 0 && (
+                    <span data-source-changed-count title="Translations whose source changed" className="mr-1.5 rounded-full bg-primary px-1.5 text-primary-foreground">{chapter.sourceChangedCount}</span>
+                  )}
                   {stage === "review" ? chapter.verifiedCount : chapter.translatedCount}/{chapter.segmentCount}
                 </SidebarMenuBadge>
               </SidebarMenuItem>

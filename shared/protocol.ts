@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 13
+export const PROTOCOL_VERSION = 14
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -42,6 +42,8 @@ export const Chapter = z.strictObject({
   confirmedCount: z.int(),
   /** Paragraphs checked against the original page. */
   verifiedCount: z.int(),
+  /** Translated paragraphs whose source changed when the book moved to another edition, not looked at yet. */
+  sourceChangedCount: z.int(),
 })
 export type Chapter = z.infer<typeof Chapter>
 
@@ -83,6 +85,9 @@ export const Segment = z.strictObject({
   version: z.int(),
   /** What is being typed into either side and not saved. */
   drafts: z.strictObject({ source: Draft.nullable(), target: Draft.nullable() }),
+  /** The source this paragraph was translated from, where the book has since moved to another edition that words it
+   *  differently and the translator has not looked at the change yet. null otherwise. */
+  sourceBefore: z.string().nullable(),
 })
 export type Segment = z.infer<typeof Segment>
 
@@ -175,6 +180,8 @@ export const REQUESTS = {
   /** Keep what is being typed into one side of a paragraph. Saving that side drops it. */
   saveDraft: { params: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES), doc: Doc, baseVersion: z.int() }), result: z.null() },
   dropDraft: { params: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES) }), result: z.null() },
+  /** The translator has looked at how a paragraph's source changed under its translation. Not a change to the book. */
+  seenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
   /** Cut a paragraph at an offset of its source text: it and the new paragraph after it. */
   splitSegment: { params: z.strictObject({ id: z.int(), offset: z.int(), expectVersion: z.int() }), result: z.tuple([Segment, Segment]) },
   /** Join the chapter's next paragraph to this one: the merged paragraph. */

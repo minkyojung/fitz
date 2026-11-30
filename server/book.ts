@@ -41,10 +41,12 @@ const SEGMENT_ROWS = `
   SELECT s.id, s.chapter_id, s.idx, s.kind, s.page_start, s.page_end, s.source_text, s.source_doc, s.ocr_text, s.target_text,
          s.target_doc, s.status, s.verified, s.version,
          ds.doc AS source_draft_doc, ds.base_version AS source_draft_base, ds.saved_at AS source_draft_saved,
-         dt.doc AS target_draft_doc, dt.base_version AS target_draft_base, dt.saved_at AS target_draft_saved
+         dt.doc AS target_draft_doc, dt.base_version AS target_draft_base, dt.saved_at AS target_draft_saved,
+         sb.source_text AS source_before
   FROM segment s
   LEFT JOIN draft ds ON ds.segment_id = s.id AND ds.side = 'source'
-  LEFT JOIN draft dt ON dt.segment_id = s.id AND dt.side = 'target'`
+  LEFT JOIN draft dt ON dt.segment_id = s.id AND dt.side = 'target'
+  LEFT JOIN source_before sb ON sb.segment_id = s.id AND sb.flagged = 1 AND sb.seen_at IS NULL`
 
 /** A row of SEGMENT_ROWS, with its boxes, as the protocol has a paragraph. */
 const toSegment = (r: Record<string, unknown>, boxes: Record<string, unknown>[]): Segment =>
@@ -55,6 +57,7 @@ const toSegment = (r: Record<string, unknown>, boxes: Record<string, unknown>[])
     targetText: r.target_text, targetDoc: r.target_doc === null ? null : JSON.parse(String(r.target_doc)),
     status: r.status, verified: r.verified === 1, version: r.version,
     drafts: { source: draftOf(r, "source"), target: draftOf(r, "target") },
+    sourceBefore: r.source_before,
   }))
 const draftOf = (r: Record<string, unknown>, side: "source" | "target") =>
   r[`${side}_draft_doc`] === null ? null : { doc: JSON.parse(String(r[`${side}_draft_doc`])), baseVersion: r[`${side}_draft_base`], savedAt: r[`${side}_draft_saved`] }
@@ -124,7 +127,8 @@ export function openBook(path: string) {
               count(s.id) AS segments,
               coalesce(sum(s.target_doc IS NOT NULL), 0) AS translated,
               coalesce(sum(s.status IN ('reviewed', 'final')), 0) AS confirmed,
-              coalesce(sum(s.verified = 1), 0) AS verified
+              coalesce(sum(s.verified = 1), 0) AS verified,
+              (SELECT count(*) FROM source_before b JOIN segment t ON t.id = b.segment_id WHERE t.chapter_id = c.id AND b.flagged = 1 AND b.seen_at IS NULL) AS source_changed
        FROM chapter c LEFT JOIN segment s ON s.chapter_id = c.id
        WHERE c.book_id = ? GROUP BY c.id ORDER BY c.idx`,
     )
@@ -156,7 +160,7 @@ export function openBook(path: string) {
         return chapterRows.all(bookId).map((r) =>
           checked(Chapter, `chapter ${r.id}`, () => ({
             id: r.id, idx: r.idx, title: r.title, startPage: r.start_page,
-            segmentCount: r.segments, translatedCount: r.translated, confirmedCount: r.confirmed, verifiedCount: r.verified,
+            segmentCount: r.segments, translatedCount: r.translated, confirmedCount: r.confirmed, verifiedCount: r.verified, sourceChangedCount: r.source_changed,
           })),
         )
       },

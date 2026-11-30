@@ -49,7 +49,7 @@ export function ChapterView({ chapter, changes, goTo, onChanged }: {
   return (
     <div className="flex flex-1 flex-col px-4 pb-8">
       {segments.map((segment) => (
-        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} />
+        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} onSourceSeen={onChanged} />
       ))}
     </div>
   )
