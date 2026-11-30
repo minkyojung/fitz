@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import { foldAll } from "../../shared/fold.ts"
+import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
@@ -280,7 +281,7 @@ describe("the writes Claude asks to make", () => {
     rmSync(dir, { recursive: true, force: true })
   })
   /** A host on a fixture book of its own, as the recording found it: ¶3 to ¶5 are not translated. */
-  const make = async (name: "write" | "refuse") => {
+  const make = async (name: "write" | "refuse" | "edit") => {
     const path = await fixtureBook(join(dir, `book-${n++}.db`))
     const book = openBook(path)
     const writer = openWriter(path)
@@ -295,7 +296,7 @@ describe("the writes Claude asks to make", () => {
     const target = (id: number) => sql.prepare("SELECT target_text FROM segment WHERE id = ?").get(id)?.target_text
     const ops = () => sql.prepare("SELECT actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
     const asks = () => heard.flatMap((e) => (e.type === "ask" ? [e.ask] : []))
-    const tools = async (convId: string) => (await host.open(convId))!.state.items.flatMap((i) => (i.type === "tool" && i.name === "mcp__fitz__set_translation" ? [i] : []))
+    const tools = async (convId: string) => (await host.open(convId))!.state.items.flatMap((i) => (i.type === "tool" && WRITE_TOOLS.includes(i.name) ? [i] : []))
     return { host, writer, sessions, heard, target, ops, asks, tools }
   }
 
@@ -326,6 +327,46 @@ describe("the writes Claude asks to make", () => {
     assert.deepEqual((await host.open("c"))!.asks, [])
     assert.equal((await host.open("c"))!.working, false)
     assert.equal(host.answer("c", ask.toolUseId, "allow"), false, "answered once")
+    await host.close()
+  })
+
+  test("some words changed: the question shows the translation before and after, and what is written is that", async () => {
+    const { host, target, ops, asks, tools } = await make("edit")
+    const before = String(FIXTURE_PARAGRAPHS[1]!.target)
+    await host.start("c")
+    await host.send("c", "¶2에서 '등불'을 '가로등'으로만 바꿔 줘.")
+    await settle()
+    const ask = asks()[0]!
+    assert.deepEqual(ask, { toolUseId: ask.toolUseId, tool: "edit_translation", preview: { segmentId: 2, before, after: before.replace("등불", "가로등"), status: "draft", demoted: false } })
+    assert.equal(target(2), before, "not yet written")
+    host.answer("c", ask.toolUseId, "allow")
+    await settle()
+    assert.equal(target(2), ask.preview.after)
+    assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[2]" }])
+    assert.deepEqual((await tools("c")).map((t) => [t.name, t.status]), [["mcp__fitz__edit_translation", "done"]])
+    await host.close()
+  })
+
+  test("allowing one tool for the conversation allows no other", async () => {
+    const { host, sessions, heard, asks } = await make("write")
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    host.answer("c", asks()[0]!.toolUseId, "always")
+    await settle()
+    const ask = sessions.opened[0]!.config.ask!
+    const signal = new AbortController().signal
+    // set_translation is made unasked now; edit_translation is still asked about
+    assert.equal((await ask("mcp__fitz__set_translation", { id: 4, text: "번역", expectVersion: 4 }, { signal, toolUseID: "toolu_s", requestId: "r1" }))?.behavior, "allow")
+    const waiting = ask("mcp__fitz__edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: 2 }, { signal, toolUseID: "toolu_e", requestId: "r2" })
+    await settle()
+    assert.deepEqual(asks().map((a) => a.tool), ["set_translation", "edit_translation"])
+    assert.ok(heard.some((e) => e.type === "ask" && e.ask.toolUseId === "toolu_e"))
+    host.answer("c", "toolu_e", "deny")
+    assert.equal((await waiting)?.behavior, "deny")
+    // and a tool that is neither read nor one of these is refused unasked
+    assert.equal((await ask("Bash", { command: "ls" }, { signal, toolUseID: "toolu_b", requestId: "r3" }))?.behavior, "deny")
+    assert.equal(asks().length, 2)
     await host.close()
   })
 

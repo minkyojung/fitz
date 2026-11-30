@@ -73,7 +73,7 @@ describe("the fold", () => {
   })
 
   test("read back from Claude Code's file, a conversation folds to the same as it did live — but for the turns' ends, which the file does not hold", () => {
-    for (const name of ["talk", "stop", "write", "refuse"]) {
+    for (const name of ["talk", "stop", "write", "refuse", "edit"]) {
       const was = foldAll(live(name)).items.filter((i) => i.type !== "turn")
       const read = foldAll(stored(name)).items
       assert.deepEqual(read, was, name)
@@ -81,7 +81,7 @@ describe("the fold", () => {
   })
 
   test("read back with the turns' ends the app kept, a conversation is what it was live", () => {
-    for (const name of ["talk", "stop", "write", "refuse"]) {
+    for (const name of ["talk", "stop", "write", "refuse", "edit"]) {
       const was = foldAll(live(name))
       const kept: KeptTurn[] = was.items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost }] : []))
       assert.ok(kept.length > 0, name)

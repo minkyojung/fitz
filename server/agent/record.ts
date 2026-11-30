@@ -1,7 +1,7 @@
 // Record a real conversation with Claude Code, for the tests to replay: every message the SDK gives, one a line, and
 // the conversation as the SDK reads it back from Claude Code's file. Run by hand — it spends from the person's plan:
 //
-//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse)
+//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit)
 //
 // It talks about the fixture book (invented text), in a working folder of its own, on the cheapest model, and removes
 // the conversation's file when it is done. Paths of this machine are written out of what it keeps.
@@ -13,6 +13,7 @@ import { deleteSession, getSessionMessages, type SDKMessage } from "@anthropic-a
 
 import { DatabaseSync } from "node:sqlite"
 
+import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook } from "../book.ts"
 import { openWriter } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
@@ -25,6 +26,8 @@ const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage)
   // a turn stopped while the answer is being written
   // two turns, each writing one paragraph's translation, which the translator allows
   write: { says: ["세 번째 단락(¶3)을 한국어로 옮겨서 번역문으로 넣어 줘.", "좋아. ¶4도 옮겨서 넣어 줘."], answer: "allow" },
+  // some words of a translation changed, which the translator allows
+  edit: { says: ["¶2의 번역에서 '등불'을 '가로등'으로만 바꿔 줘. 다른 곳은 그대로 두고."], answer: "allow" },
   // a write the translator declines
   refuse: { says: ["다섯 번째 단락(¶5)을 한국어로 옮겨서 번역문으로 넣어 줘."], answer: "deny" },
   stop: { says: ["첫 장의 단락을 모두 읽고, 각 단락을 세 문장씩 아주 자세히 설명해 줘."], stopAt: (m) => m.type === "stream_event" && JSON.stringify(m).includes("text_delta") },
@@ -90,7 +93,7 @@ await session.close()
 const sql = new DatabaseSync(bookPath, { readOnly: true })
 const logged = sql.prepare("SELECT name, actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((row) => ({ ...row }))
 sql.close()
-const streamed = lines.map((line) => JSON.parse(line)).filter((m) => m.type === "assistant").flatMap((m) => m.message.content).filter((b: { type: string; name?: string }) => b.type === "tool_use" && b.name?.includes("set_translation")).map((b: { id: string }) => b.id)
+const streamed = lines.map((line) => JSON.parse(line)).filter((m) => m.type === "assistant").flatMap((m) => m.message.content).filter((b: { type: string; name?: string }) => b.type === "tool_use" && WRITE_TOOLS.includes(b.name ?? "")).map((b: { id: string }) => b.id)
 if (asked.length || logged.length) console.log("writes:", JSON.stringify({ asked, streamed, logged }))
 writer.close()
 book.close()
