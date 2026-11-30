@@ -49,12 +49,12 @@ const PAIR = 0.6
 /** A paragraph left over joins a pair beside it only if the pair is then at least this alike. */
 const GROUP = 0.85
 /** Tables whose rows belong to one paragraph, and keep it from being taken out. */
-const HOLDING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick"] as const
+export const HOLDING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick"] as const
 
 /** The words of a text, as they are compared: no accents, no case, nothing but letters and digits. */
-const words = (text: string): string[] => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[a-z0-9]+/g) ?? []
+export const words = (text: string): string[] => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[a-z0-9]+/g) ?? []
 /** Letters and digits only: "twenty-five", "twenty- five" and "twentyfive" are one. */
-const letters = (text: string): string => words(text).join("")
+export const letters = (text: string): string => words(text).join("")
 
 /** How alike two texts are, from 0 to 1: the words they share, counted as often as both have them. */
 function alike(a: string[], b: string[]): number {
@@ -171,7 +171,7 @@ const chapters = (db: DatabaseSync) =>
     .map((r) => ({ id: Number(r.id), idx: Number(r.idx), title: String(r.title) }))
 
 /** What a book's paragraphs and author's notes are, as one number: another text, another number. */
-function fingerprint(db: DatabaseSync): string {
+export function fingerprint(db: DatabaseSync): string {
   const hash = createHash("sha256")
   for (const r of db.prepare("SELECT id, chapter_id, idx, source_text, target_text FROM segment ORDER BY id").all()) hash.update(JSON.stringify(Object.values(r)))
   for (const r of db.prepare("SELECT id, segment_id, kind, orig_quote, body_source, body_target, tgt_exact FROM note ORDER BY id").all()) hash.update(JSON.stringify(Object.values(r)))
