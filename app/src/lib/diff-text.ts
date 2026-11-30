@@ -31,7 +31,8 @@ export function diffWords(before: string, after: string): DiffPart[] {
       push("same", b[j]!)
       i++
       j++
-    } else if (j < m && (i === n || lcs[i]![j + 1]! >= lcs[i + 1]![j]!)) {
+    } else if (j < m && (i === n || lcs[i]![j + 1]! > lcs[i + 1]![j]!)) {
+      // where either would do, what was taken out comes first, then what was put in its place
       push("ins", b[j++]!)
     } else {
       push("del", a[i++]!)
