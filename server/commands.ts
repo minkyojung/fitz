@@ -14,6 +14,7 @@ import { RequestError } from "./book.ts"
 import { type Command, type Done, type Row, docText, segmentOut, sent, textDoc } from "./command-kit.ts"
 import { GLOSSARY } from "./glossary.ts"
 import { LATEST } from "./migrate.ts"
+import { NOTES } from "./notes.ts"
 import { STRUCTURE } from "./structure.ts"
 
 /** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
@@ -89,10 +90,11 @@ const COMMANDS: Record<string, Command> = {
   },
   ...STRUCTURE,
   ...GLOSSARY,
+  ...NOTES,
 }
 
-/** The glossary term a logged change is on. */
-const termOf = (row: Row) => String((JSON.parse(String(row.params)) as { term: unknown }).term)
+/** A field of a logged change's command. */
+const paramOf = (row: Row, name: string) => String((JSON.parse(String(row.params)) as Record<string, unknown>)[name])
 
 /** What a logged change touched, as keys two changes can share. A later change to the same key stands in the way of undo. */
 function touches(row: Row): string[] {
@@ -109,7 +111,11 @@ function touches(row: Row): string[] {
     case "setGlossaryTerm":
     case "removeGlossaryWord":
       // the same word under another case is the same term: there is only ever one of them
-      return [`term:${termOf(row).toLowerCase()}`]
+      return [`term:${paramOf(row, "term").toLowerCase()}`]
+    case "addNote":
+    case "deleteNote":
+      // a note is changed on its own: neither its paragraph nor another note of it stands in the way
+      return [`note:${paramOf(row, "id")}`]
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)
@@ -179,7 +185,7 @@ export function openWriter(path: string) {
         if (together?.has(Number(later.id))) continue
         const key = touches(later).find((k) => mine.has(k))
         if (!key) continue
-        const what = key.startsWith("seg:") ? `¶${key.slice(4)}` : `the glossary term “${termOf(later)}”`
+        const what = key.startsWith("seg:") ? `¶${key.slice(4)}` : key.startsWith("term:") ? `the glossary term “${paramOf(later, "term")}”` : "the note"
         throw new RequestError(409, `${later.actor === "agent" ? "Claude" : "You"} changed ${what} after this`)
       }
     }
