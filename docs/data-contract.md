@@ -73,7 +73,8 @@
   - 화면에서 오는 저장은 `expectVersion`이 필수다(규약). 명령 층에서는 선택이다(undo·redo의 재실행은 버전에 기대지 않는다).
   - 아무것도 바꾸지 않는 저장은 기록하지 않고 버전도 올리지 않는다.
   - 같은 글을 다시 보내면 저장된 문서를 그대로 둔다(평문으로 같은 원문을 보내도 기울임이 지워지지 않는다).
-- 명령은 `updateSegment`와 구조 명령(`splitSegment`·`unsplit`·`mergeWithNext`·`unmerge`·`insertSegment`·`deleteSegment`, `server/structure.ts`)이다. 이름과 기록 모양은 프로토타입과 같다. 나머지 명령(댓글, 주석, 용어집 등)은 해당 기능을 만들 때 옮긴다. 옛 기록에 그 이름들이 남아 있지만 경계 아래라서 재실행되지 않는다.
+- 명령은 `updateSegment`와 구조 명령(`splitSegment`·`unsplit`·`mergeWithNext`·`unmerge`·`insertSegment`·`deleteSegment`, `server/structure.ts`)이다. 이름과 기록 모양은 프로토타입과 같다. 용어집 명령은 `setGlossaryTerm`(추가와 수정)과 `removeGlossaryWord`(`server/glossary.ts`)이고, 프로토타입의 `addGlossaryWord`는 표기가 빈 `setGlossaryTerm`과 같아서 옮기지 않았다. 나머지 명령(댓글, 주석 등)은 해당 기능을 만들 때 옮긴다. 옛 기록에 그 이름들이 남아 있지만 경계 아래라서 재실행되지 않는다.
+- **용어집**: 용어는 글자로 안다(관계도 `glossary.id`가 아니라 글자를 쓴다). 새 앱에서 다른 점: 본 값(`was`)과 지금 값이 다르면 쓰지 않는다(409). 대소문자만 다른 같은 용어를 또 만들지 않는다. 관계가 쓰는 용어는 지우지 않는다(사본에서 13개). 지운 것을 되돌리면 메모까지 돌아온다. 되돌리기를 막는 것은 같은 용어의 나중 편집뿐이고, 단락의 편집은 막지 않는다. 대체 표기는 쉼표로 나누고 앞뒤 빈칸과 겹치는 것을 정리해 저장한다(사본의 50개는 이미 그 모양이다).
 - **단락에 딸린 행**: 단락을 가리키는 표는 9개다(`note`, `comment`, `relation`, `segment_version`, `agent_suggestion`, `drill_card`, `drill_pick`, `segment_box`, `draft`). 합치기는 뒤 단락의 행을 모두 앞 단락으로 옮기고(상자는 쪽별로 합치고, 임시본은 지운다), 되돌리기는 옮긴 행을 원래 단락으로 돌려놓는다. 원문 쪽 위치(`note.src_*`, 원문 쪽 `comment`)는 원문과 함께 옮겨진다. 나누기는 뒤쪽 글에 있는 주석과 원문 댓글을 새 단락으로 옮긴다. 지우기는 딸린 행이 있는 단락을 거절한다. ✅ `server/structure.test.ts`(실제 책의 사본에서 해당 단락을 모두 합쳤다 되돌려 모든 표가 그대로인지 확인)
 
 ## 6. 그 밖의 표
