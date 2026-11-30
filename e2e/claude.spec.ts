@@ -36,6 +36,9 @@ test("a question is asked and answered: what was said, the tools Claude used, an
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
   await expect(panel.locator("[data-live]")).toHaveCount(0)
 
+  // nothing was written: there is nothing to say of it
+  await expect(panel.locator("[data-verdict]")).toHaveCount(0)
+
   // a second question in the same conversation
   await composer.fill("그 단락에서 까다로운 표현 하나만.")
   await composer.press("Enter")

@@ -146,6 +146,8 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 쓴 뒤 검사 없이 끝남(되돌려 받은 뒤 오류로 끝난 것도) | `error: "the turn ended before it could be checked"` |
 | 저장된 판정을 읽을 수 없음 | `error: "the verdict kept for this turn could not be read"` |
 
+화면은 턴 아래에 판정을 그린다(`turn-verdict.tsx`): 통과는 한 마디(`Checked ¶5 · sent back once`), 남은 것은 눌러야 보이게 숨기지 않고 한 줄씩, 검사 못 함은 이유와 함께. 그 턴의 쓰기를 모두 되돌렸으면 책에 없는 글에 대한 판정이므로 감춘다.
+
 턴은 `result`로 끝난다. 보낸 때가 아니라 그때 다음 턴의 기록을 새로 시작한다(턴 도중에도 보낼 수 있다). 판정은 Claude Code의 말이 아니라서 접기가 모르고, 호스트가 턴 항목에 채운 뒤 화면에는 스냅샷을 한 번 더 보낸다.
 
 ## 8. 실측해서 지킬 것

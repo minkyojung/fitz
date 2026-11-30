@@ -24,8 +24,16 @@ test("what is wrong goes back to Claude, whose fix is asked about in the same tu
   await expect(panel.locator("[data-item=user]")).toHaveCount(1)
   await expect(panel).not.toContainText("fitz checked")
   expect(JSON.parse(String(sql.prepare("SELECT checks FROM agent_turn").get()?.checks))).toEqual({ checked: [5], rounds: [[{ segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }], []] })
-  // both writes are of the one turn, and go back with it
+  // the verdict under the turn: checked, and that it had been sent back — still there when the page is loaded again
+  const verdict = panel.locator("[data-verdict]")
+  await expect(verdict).toHaveText("Checked ¶5 · sent back once")
+  await expect(verdict).toHaveAttribute("data-verdict", "passed")
+  await page.reload()
+  await expect(verdict).toHaveText("Checked ¶5 · sent back once")
+  // both writes are of the one turn, and go back with it — and with them the verdict on what is no longer in the book
   await expect(panel.getByRole("button", { name: "Undo from here" })).toHaveCount(1)
   await panel.getByRole("button", { name: "Undo from here" }).click()
   await expect(target(page, 5)).toContainText("Not translated")
+  await expect(panel.locator("[data-item=tool][data-undone]")).toHaveCount(2)
+  await expect(verdict).toHaveCount(0)
 })

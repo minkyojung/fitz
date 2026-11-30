@@ -8,6 +8,7 @@ import { WRITE_TOOLS, type Ask } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
 import { DiffWords } from "@/components/diff-words"
+import { TurnVerdict } from "@/components/turn-verdict"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
@@ -153,6 +154,13 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
     const next = items.findIndex((item, i) => i > at && item.type === "user")
     return items.slice(at, next === -1 ? undefined : next).some((item) => item.type === "tool" && standing.has(item.id))
   }
+  /** Whether the turn that ends at `at` wrote, and all it wrote was taken back: its verdict is on what is in the book no
+   *  more. (A turn from before this app has no changes known here, and keeps its verdict.) */
+  const turnUndone = (at: number) => {
+    const begun = items.findLastIndex((item, i) => i < at && item.type === "turn")
+    const writes = items.slice(begun + 1, at).flatMap((item) => (item.type === "tool" ? [item.id] : []))
+    return writes.some((id) => undone.has(id)) && !writes.some((id) => standing.has(id))
+  }
   const undoFrom = async (from: number) => {
     try {
       // the server says the book changed, and everything on screen is asked for again
@@ -162,10 +170,11 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
     }
   }
 
-  // what is newest stays in view
+  // what is newest stays in view — a verdict too, which comes to the last item once it is there
+  const newest = items.at(-1)
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" })
-  }, [items.length, liveText, asks.length])
+  }, [newest, liveText, asks.length])
   // opened: the place to write takes the keys
   useEffect(() => {
     input.current?.focus()
@@ -185,6 +194,7 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
         {items.map((item, i) => (
           <Fragment key={i}>
             <ConversationItem item={item} undone={item.type === "tool" && undone.has(item.id)} />
+            {item.type === "turn" && item.checks && !turnUndone(i) && <TurnVerdict checks={item.checks} />}
             {item.type === "user" && !working && turnWrote(i) && (
               <Button variant="ghost" size="xs" className="-mt-2 self-end text-muted-foreground" onClick={() => void undoFrom(i)}>
                 Undo from here

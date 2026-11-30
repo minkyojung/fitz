@@ -30,6 +30,9 @@ test("a write is shown before it is made, appears in the book when allowed, and 
   await expect(panel.locator("[data-item=tool][data-status=done]").filter({ hasText: "set_translation" })).toHaveCount(1)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
 
+  // nothing was wrong with it: checked, and said in a word
+  await expect(panel.locator("[data-verdict]")).toHaveText(["Checked ¶3"])
+
   // a second turn, allowed for the rest of the conversation
   await composer.fill("¶4도 넣어 줘.")
   await composer.press("Enter")
