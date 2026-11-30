@@ -127,6 +127,30 @@ describe("migrating a book", () => {
     }
   })
 
+  test("version 4 adds a table for the source a paragraph had before another edition's took its place, and touches nothing else", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 3) })
+    const parsed = (text: string) => JSON.parse(text) as { tables: { name: string }[]; rows: [string, unknown[]][] }
+    const was = parsed(dump(path))
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 4) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 3, to: 4 })
+    const is = parsed(dump(path))
+    assert.deepEqual(is.tables.map((t) => t.name).filter((name) => !was.tables.some((t) => t.name === name)), ["source_before"])
+    assert.deepEqual(is.rows.filter(([name]) => name !== "source_before"), was.rows)
+    const after = new DatabaseSync(path)
+    try {
+      assert.deepEqual(after.prepare("PRAGMA table_info(source_before)").all().map((c) => c.name), ["segment_id", "source_text", "flagged", "seen_at"])
+      assert.deepEqual(after.prepare("PRAGMA foreign_key_list(source_before)").all().map((f) => [f.table, f.on_delete]), [["segment", "CASCADE"]])
+      // one row a paragraph; flagged is yes or no
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      after.prepare("INSERT INTO source_before(segment_id, source_text, flagged) VALUES (?, 'as it was', 1)").run(segment)
+      assert.throws(() => after.prepare("INSERT INTO source_before(segment_id, source_text, flagged) VALUES (?, 'again', 0)").run(segment), /UNIQUE|PRIMARY/)
+      assert.throws(() => after.prepare("INSERT INTO source_before(segment_id, source_text, flagged) VALUES (?, 'x', 2)").run(segment + 1), /CHECK/)
+    } finally {
+      after.close()
+    }
+  })
+
   test("a book already migrated is left alone, and no backup is made", async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir })

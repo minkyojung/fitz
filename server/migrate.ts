@@ -62,6 +62,23 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE draft_new RENAME TO draft;`)
     },
   },
+  {
+    // The source a paragraph had before another edition of the book took its place (server/resync): the book began
+    // from a scan of an uncorrected proof, and moved to the publisher's final PDF. Kept so that what changed under a
+    // translation can be shown. `flagged`: the words changed and the paragraph was translated; `seen_at`: when the
+    // translator looked at it. Not a change to the book: never in `ops`, never undone.
+    to: 4,
+    name: "the source before another edition",
+    changes: { source_before: 0 },
+    up(db) {
+      db.exec(`CREATE TABLE source_before (
+        segment_id  INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        source_text TEXT NOT NULL,     -- segment.source_text as it was
+        flagged     INTEGER NOT NULL CHECK (flagged IN (0, 1)),
+        seen_at     TEXT               -- NULL = not looked at yet
+      )`)
+    },
+  },
 ]
 export const LATEST = MIGRATIONS.length
 
@@ -72,15 +89,15 @@ export interface Migrated {
   backup: string | null
 }
 
-const one = (db: DatabaseSync, sql: string) => Object.values(db.prepare(sql).get() ?? {})[0]
-const tableCounts = (db: DatabaseSync): Map<string, number> =>
+export const one = (db: DatabaseSync, sql: string) => Object.values(db.prepare(sql).get() ?? {})[0]
+export const tableCounts = (db: DatabaseSync): Map<string, number> =>
   new Map(
     db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
       .map((t) => [String(t.name), Number(one(db, `SELECT count(*) FROM "${String(t.name)}"`))]),
   )
 
 /** Why the database is not sound, or null if it is. */
-function unsound(db: DatabaseSync, expected: Map<string, number>): string | null {
+export function unsound(db: DatabaseSync, expected: Map<string, number>): string | null {
   const integrity = one(db, "PRAGMA integrity_check")
   if (integrity !== "ok") return `integrity check: ${integrity}`
   const orphans = db.prepare("PRAGMA foreign_key_check").all()
@@ -94,7 +111,7 @@ function unsound(db: DatabaseSync, expected: Map<string, number>): string | null
   return null
 }
 
-const stamp = (d: Date) => {
+export const stamp = (d: Date) => {
   const p = (n: number) => String(n).padStart(2, "0")
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
 }
