@@ -19,6 +19,7 @@
     "shared",
     "electron",
     "e2e",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "playwright.app.config.ts"
   ]
 }

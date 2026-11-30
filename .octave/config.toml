@@ -48,5 +48,5 @@ description = "The same server tests fail on Electron's own Node, which is what 
 
 [[scripts.check]]
 name = "browser"
-command = "pnpm --dir app build && pnpm test:e2e"
+command = "pnpm --dir app build && pnpm test:e2e && pnpm test:app"
 description = "The page in a real browser, or the real Electron app, does not show the book as the database holds it; or the app does not start, restart or stop its server as it should. Needs dev-data/ and Playwright's Chromium."

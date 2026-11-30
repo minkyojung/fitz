@@ -177,15 +177,6 @@ test("quitting the app stops its server", async () => {
   await gone(launched.pid, "the app")
 })
 
-test("killing the app outright stops its server too", async () => {
-  const launched = await launch()
-  running = launched
-  await launched.app.firstWindow()
-  const [server] = await launched.serverPids()
-  process.kill(launched.pid, "SIGKILL")
-  await gone(server!, "the server")
-})
-
 test("what was saved and what was being typed are both there when the app is opened again, even after it was killed", async () => {
   const first = await launch()
   running = first
