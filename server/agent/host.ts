@@ -6,9 +6,11 @@
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk"
 
 import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
+import type { Checks, Failure } from "../../shared/checks.ts"
 import { WRITE_TOOL_NAMES, type Ask } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
+import { checkTranslations, reasonFor } from "./checks.ts"
 import type { SessionStore } from "./keep.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
@@ -33,6 +35,35 @@ export type HostEvent =
   /** A write asked about no longer is: answered, or withdrawn. */
   | { type: "asked"; convId: string; toolUseId: string; decision: Decision }
   | { type: "error"; convId: string; message: string }
+
+/** How many times what Claude wrote in a turn is sent back to it; then what is left wrong is the translator's. */
+const TRIES = 3
+
+/** What the app knows of the turn under way: what Claude wrote in it, and what the checks found. It begins when the one
+ *  before has ended — not when something is said, which may be in the middle of one. */
+interface Turn {
+  /** The paragraphs written: each as it was when the turn began, and the version Claude's last write left it at. */
+  wrote: Map<number, { before: string; version: number }>
+  /** Claude wrote since it was last sent back. One that did not has left what is wrong as it is. */
+  rewrote: boolean
+  /** The paragraphs looked at by the last check, and what each check found. */
+  checked: number[]
+  rounds: Failure[][]
+  /** The last check let the turn end, and nothing was written since: what it found is the verdict. */
+  judged: boolean
+  error: string | null
+}
+const newTurn = (): Turn => ({ wrote: new Map(), rewrote: false, checked: [], rounds: [], judged: false, error: null })
+
+/** The verdict on a turn that has ended: null when there was nothing to judge — nothing of Claude's written, or the
+ *  translator stopped it. One that could not be checked says so; it is not a pass. */
+function verdictOf(turn: Turn, reason: string): Checks | null {
+  if (!turn.wrote.size || reason === "stopped") return null
+  const byId = (ids: Iterable<number>) => [...ids].sort((a, b) => a - b)
+  const error = turn.error ?? (turn.judged ? null : "the turn ended before it could be checked")
+  if (error) return { checked: byId(turn.wrote.keys()), rounds: turn.rounds, error }
+  return turn.checked.length ? { checked: byId(turn.checked), rounds: turn.rounds } : null
+}
 
 /** What the translator said to a write Claude asked to make — or that the turn stopped before they said anything. */
 export type Decision = "allow" | "always" | "deny" | "cancelled"
@@ -70,12 +101,14 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     asks: Map<string, { ask: Ask; settle: (decision: Decision) => void }>
     /** The tools the translator allowed for the rest of this conversation, as this run of the server knows it. */
     always: Set<string>
+    /** The turn under way, or the one to come. */
+    turn: Turn
     /** What was said before this run of the server has been read back (or there was nothing to read). */
     read: boolean
     /** The reading under way, so that two who ask wait for the same one. */
     reading: Promise<void> | null
   }
-  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), read, reading: null })
+  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null })
   const conversations = new Map<string, Held>()
   const watchers = new Set<(event: HostEvent) => void>()
   const say = (event: HostEvent) => {
@@ -119,6 +152,34 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       signal.addEventListener("abort", () => settle("cancelled"), { once: true })
       if (signal.aborted) settle("cancelled")
     })
+  }
+
+  const wrote = (held: Held, segmentId: number, before: string, version: number) => {
+    const { turn } = held
+    turn.wrote.set(segmentId, { before: turn.wrote.get(segmentId)?.before ?? before, version })
+    turn.rewrote = true
+    turn.judged = false
+  }
+  /** Claude would end its turn: check what it wrote in it (docs/assistant.md §7). What to send back, the same turn going
+   *  on; or null, and the turn ends. Never throws: a hook that does lets the turn end with no trace of it. */
+  const checkTurn = (held: Held, signal: AbortSignal): string | null => {
+    const { turn } = held
+    if (!turn.wrote.size || signal.aborted) return null
+    try {
+      // a paragraph someone else has changed since is not Claude's any more
+      const still = [...turn.wrote].filter(([id, { version }]) => book.getSegments([id])[0]!.version === version)
+      const failures = checkTranslations(book, new Map(still.map(([id, { before }]) => [id, before])))
+      const back = failures.length > 0 && turn.rounds.length < TRIES && turn.rewrote
+      turn.checked = still.map(([id]) => id)
+      turn.rounds.push(failures)
+      turn.rewrote = false
+      turn.judged = !back
+      return back ? reasonFor(failures) : null
+    } catch (e) {
+      turn.error = `could not check: ${e instanceof Error ? e.message : String(e)}`
+      console.error("the translations of a turn could not be checked:", e)
+      return null
+    }
   }
 
   /** The conversation, if this run of the server knows it or the book's records do. */
@@ -181,16 +242,24 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     try {
       for await (const message of session.messages) {
         const before = conversation.state
-        const state = (conversation.state = applyMessage(before, message))
+        let state = (conversation.state = applyMessage(before, message))
         const { sessionId } = state
         if (sessionId && sessionId !== before.sessionId) record(convId, "The conversation's session", () => records.setSession(convId, sessionId))
         const ended = state.items.length > before.items.length ? state.items.at(-1) : undefined
-        if (ended?.type === "turn" && sessionId && ended.userUuid) {
-          const turn = { sessionId, userUuid: ended.userUuid, reason: ended.reason, isError: ended.isError, ms: ended.ms, cost: ended.cost, checks: ended.checks }
-          record(convId, "The turn's end", () => records.addTurn(turn))
-          keep(sessionId)
+        let checks: Checks | null = null
+        if (ended?.type === "turn") {
+          checks = verdictOf(conversation.turn, ended.reason)
+          conversation.turn = newTurn()
+          if (checks) state = conversation.state = { ...state, items: state.items.with(-1, { ...ended, checks }) }
+          if (sessionId && ended.userUuid) {
+            const turn = { sessionId, userUuid: ended.userUuid, reason: ended.reason, isError: ended.isError, ms: ended.ms, cost: ended.cost, checks }
+            record(convId, "The turn's end", () => records.addTurn(turn))
+            keep(sessionId)
+          }
         }
         say({ type: "message", convId, message })
+        // the verdict is the app's own: a page folds no message into it, and is given the conversation as it stands
+        if (checks) say({ type: "snapshot", ...snapshot(convId, conversation) })
       }
     } catch (e) {
       say({ type: "error", convId, message: e instanceof Error ? e.message : String(e) })
@@ -198,6 +267,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       // Claude Code has gone. What was said stays; the next message starts another, going on with the same session.
       if (conversation.session === session) conversation.session = null
       withdrawAsks(conversation)
+      conversation.turn = newTurn()
       // once more now that it has gone: on its way out Claude Code still wrote to the file
       keep(conversation.state.sessionId)
       conversation.state = { ...conversation.state, status: "idle", live: null }
@@ -235,7 +305,12 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       if (!conversation.session) {
         const kept = records.conversation(convId)
         if (kept && kept.title === null) record(convId, "The conversation's name", () => records.setTitle(convId, titleOf(text)))
-        const session = openSession({ cwd: agentDir, book, writer, model: kept?.model ?? DEFAULTS.model, effort: (kept?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined, ask: asking(convId, conversation) })
+        const session = openSession({
+          cwd: agentDir, book, writer, model: kept?.model ?? DEFAULTS.model, effort: (kept?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined,
+          ask: asking(convId, conversation),
+          wrote: (segmentId, before, version) => wrote(conversation, segmentId, before, version),
+          stop: (signal) => checkTurn(conversation, signal),
+        })
         conversation.session = session
         void follow(convId, session)
       }

@@ -12,7 +12,7 @@ export const Failure = z.discriminatedUnion("kind", [
 export type Failure = z.infer<typeof Failure>
 
 export const Checks = z.strictObject({
-  /** The paragraphs that were checked. */
+  /** The paragraphs that were checked, or were to be. */
   checked: z.array(z.int()),
   /** What each check found, in order. All but the last were sent back to Claude; the last is the verdict. */
   rounds: z.array(z.array(Failure)),

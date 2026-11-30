@@ -7,6 +7,9 @@ import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import { foldAll } from "../../shared/fold.ts"
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
+
+import type { Checks } from "../../shared/checks.ts"
 import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
@@ -14,8 +17,9 @@ import { fixtureBook } from "./fixture-book.ts"
 import { createAgentHost, type HostEvent } from "./host.ts"
 import { FIXTURE_PARAGRAPHS } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
-import { DEFAULTS } from "./session.ts"
+import { DEFAULTS, type Session, type SessionConfig } from "./session.ts"
 import { recording, stubSessions, stubStore } from "./stub-session.ts"
+import { makeWrite } from "./tools.ts"
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -465,5 +469,274 @@ describe("the writes Claude asks to make", () => {
     await host.close()
     assert.equal(target(3), null)
     assert.equal(FIXTURE_PARAGRAPHS[2]!.target, undefined, "¶3 starts untranslated in the fixture")
+  })
+})
+
+describe("the checks of a turn, and its verdict", () => {
+  let dir: string
+  let n = 0
+  const open: { close: () => void }[] = []
+  before(() => { dir = mkdtempSync(join(tmpdir(), "fitz-host-checks-")) })
+  after(() => {
+    for (const o of open) o.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const library = async () => {
+    const path = await fixtureBook(join(dir, `book-${n++}.db`))
+    const book = openBook(path)
+    const writer = openWriter(path)
+    const records = openRecords(path)
+    const sql = new DatabaseSync(path, { readOnly: true })
+    open.push(book, writer, records, sql)
+    const kept = () => sql.prepare("SELECT checks FROM agent_turn ORDER BY rowid").all().map((r) => (r.checks === null ? null : JSON.parse(String(r.checks)) as Checks))
+    return { path, book, writer, records, kept }
+  }
+  /** A host on a recording; what Claude asks to write is answered by `answers`, then allowed. */
+  const make = async (name: string, { answers = [], with: more = {} }: { answers?: ("allow" | "always" | "deny")[]; with?: Partial<BookReader> } = {}) => {
+    const lib = await library()
+    const sessions = stubSessions(name)
+    const store = stubStore(name)
+    const host = createAgentHost({ ...lib, book: { ...lib.book, ...more }, store, agentDir: join(dir, "agent"), openSession: sessions.open })
+    const heard: HostEvent[] = []
+    host.watch((event) => {
+      heard.push(event)
+      if (event.type === "ask") queueMicrotask(() => host.answer(event.convId, event.ask.toolUseId, answers.shift() ?? "allow"))
+    })
+    const verdicts = async (convId: string) => (await host.open(convId))!.state.items.flatMap((i) => (i.type === "turn" ? [i.checks] : []))
+    return { ...lib, host, sessions, store, heard, verdicts }
+  }
+  const missing = { segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }
+
+  test("what is wrong goes back, the same turn going on; put right, the verdict is that nothing is wrong", async () => {
+    const { host, heard, kept, verdicts, book } = await make("check")
+    await host.start("c")
+    await host.send("c", "¶5를 옮겨서 넣어 줘.")
+    await settle()
+    const verdict = { checked: [5], rounds: [[missing], []] }
+    assert.deepEqual(await verdicts("c"), [verdict], "one turn, one verdict")
+    assert.deepEqual(kept(), [verdict], "kept with the turn")
+    assert.ok(book.getSegments([5])[0]!.targetText!.includes("감찰관"))
+    // a page that followed is given the verdict: the turn's end, then the conversation with the verdict in it
+    const last = heard.slice(-2)
+    assert.ok(last[0]?.type === "message" && (last[0].message as { type: string }).type === "result")
+    assert.ok(last[1]?.type === "snapshot" && last[1].convId === "c")
+    const turn = last[1].state.items.at(-1)
+    assert.ok(turn?.type === "turn" && turn.reason === "completed")
+    assert.deepEqual(turn.checks, verdict)
+    await host.close()
+  })
+
+  test("left as it is by Claude, it is not sent back again: what is left is the verdict", async () => {
+    const { host, kept, verdicts } = await make("leave")
+    await host.start("c")
+    await host.send("c", "¶5를 옮겨 줘.")
+    await settle()
+    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing]] }])
+    assert.deepEqual(kept(), await verdicts("c"))
+    await host.close()
+  })
+
+  test("the fix declined by the translator, it is not sent back again: what is left is the verdict", async () => {
+    const { host, verdicts, book } = await make("check", { answers: ["allow", "deny"] })
+    await host.start("c")
+    await host.send("c", "¶5를 옮겨서 넣어 줘.")
+    await settle()
+    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing]] }])
+    assert.ok(!book.getSegments([5])[0]!.targetText!.includes("감찰관"), "declined, it is not written")
+    await host.close()
+  })
+
+  test("nothing wrong is a verdict; a turn that wrote nothing has none, nor one whose write was declined", async () => {
+    const wrote = await make("write")
+    await wrote.host.start("c")
+    await wrote.host.send("c", "¶3을 옮겨 줘.")
+    await settle()
+    await wrote.host.send("c", "¶4도.")
+    await settle()
+    assert.deepEqual(await wrote.verdicts("c"), [{ checked: [3], rounds: [[]] }, { checked: [4], rounds: [[]] }], "each turn its own")
+    assert.deepEqual(wrote.kept(), await wrote.verdicts("c"))
+    for (const [name, answers] of [["talk", []], ["refuse", ["deny"]]] as [string, "deny"[]][]) {
+      const none = await make(name, { answers: [...answers] })
+      await none.host.start("c")
+      await none.host.send("c", "하나")
+      await settle()
+      assert.deepEqual([await none.verdicts("c"), none.kept()], [[null], [null]], name)
+      assert.equal(none.heard.filter((e) => e.type === "snapshot").length, 0, "and nothing more is said of it")
+      await none.host.close()
+    }
+    await wrote.host.close()
+  })
+
+  test("a check that breaks is a verdict that says so, never a pass — and the turn ends as it would", async () => {
+    const { host, kept, verdicts } = await make("write", { with: { listGlossary: () => { throw new Error("the glossary is broken") } } })
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨 줘.")
+    await settle()
+    assert.deepEqual(await verdicts("c"), [{ checked: [3], rounds: [], error: "could not check: the glossary is broken" }])
+    assert.deepEqual(kept(), await verdicts("c"))
+    assert.equal((await host.open("c"))!.working, false)
+    await host.close()
+  })
+
+  test("read back after the server starts again, the turns have their verdicts", async () => {
+    const first = await make("check")
+    await first.host.start("c")
+    await first.host.send("c", "¶5를 옮겨서 넣어 줘.")
+    await settle()
+    const was = await first.verdicts("c")
+    assert.ok(was[0])
+    await first.host.close()
+    const host = createAgentHost({ book: first.book, writer: first.writer, records: first.records, store: stubStore("check"), agentDir: join(dir, "agent"), openSession: stubSessions("check").open })
+    assert.deepEqual((await host.open("c"))!.state.items.flatMap((i) => (i.type === "turn" ? [i.checks] : [])), was)
+    await host.close()
+  })
+
+  // --- what no recording has: a session moved by hand, its turns' ends as recorded
+  const byHand = async () => {
+    const lib = await library()
+    const sessions: { config: SessionConfig; end: (reason?: string) => Promise<void>; write: (id: number, text: string) => void; stop: () => string | null }[] = []
+    let turns = 0
+    const host = createAgentHost({
+      ...lib, store: stubStore("talk"), agentDir: join(dir, "agent"),
+      openSession: (config) => {
+        const queue: SDKMessage[] = []
+        let wake: (() => void) | null = null
+        let closed = false
+        const push = (m: unknown) => { queue.push(m as SDKMessage); wake?.() }
+        push(recording("talk").find((m) => m.type === "system" && m.subtype === "init"))
+        sessions.push({
+          config,
+          // a write as its tool makes it, then the same over the paragraph as it is
+          write: (id, text) => void makeWrite({ ...lib, wrote: config.wrote }, "set_translation", { id, text, expectVersion: lib.book.getSegments([id])[0]!.version }, `toolu_${turns}_${Math.random()}`),
+          stop: () => config.stop!(new AbortController().signal),
+          end: async (reason = "completed") => {
+            push({ ...recording("talk").find((m) => m.type === "result"), terminal_reason: reason, is_error: reason !== "completed", user_message_uuid: `u${++turns}`, total_cost_usd: 0 })
+            await settle()
+          },
+        })
+        return {
+          messages: (async function* () {
+            while (!closed || queue.length) {
+              const next = queue.shift()
+              if (next) yield next
+              else await new Promise<void>((resolve) => { wake = resolve })
+            }
+          })(),
+          send: () => "",
+          interrupt: async () => undefined,
+          close: async () => { closed = true; wake?.() },
+        } as unknown as Session
+      },
+    })
+    const start = async (convId: string) => {
+      await host.start(convId)
+      await host.send(convId, "하나")
+      await settle()
+      return sessions.at(-1)!
+    }
+    const verdicts = async (convId: string) => (await host.open(convId))!.state.items.flatMap((i) => (i.type === "turn" ? [i.checks] : []))
+    return { ...lib, host, start, verdicts }
+  }
+
+  test("sent back at most three times; then what is left is the verdict", async () => {
+    const { host, start, verdicts } = await byHand()
+    const claude = await start("c")
+    claude.write(5, "검사관이 왔다.")
+    const said: boolean[] = []
+    for (const again of ["조사관이 왔다.", "감독관이 왔다.", "심사관이 왔다."]) {
+      const back = claude.stop()
+      said.push(back !== null && back.includes("¶5") && back.includes("감찰관"))
+      claude.write(5, again)
+    }
+    assert.deepEqual(said, [true, true, true])
+    assert.equal(claude.stop(), null, "a fourth time it is let end")
+    await claude.end()
+    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing], [missing], [missing]] }])
+    // and the next turn begins anew: what was wrong when it began is not its doing
+    claude.write(5, "심사관이 또 왔다.")
+    assert.equal(claude.stop(), null)
+    await claude.end()
+    assert.deepEqual((await verdicts("c")).at(-1), { checked: [5], rounds: [[]] })
+    await host.close()
+  })
+
+  test("what a paragraph was when the turn began is what counts, however often Claude wrote it", async () => {
+    const { host, writer, start } = await byHand()
+    writer.execute("updateSegment", { id: 5, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "감찰관이 왔다." }] }] } })
+    const claude = await start("c")
+    claude.write(5, "검사관이 왔다.")
+    claude.write(5, "검사관이 마침내 왔다.")
+    assert.ok(claude.stop(), "the term was there before the turn, though not before the last write")
+    await host.close()
+  })
+
+  test("a paragraph the translator changed after Claude wrote it is the translator's: not checked, not sent back", async () => {
+    const { host, writer, start, verdicts } = await byHand()
+    const mine = (id: number, text: string) => writer.execute("updateSegment", { id, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] } })
+    const claude = await start("c")
+    claude.write(5, "검사관이 왔다.")
+    claude.write(3, "마라가 장부를 맡았다.")
+    mine(5, "조사원이 왔다.")
+    assert.equal(claude.stop(), null)
+    await claude.end()
+    assert.deepEqual(await verdicts("c"), [{ checked: [3], rounds: [[]] }], "only what is still Claude's")
+    // sent back, and then the translator puts it right themselves: nothing of Claude's is left to judge
+    mine(5, "감찰관이 왔다.")
+    const again = await start("d")
+    again.write(5, "검사관이 또 왔다.")
+    assert.ok(again.stop())
+    mine(5, "감찰관이 다시 왔다.")
+    assert.equal(again.stop(), null)
+    await again.end()
+    assert.deepEqual(await verdicts("d"), [null])
+    await host.close()
+  })
+
+  test("a turn that was stopped has no verdict; one that ended before it could be checked says so", async () => {
+    const { host, writer, start, verdicts, kept } = await byHand()
+    const claude = await start("c")
+    claude.write(5, "검사관이 왔다.")
+    await claude.end("aborted_streaming")
+    claude.write(4, "장부는 틀렸다.")
+    await claude.end("api_error")
+    // sent back, and the turn failed before the fix was looked at: the first finding is not the verdict
+    claude.write(3, "마라가 장부를 맡았다.")
+    claude.write(5, "검사관이 다시 왔다.")
+    assert.equal(claude.stop(), null, "wrong before the turn: not its doing")
+    claude.write(3, "마라가 장부를 적었다.")
+    await claude.end("api_error")
+    const early = "the turn ended before it could be checked"
+    assert.deepEqual(await verdicts("c"), [null, { checked: [4], rounds: [], error: early }, { checked: [3, 5], rounds: [[]], error: early }])
+    assert.deepEqual(kept(), await verdicts("c"))
+    // asked when the turn has been stopped already: nothing is judged, and nothing sent back
+    writer.execute("updateSegment", { id: 5, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "감찰관이 왔다." }] }] } })
+    claude.write(5, "검사관이 왔다.")
+    assert.equal(claude.config.stop!(AbortSignal.abort()), null)
+    await claude.end("aborted_tools")
+    assert.equal((await verdicts("c")).at(-1), null)
+    // sent back, and the turn failed before Claude did anything: what was found is not the last word
+    const sent = await start("d")
+    writer.execute("updateSegment", { id: 5, targetDoc: null })
+    sent.write(5, "검사관이 왔다.")
+    assert.ok(sent.stop())
+    await sent.end("api_error")
+    assert.deepEqual(await verdicts("d"), [{ checked: [5], rounds: [[missing]], error: early }])
+    await host.close()
+  })
+
+  test("two conversations at once: each is judged on its own writes", async () => {
+    const { host, start, verdicts } = await byHand()
+    const [a, b] = [await start("a"), await start("b")]
+    a.write(5, "검사관이 왔다.")
+    b.write(3, "마라가 장부를 맡았다.")
+    assert.equal(b.stop(), null, "what is wrong with a's is not b's")
+    assert.ok(a.stop())
+    await b.end()
+    a.write(5, "감찰관이 왔다.")
+    assert.equal(a.stop(), null)
+    await a.end()
+    assert.deepEqual([await verdicts("a"), await verdicts("b")], [[{ checked: [5], rounds: [[missing], []] }], [{ checked: [3], rounds: [[]] }]])
+    await host.close()
   })
 })

@@ -109,8 +109,9 @@ export interface SessionConfig {
   resume?: string
   /** Asked before a tool that is not a read is used. Without it, such a tool is refused. */
   ask?: CanUseTool
-  /** Told of each of Claude's writes once it is made: the paragraph, and the translation it had before ("" for none). */
-  wrote?: (segmentId: number, before: string) => void
+  /** Told of each of Claude's writes once it is made: the paragraph, the translation it had before ("" for none), and
+   *  the version it has now. */
+  wrote?: (segmentId: number, before: string, version: number) => void
   /** Asked when Claude would end its turn: what to send back to it, the same turn going on, or null to let it end. The
    *  signal is aborted when the turn is stopped meanwhile. */
   stop?: (signal: AbortSignal) => string | null

@@ -331,7 +331,13 @@ describe("what Claude writes to the book", () => {
   test("a write says which paragraph it wrote and the translation that was there, once it is made — and only then", async () => {
     const { book, writer, row } = await library()
     const wrote: [number, string][] = []
-    const lib = { book, writer, wrote: (id: number, before: string) => { wrote.push([id, before]) } }
+    const lib = {
+      book, writer,
+      wrote: (id: number, before: string, version: number) => {
+        wrote.push([id, before])
+        assert.equal(version, row(id).version, "the version it has now")
+      },
+    }
     const was = String(row(2).target_text)
     previewWrite(book, "edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: Number(row(2).version) })
     assert.throws(() => makeWrite(lib, "edit_translation", { id: 2, quote: "없는 말", replacement: "x", expectVersion: Number(row(2).version) }, "toolu_1"), refused(400))

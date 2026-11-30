@@ -196,10 +196,10 @@ export function previewWrite(book: BookReader, name: string, input: unknown): Wr
   return { segmentId: current.id, before: current.targetText ?? "", after: docText(targetDoc), status: current.status, demoted: current.status === "reviewed" || current.status === "final" }
 }
 
-/** What Claude's tools work on. `wrote` hears of each write once it is made: the paragraph, and the translation it had
- *  before ("" for none). It is told in the tool's own call, so it never waits on what Claude Code streams. */
+/** What Claude's tools work on. `wrote` hears of each write once it is made: the paragraph, the translation it had
+ *  before ("" for none), and the version it has now. It is told in the tool's own call, so it never waits on what Claude Code streams. */
 export interface AgentLibrary extends Library {
-  wrote?: (segmentId: number, before: string) => void
+  wrote?: (segmentId: number, before: string, version: number) => void
 }
 
 /** Make Claude's write — always as a draft: confirming is the translator's. Over the version read gave: checked when it
@@ -214,7 +214,7 @@ export function makeWrite({ book, writer, wrote }: AgentLibrary, name: string, i
   } catch (e) {
     throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
   }
-  wrote?.(saved.id, current.targetText ?? "")
+  wrote?.(saved.id, current.targetText ?? "", saved.version)
   return { id: saved.id, status: saved.status, version: saved.version, targetText: saved.targetText }
 }
 
