@@ -33,7 +33,9 @@ export type NoteStep =
 export interface Plan {
   /** The two books the plan was made from: it holds for no others. */
   from: { old: string; new: string }
-  chapters: { idx: number; oldId: number; newId: number; steps: Step[] }[]
+  /** The chapters as the new edition has them, in its order. `oldId` is null for one the book does not have yet (a
+   *  preface the first import left out): all of it is put in. */
+  chapters: { idx: number; oldId: number | null; newId: number; steps: Step[] }[]
   /** The author's notes of the two books. */
   notes: NoteStep[]
   /** Words quoted from a paragraph's source, and whether the text that replaces it still has them.
@@ -236,12 +238,21 @@ function planNotes(old: DatabaseSync, next: DatabaseSync): NoteStep[] {
 /** Plan the move of `old` (the book) to the source `next` holds (a new import of the same book). Both are only read. */
 export function planResync(old: DatabaseSync, next: DatabaseSync): Plan {
   const [oldChapters, newChapters] = [chapters(old), chapters(next)]
-  if (oldChapters.length !== newChapters.length) throw new Error(`the book has ${oldChapters.length} chapters and the new import ${newChapters.length}: not the same book, or not imported the same way`)
+  // The book's chapters are looked for among the new edition's, in order. An edition may word a title differently
+  // ("Swallowed", "Ate"), and may have chapters the book has not; a chapter of the book it has not is not planned.
+  const pairs: { chapter: (typeof oldChapters)[number] | null; other: (typeof newChapters)[number] }[] = []
+  let at = 0
+  for (const chapter of oldChapters) {
+    const found = newChapters.findIndex((other, k) => k >= at && alike(words(chapter.title), words(other.title)) >= PAIR)
+    if (found === -1) throw new Error(`the book's chapter ${chapter.idx}, “${chapter.title}”, is not among the new import's chapters from “${newChapters[at]?.title ?? "its end"}” on: not the same book, or not imported the same way`)
+    for (const other of newChapters.slice(at, found)) pairs.push({ chapter: null, other })
+    pairs.push({ chapter, other: newChapters[found]! })
+    at = found + 1
+  }
+  for (const other of newChapters.slice(at)) pairs.push({ chapter: null, other })
   const replacement = new Map<number, string>()
-  const planned = oldChapters.map((chapter, c) => {
-    const other = newChapters[c]!
-    // an edition may word a title differently ("Swallowed", "Ate"); a chapter that is another chapter is not planned
-    if (alike(words(chapter.title), words(other.title)) < PAIR) throw new Error(`chapter ${chapter.idx} is “${chapter.title}” in the book and “${other.title}” in the new import`)
+  const planned = pairs.map(({ chapter, other }) => {
+    if (!chapter) return { idx: other.idx, oldId: null, newId: other.id, steps: paragraphs(next, other.id).map((p): Step => ({ do: "insert", newId: p.id })) }
     const steps: Step[] = []
     for (const g of regroup(align(paragraphs(old, chapter.id), paragraphs(next, other.id)))) {
       if (g.olds.length && g.news.length) {
@@ -258,7 +269,7 @@ export function planResync(old: DatabaseSync, next: DatabaseSync): Plan {
         steps.push(held.length ? { do: "keep", oldId: g.olds[0]!.id, holds: held } : { do: "remove", oldId: g.olds[0]!.id })
       }
     }
-    return { idx: chapter.idx, oldId: chapter.id, newId: other.id, steps }
+    return { idx: other.idx, oldId: chapter.id, newId: other.id, steps }
   })
 
   // a quiz card on a translation's wording (a challenge) quotes the translation, which stays

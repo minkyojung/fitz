@@ -136,11 +136,23 @@ describe("planning a move to another edition", () => {
     ])
   })
 
-  test("books whose chapters differ are not planned; a title worded differently is the same chapter", async () => {
-    await assert.rejects(async () => planResync(await book([[A], [B]]), await book([[A]])), /2 chapters.*1/)
-    const retitled = (title: string) => book([[A]], { fill: (db) => db.prepare("UPDATE chapter SET title = ?").run(title) })
-    assert.equal(planResync(await retitled("14: The Fish That Swallowed the Whale"), await retitled("14: The Fish That Ate the Whale")).chapters.length, 1)
-    await assert.rejects(async () => planResync(await retitled("Prologue"), await retitled("1: Selma")), /“Prologue”.*“1: Selma”/)
+  test("a title worded differently is the same chapter; a chapter only the new edition has is put in whole; one only the book has is not planned", async () => {
+    const titled = (titles: string[], chapters: Paragraph[][]) => book(chapters, { fill: (db) => titles.forEach((title, c) => db.prepare("UPDATE chapter SET title = ? WHERE idx = ?").run(title, c)) })
+    const reworded = planResync(await titled(["14: The Fish That Swallowed the Whale"], [[A]]), await titled(["14: The Fish That Ate the Whale"], [[A]]))
+    assert.deepEqual(reworded.chapters.map((c) => [c.idx, c.oldId, c.newId]), [[0, 1, 1]])
+
+    // a preface before the first chapter, a bibliography after the last
+    const old = await titled(["Prologue", "1: Selma"], [[A], [B, C]])
+    const next = await titled(["Preface", "Prologue", "1: Selma", "Bibliography"], [[D, E], [A], [B, C], [E]])
+    const plan = planResync(old, next)
+    assert.deepEqual(plan.chapters.map((c) => [c.idx, c.oldId, c.newId]), [[0, null, 1], [1, 1, 2], [2, 2, 3], [3, null, 4]])
+    assert.deepEqual(steps(plan, 0), [{ do: "insert", newId: 1 }, { do: "insert", newId: 2 }])
+    assert.deepEqual(steps(plan, 1), [{ do: "replace", oldId: 1, newId: 3, change: "none", flag: false }])
+    assert.deepEqual(steps(plan, 3), [{ do: "insert", newId: 6 }])
+
+    await assert.rejects(async () => planResync(await titled(["Prologue", "1: Selma"], [[A], [B]]), await titled(["Prologue"], [[A]])), /“1: Selma”.*not among/)
+    // nor is a chapter found out of its order
+    await assert.rejects(async () => planResync(await titled(["Prologue", "1: Selma"], [[A], [B]]), await titled(["1: Selma", "Prologue"], [[B], [A]])), /not among/)
   })
 
   test("words quoted from the source — a comment's, a quiz card's, a relation's — are looked for in the text that replaces it", async () => {
