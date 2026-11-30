@@ -14,11 +14,13 @@ export const FIXTURE_PARAGRAPHS: { kind: string; source: string; target?: string
   { kind: "paragraph", source: "When the inspector finally came, he asked to see the books. She handed him the ledger without a word and went back to the scales." },
 ]
 
-/** The fixture book at `path`, migrated like any book: one chapter, five paragraphs, the first two translated. */
+/** The fixture book at `path`, migrated like any book: one chapter, five paragraphs, the first two translated, and a
+ *  glossary of one term (in ¶5) whose agreed form is not the one a translator would think of first. */
 export const fixtureBook = (path: string) =>
   newBook(path, (db: DatabaseSync) => {
     db.exec("UPDATE book SET title = 'The Ledger', author = 'A. Writer'")
     db.exec("INSERT INTO chapter(id, book_id, idx, title, start_page) VALUES (1, 1, 0, '1: The Harbor', 1)")
+    db.exec("INSERT INTO glossary(book_id, term, translation, kind) VALUES (1, 'inspector', '감찰관', 'other')")
     const insert = db.prepare("INSERT INTO segment(id, chapter_id, idx, kind, page_start, page_end, source_doc, source_text, ocr_text, target_doc, target_text, status) VALUES (?, 1, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)")
     FIXTURE_PARAGRAPHS.forEach((p, i) => insert.run(i + 1, i, p.kind, paragraph(p.source), p.source, p.source, p.target ? paragraph(p.target) : null, p.target ?? null, p.target ? "draft" : "untranslated"))
   })

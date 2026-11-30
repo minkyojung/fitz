@@ -73,7 +73,7 @@ describe("the fold", () => {
   })
 
   test("read back from Claude Code's file, a conversation folds to the same as it did live — but for the turns' ends, which the file does not hold", () => {
-    for (const name of ["talk", "stop", "write", "refuse", "edit"]) {
+    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave"]) {
       const was = foldAll(live(name)).items.filter((i) => i.type !== "turn")
       const read = foldAll(stored(name)).items
       assert.deepEqual(read, was, name)
@@ -81,7 +81,7 @@ describe("the fold", () => {
   })
 
   test("read back with the turns' ends the app kept, a conversation is what it was live", () => {
-    for (const name of ["talk", "stop", "write", "refuse", "edit"]) {
+    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave"]) {
       const was = foldAll(live(name))
       const kept: KeptTurn[] = was.items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost }] : []))
       assert.ok(kept.length > 0, name)
@@ -96,6 +96,19 @@ describe("the fold", () => {
     assert.equal(partly.items.filter((i) => i.type === "turn").length, 1)
     assert.equal(partly.items.at(-1)?.type, "text")
     assert.deepEqual(foldStored([], []), { ...emptyConversation })
+  })
+
+  test("what the app sends back when a turn would end is not the translator's words, and does not end the turn", () => {
+    for (const [name, tools] of [["check", 3], ["leave", 3]] as const) {
+      for (const items of [foldAll(live(name)).items, foldAll(stored(name)).items]) {
+        assert.deepEqual(items.filter((i) => i.type === "user").length, 1, name)
+        assert.ok(!JSON.stringify(items.filter((i) => i.type !== "tool")).includes("fitz checked"), name)
+      }
+      const { items } = foldAll(live(name))
+      assert.equal(items.filter((i) => i.type === "tool").length, tools, name)
+      assert.deepEqual(items.flatMap((i) => (i.type === "turn" ? [[i.reason, i.isError]] : [])), [["completed", false]], name)
+      assert.equal(items.at(-1)?.type, "turn", name)
+    }
   })
 
   test("folding changes nothing it was given, and skips what it does not know", () => {

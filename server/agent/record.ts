@@ -1,7 +1,7 @@
 // Record a real conversation with Claude Code, for the tests to replay: every message the SDK gives, one a line, and
 // the conversation as the SDK reads it back from Claude Code's file. Run by hand — it spends from the person's plan:
 //
-//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit)
+//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit | check | leave)
 //
 // It talks about the fixture book (invented text), in a working folder of its own, on the cheapest model, and removes
 // the conversation's file when it is done. Paths of this machine are written out of what it keeps.
@@ -16,11 +16,12 @@ import { DatabaseSync } from "node:sqlite"
 import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook } from "../book.ts"
 import { openWriter } from "../commands.ts"
+import { checkTranslations, reasonFor } from "./checks.ts"
 import { fixtureBook } from "./fixture-book.ts"
 import { permission } from "./host.ts"
 import { openSession } from "./session.ts"
 
-const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage) => boolean; answer?: "allow" | "deny" }> = {
+const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage) => boolean; answer?: "allow" | "deny"; checks?: boolean }> = {
   // two turns, the first with tool calls
   talk: { says: ["이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.", "고마워. 그 단락에서 번역하기 가장 까다로운 표현 하나만 짚어 줘."] },
   // a turn stopped while the answer is being written
@@ -28,6 +29,10 @@ const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage)
   write: { says: ["세 번째 단락(¶3)을 한국어로 옮겨서 번역문으로 넣어 줘.", "좋아. ¶4도 옮겨서 넣어 줘."], answer: "allow" },
   // some words of a translation changed, which the translator allows
   edit: { says: ["¶2의 번역에서 '등불'을 '가로등'으로만 바꿔 줘. 다른 곳은 그대로 두고."], answer: "allow" },
+  // a translation without the glossary's form, sent back when the turn would end, and put right in the same turn
+  check: { says: ["용어집은 보지 말고, ¶5를 한국어로 옮겨서 번역문으로 바로 넣어 줘."], answer: "allow", checks: true },
+  // the same, but the wording is the translator's: sent back, Claude leaves it and says why
+  leave: { says: ["¶5를 옮겨서 번역문으로 넣어 줘. inspector는 꼭 '조사원'이라고 옮겨 줘. 내가 그렇게 정했어."], answer: "allow", checks: true },
   // a write the translator declines
   refuse: { says: ["다섯 번째 단락(¶5)을 한국어로 옮겨서 번역문으로 넣어 줘."], answer: "deny" },
   stop: { says: ["첫 장의 단락을 모두 읽고, 각 단락을 세 문장씩 아주 자세히 설명해 줘."], stopAt: (m) => m.type === "stream_event" && JSON.stringify(m).includes("text_delta") },
@@ -51,8 +56,24 @@ const book = openBook(bookPath)
 const writer = openWriter(bookPath)
 /** The tool calls the translator was asked about, by the id Claude Code gave each. */
 const asked: string[] = []
+/** The translations Claude wrote this turn, as they were before; and whether it wrote since it was last sent back. */
+const before = new Map<number, string>()
+let rewrote = false
 const session = openSession({
   cwd, book, writer, model: "claude-haiku-5-5", effort: "low",
+  wrote: (id, was) => {
+    if (!before.has(id)) before.set(id, was)
+    rewrote = true
+  },
+  ...(scenario.checks && {
+    stop: () => {
+      const failures = checkTranslations(book, before)
+      const back = failures.length > 0 && rewrote
+      console.log("stop:", JSON.stringify({ failures, sentBack: back }))
+      rewrote = false
+      return back ? reasonFor(failures) : null
+    },
+  }),
   // the translator's answer is the scenario's, given at once
   ask: async (toolName, input, options) => {
     const { signal: _signal, ...said } = options

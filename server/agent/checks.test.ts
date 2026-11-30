@@ -21,7 +21,7 @@ describe("the checks on Claude's translations", () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  /** The fixture book with a glossary and notes. ¶3 has Mara and the ledger, ¶4 the ledger, ¶5 the inspector and the
+  /** The fixture book (its glossary has the inspector) with more of a glossary, and notes. ¶3 has Mara and the ledger, ¶4 the ledger, ¶5 the inspector and the
    *  ledger. */
   const library = async () => {
     const path = await fixtureBook(join(dir, `book-${n++}.db`))
@@ -29,7 +29,6 @@ describe("the checks on Claude's translations", () => {
     const term = db.prepare("INSERT INTO glossary(book_id, term, translation, aliases) VALUES (1, ?, ?, ?)")
     term.run("ledger", "장부", "원장, 치부책")
     term.run("Mara", "마라", null)
-    term.run("inspector", "감찰관", "")
     term.run("crate", "", null) // no form agreed yet
     const note = db.prepare("INSERT INTO note(id, segment_id, kind, src_exact, tgt_exact, tgt_prefix, tgt_suffix, tgt_start, tgt_end) VALUES (?, ?, ?, ?, ?, '', '', 0, 0)")
     note.run(11, 2, "translator", null, "늘어선 등불")
