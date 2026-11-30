@@ -6,6 +6,8 @@
 // Messages are taken as they come off the wire — unknown shapes — and anything this does not know is skipped: a newer
 // Claude Code may say more. The shapes relied on were recorded from SDK 0.3.332 (server/agent/fixtures).
 
+import type { Checks } from "./checks.ts"
+
 export type Item =
   /** What the translator said. `uuid` is the message's own: a turn's record is kept under it. */
   | { type: "user"; uuid: string; text: string }
@@ -14,8 +16,9 @@ export type Item =
   /** A tool Claude used. `result` is what the tool answered, as data where it was data. */
   | { type: "tool"; id: string; name: string; input: unknown; status: "running" | "done" | "error"; result: unknown }
   /** A turn's end: the message that began it, how it ended ("completed", "stopped", or Claude Code's own word), how
-   *  long it took and what it cost. Not in Claude Code's file: kept by the app. */
-  | { type: "turn"; userUuid: string | null; reason: string; isError: boolean; ms: number | null; cost: number | null }
+   *  long it took and what it cost. Not in Claude Code's file: kept by the app. `checks` is the app's own verdict on
+   *  what was written in it — nothing Claude Code says, so the fold leaves it empty and the host puts it in. */
+  | { type: "turn"; userUuid: string | null; reason: string; isError: boolean; ms: number | null; cost: number | null; checks: Checks | null }
 
 export interface Conversation {
   /** Claude Code's id for the conversation; null before its first word. */
@@ -113,6 +116,7 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
         ms: typeof message.duration_ms === "number" ? message.duration_ms : null,
         // Claude Code reports the running total of its process; the turn's own cost is what it added
         cost: total === null ? null : Math.max(0, total - state.spent),
+        checks: null,
       }
       return { ...state, status: "idle", live: null, items: [...state.items, turn], spent: total ?? state.spent }
     }
@@ -131,6 +135,7 @@ export interface KeptTurn {
   isError: boolean
   ms: number | null
   cost: number | null
+  checks: Checks | null
 }
 
 /** A conversation read back from Claude Code's file, with the turns' ends the app kept put back where they were: each
@@ -141,7 +146,7 @@ export function foldStored(messages: unknown[], turns: KeptTurn[]): Conversation
   const items: Item[] = []
   let open: KeptTurn | undefined
   const end = () => {
-    if (open) items.push({ type: "turn", userUuid: open.userUuid, reason: open.reason, isError: open.isError, ms: open.ms, cost: open.cost })
+    if (open) items.push({ type: "turn", userUuid: open.userUuid, reason: open.reason, isError: open.isError, ms: open.ms, cost: open.cost, checks: open.checks })
     open = undefined
   }
   for (const item of read.items) {

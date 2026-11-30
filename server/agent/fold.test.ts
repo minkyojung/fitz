@@ -83,15 +83,20 @@ describe("the fold", () => {
   test("read back with the turns' ends the app kept, a conversation is what it was live", () => {
     for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave"]) {
       const was = foldAll(live(name))
-      const kept: KeptTurn[] = was.items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost }] : []))
+      const kept: KeptTurn[] = was.items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost, checks: i.checks }] : []))
       assert.ok(kept.length > 0, name)
       const read = foldStored(stored(name), kept)
       assert.deepEqual(read.items, was.items, name)
       assert.deepEqual({ status: read.status, live: read.live }, { status: "idle", live: null }, name)
       assert.ok(Math.abs(read.spent - was.spent) < 1e-9, `${name}: what was spent is the turns' costs together`)
     }
+    // a verdict kept with a turn is the turn's again
+    const verdict = { checked: [5], rounds: [[{ segmentId: 5, kind: "term" as const, term: "inspector", forms: ["감찰관"] }], []] }
+    const [only] = foldAll(live("check")).items.flatMap((i) => (i.type === "turn" && i.userUuid ? [i.userUuid] : []))
+    const withVerdict = foldStored(stored("check"), [{ userUuid: only!, reason: "completed", isError: false, ms: 1, cost: 0, checks: verdict }])
+    assert.deepEqual(withVerdict.items.flatMap((i) => (i.type === "turn" ? [i.checks] : [])), [verdict])
     // a turn whose end was not kept (the app was closed in the middle of it) simply has none
-    const [first] = foldAll(live("talk")).items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost }] : []))
+    const [first] = foldAll(live("talk")).items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost, checks: i.checks }] : []))
     const partly = foldStored(stored("talk"), [first!])
     assert.equal(partly.items.filter((i) => i.type === "turn").length, 1)
     assert.equal(partly.items.at(-1)?.type, "text")

@@ -186,7 +186,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
         if (sessionId && sessionId !== before.sessionId) record(convId, "The conversation's session", () => records.setSession(convId, sessionId))
         const ended = state.items.length > before.items.length ? state.items.at(-1) : undefined
         if (ended?.type === "turn" && sessionId && ended.userUuid) {
-          const turn = { sessionId, userUuid: ended.userUuid, reason: ended.reason, isError: ended.isError, ms: ended.ms, cost: ended.cost }
+          const turn = { sessionId, userUuid: ended.userUuid, reason: ended.reason, isError: ended.isError, ms: ended.ms, cost: ended.cost, checks: ended.checks }
           record(convId, "The turn's end", () => records.addTurn(turn))
           keep(sessionId)
         }

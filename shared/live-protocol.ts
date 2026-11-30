@@ -2,6 +2,7 @@
 // The book's requests stay on HTTP (protocol.ts); this channel carries what the server has to say unasked.
 import { z } from "zod"
 
+import { Checks } from "./checks.ts"
 import type { Conversation } from "./fold.ts"
 
 /** The book changed: a change was made, taken back or done again — by the translator or by Claude. Said to every page
@@ -23,7 +24,7 @@ const Item = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("thinking"), text: z.string() }),
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   z.strictObject({ type: z.literal("tool"), id: z.string(), name: z.string(), input: z.unknown(), status: z.enum(["running", "done", "error"]), result: z.unknown() }),
-  z.strictObject({ type: z.literal("turn"), userUuid: z.string().nullable(), reason: z.string(), isError: z.boolean(), ms: z.number().nullable(), cost: z.number().nullable() }),
+  z.strictObject({ type: z.literal("turn"), userUuid: z.string().nullable(), reason: z.string(), isError: z.boolean(), ms: z.number().nullable(), cost: z.number().nullable(), checks: Checks.nullable() }),
 ])
 export const ConversationState = z.strictObject({
   sessionId: z.string().nullable(),

@@ -4,12 +4,9 @@
 //   note  a note is placed at words of the translation, and those words are gone
 // Only what is wrong now and was not before the turn: what was wrong already is not Claude's doing, and may be how the
 // translator wants it.
+import type { Failure } from "../../shared/checks.ts"
 import { acceptedForms, missingForms, termPattern } from "../../shared/glossary-rule.ts"
 import type { BookReader } from "../book.ts"
-
-export type Failure =
-  | { segmentId: number; kind: "term"; term: string; forms: string[] }
-  | { segmentId: number; kind: "note"; noteId: number; noteKind: "author" | "translator"; quote: string }
 
 /** What is wrong with the paragraphs Claude wrote; [] when nothing is. `before` names them, each with its translation
  *  as it was when the turn began ("" for none). One that is not there any more is an error: it cannot be checked. */
