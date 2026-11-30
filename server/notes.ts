@@ -1,6 +1,8 @@
-// The commands on notes: a translator's note added and taken away. Names and log shapes are the prototype's. A note's place is the words themselves
+// The commands on notes: a translator's note added and taken away, a note's words and its place in the translation, an
+// author's note tied to its paragraph. Names and log shapes are the prototype's. A note's place is the words themselves
 // (a text anchor, docs/data-contract.md §4): the paragraph may change under it, and changing a note changes no paragraph.
 import type { DatabaseSync } from "node:sqlite"
+import { isDeepStrictEqual } from "node:util"
 
 import { z } from "zod"
 
@@ -17,7 +19,19 @@ const Body = z.string().trim().max(10_000)
 const NewNote = z.strictObject({ segmentId: z.int(), at: Place, body: Body.min(1) })
 /** As logged: done again, or a note brought back. */
 const LoggedNote = z.strictObject({ id: z.int(), segmentId: z.int(), anchor: StoredAnchor.nullable(), body: z.string(), createdAt: z.string() })
+const SetNote = z.strictObject({
+  id: z.int(),
+  /** Its words: null (or blank) for none, which only an author's note may have. Not given, they stay. */
+  body: Body.nullable().optional(),
+  /** Where it is placed: null for nowhere. Not given, it stays. */
+  at: Place.nullable().optional(),
+  /** As logged, in place of `at`. */
+  targetAnchor: StoredAnchor.nullable().optional(),
+  /** What the writer last saw of what it changes. Not part of the logged command. */
+  was: z.strictObject({ body: z.string().nullable().optional(), quote: z.string().nullable().optional() }).optional(),
+})
 const DeleteNote = z.strictObject({ id: z.int(), was: z.string().nullable().optional() })
+const SetNoteAnchor = z.strictObject({ noteId: z.int(), segmentId: z.int(), anchored: z.boolean() })
 
 const getNote = (db: DatabaseSync, id: number): Row => {
   const row = db.prepare("SELECT * FROM note WHERE id = ?").get(id)
@@ -61,6 +75,29 @@ export const NOTES: Record<string, Command> = {
     return { result: { id }, forward: { id, segmentId: p.segmentId, anchor, body: p.body, createdAt }, inverse: { name: "deleteNote", params: { id } }, segmentIds: [p.segmentId] }
   },
 
+  setNote(db, params) {
+    const p = sent(SetNote, "setNote", params)
+    if (p.body === undefined && p.at === undefined && p.targetAnchor === undefined) throw new RequestError(400, "setNote: nothing to set")
+    const cur = getNote(db, p.id)
+    const segmentId = Number(cur.segment_id)
+    const [curBody, curAnchor] = [bodyOf(cur), anchorOf(cur)]
+    if (p.body !== undefined && p.was?.body !== undefined && p.was.body !== curBody) throw changed(p.id)
+    if (p.at !== undefined && p.was?.quote !== undefined && p.was.quote !== (curAnchor?.exact ?? null)) throw changed(p.id)
+    // none is null, never an empty text: a note not translated is the same whether it was once or not
+    const body = p.body === undefined ? curBody : p.body || null
+    if (cur.kind === "translator" && body === null) throw new RequestError(400, "a translator's note cannot be empty; it can be taken away")
+    const anchor = p.at ? anchorAt(db, segmentId, p.at) : p.at === null ? null : p.targetAnchor === undefined ? curAnchor : p.targetAnchor
+    const result = { id: p.id }
+    if (body === curBody && isDeepStrictEqual(anchor, curAnchor)) return { result, unchanged: true }
+    db.prepare("UPDATE note SET body_target = ?, tgt_exact = ?, tgt_prefix = ?, tgt_suffix = ?, tgt_start = ?, tgt_end = ? WHERE id = ?").run(body, ...columns(anchor), p.id)
+    return {
+      result,
+      forward: { id: p.id, body, targetAnchor: anchor },
+      inverse: { name: "setNote", params: { id: p.id, body: curBody, targetAnchor: curAnchor } },
+      segmentIds: [segmentId],
+    }
+  },
+
   deleteNote(db, params) {
     const p = sent(DeleteNote, "deleteNote", params)
     const cur = getNote(db, p.id)
@@ -73,6 +110,22 @@ export const NOTES: Record<string, Command> = {
       forward: { id: p.id },
       inverse: { name: "addNote", params: { id: p.id, segmentId, anchor: anchorOf(cur), body: String(cur.body_target), createdAt: String(cur.created_at) } },
       segmentIds: [segmentId],
+    }
+  },
+
+  /** Tie an author's note the import could not place to its paragraph. */
+  setNoteAnchor(db, params) {
+    const p = sent(SetNoteAnchor, "setNoteAnchor", params)
+    const cur = getNote(db, p.noteId)
+    getSegment(db, p.segmentId)
+    if (p.anchored && cur.anchored === 1) throw new RequestError(409, `note ${p.noteId} is tied to ¶${Number(cur.segment_id)} already`)
+    db.prepare("UPDATE note SET segment_id = ?, anchored = ? WHERE id = ?").run(p.segmentId, p.anchored ? 1 : 0, p.noteId)
+    const from = Number(cur.segment_id)
+    return {
+      result: { id: p.noteId },
+      forward: { noteId: p.noteId, segmentId: p.segmentId, anchored: p.anchored },
+      inverse: { name: "setNoteAnchor", params: { noteId: p.noteId, segmentId: from, anchored: cur.anchored === 1 } },
+      segmentIds: [p.segmentId, from],
     }
   },
 }

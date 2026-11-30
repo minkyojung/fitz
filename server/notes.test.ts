@@ -1,4 +1,5 @@
-// The notes' commands: a translator's note added and taken away, each a change that can be taken back.
+// The notes' commands: a translator's note added and taken away, a note's words and its place, an author's note tied
+// to its paragraph — each a change that can be taken back.
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -140,5 +141,186 @@ describe("the notes' commands", () => {
     assert.equal(writer.undo()?.name, "addNote")
     assert.equal(writer.redo()?.name, "addNote")
     assert.equal(note(mine)?.body_target, "내 것")
+  })
+
+  // --- its words and its place
+
+  test("an author's note is translated, and undo takes the first translation back to none", async () => {
+    const { writer, notes, note, run } = await fixture()
+    const before = notes()
+    assert.deepEqual(run("setNote", { id: 11, body: " 저기를 보라. ", was: { body: null } }), { id: 11 })
+    assert.deepEqual(note(11), { ...before[0], body_target: "저기를 보라." }, "and nothing else of it")
+    writer.undo() // the prototype's undo left it: "none" was read as "not changed"
+    assert.deepEqual(notes(), before)
+    writer.redo()
+    assert.equal(note(11)?.body_target, "저기를 보라.")
+    run("setNote", { id: 11, body: "  " })
+    assert.equal(note(11)?.body_target, null, "cleared, it has none, as it had at first")
+    writer.undo()
+    assert.equal(note(11)?.body_target, "저기를 보라.")
+  })
+
+  test("a translator's note is rewritten; it cannot be emptied, only taken away", async () => {
+    const { writer, note, run } = await fixture()
+    run("setNote", { id: 12, body: "배가 닿는 곳", was: { body: "배가 드나드는 곳" } })
+    assert.equal(note(12)?.body_target, "배가 닿는 곳")
+    assert.throws(() => run("setNote", { id: 12, body: " " }), refused(400, /cannot be empty/))
+    assert.throws(() => run("setNote", { id: 12, body: null }), refused(400, /cannot be empty/))
+    writer.undo()
+    assert.equal(note(12)?.body_target, "배가 드나드는 곳")
+  })
+
+  test("a note is placed at words of the translation, moved, and unplaced; its words stay as they are", async () => {
+    const { writer, notes, note, at, run } = await fixture()
+    const before = notes()
+    run("setNote", { id: 11, at: at(2, "등불"), was: { quote: null } })
+    assert.deepEqual(note(11), { ...before[0], tgt_exact: "등불", tgt_prefix: "항구는 먼저 깨어났다.\n", tgt_suffix: "은 꺼져 있었다.", tgt_start: 13, tgt_end: 15 })
+    run("setNote", { id: 11, at: at(2, "깨어났다"), was: { quote: "등불" } })
+    assert.equal(note(11)?.tgt_exact, "깨어났다")
+    run("setNote", { id: 11, at: null, was: { quote: "깨어났다" } })
+    assert.deepEqual(note(11), before[0], "unplaced, it is as it was before")
+    for (const quote of ["깨어났다", "등불", null]) {
+      writer.undo()
+      assert.equal(note(11)?.tgt_exact, quote)
+    }
+    assert.deepEqual(notes(), before)
+  })
+
+  test("the words and the place are each their own: what was not seen of one does not stand in the other's way", async () => {
+    const { note, notes, ops, at, run } = await fixture()
+    run("setNote", { id: 11, at: at(2, "등불") }, CLAUDE)
+    run("setNote", { id: 11, body: "저기를 보라.", was: { body: null } })
+    assert.deepEqual([note(11)?.tgt_exact, note(11)?.body_target], ["등불", "저기를 보라."])
+    const now = [notes(), ops().length]
+    assert.throws(() => run("setNote", { id: 11, body: "여기를 보라.", was: { body: null } }), refused(409, /note.*changed since it was read/))
+    assert.throws(() => run("setNote", { id: 11, at: at(2, "깨어났다"), was: { quote: null } }), refused(409, /changed since it was read/))
+    assert.deepEqual([notes(), ops().length], now)
+  })
+
+  test("a save that changes nothing is not a change; one that asks for nothing is refused", async () => {
+    const { ops, at, run } = await fixture()
+    run("setNote", { id: 12, body: "배가 드나드는 곳 " })
+    run("setNote", { id: 11, body: "" })
+    run("setNote", { id: 12, at: at(2, "항구") })
+    run("setNote", { id: 11, at: null })
+    assert.deepEqual(ops(), [])
+    assert.throws(() => run("setNote", { id: 12 }), refused(400))
+    assert.throws(() => run("setNote", { id: 99, body: "가" }), refused(404))
+    assert.throws(() => run("setNote", { id: 12, body: "가", kind: "author" }), refused(400))
+  })
+
+  test("a place is the words: the translation changed, the note keeps them, and they are looked for where they are now", async () => {
+    const { writer, note, at, run } = await fixture()
+    run("setNote", { id: 11, at: at(2, "등불") })
+    const placed = note(11)
+    writer.execute("updateSegment", { id: 2, targetDoc: docOf("그날 항구는 먼저 깨어났다.", "등불은 꺼져 있었다.") })
+    assert.deepEqual(note(11), placed)
+    // undo of the note's place does not mind that the paragraph changed since; nor the other way about
+    writer.execute("updateSegment", { id: 2, targetDoc: docOf("다른 글") }, CLAUDE)
+    assert.equal(writer.undoAgent(["toolu_test"]).length, 1)
+    writer.undo()
+    writer.execute("updateSegment", { id: 2, targetDoc: docOf("또 다른 글") }, CLAUDE)
+    assert.equal(writer.undo()?.name, "setNote")
+    assert.equal(note(11)?.tgt_exact, null)
+  })
+
+  // --- an author's note tied to its paragraph
+
+  test("an author's note nobody could place is tied to its paragraph, and undo unties it", async () => {
+    const { writer, notes, note, run } = await fixture()
+    const before = notes()
+    assert.deepEqual(run("setNoteAnchor", { noteId: 13, segmentId: 4, anchored: true }), { id: 13 })
+    assert.deepEqual(note(13), { ...before[2], segment_id: 4, anchored: 1 })
+    writer.undo()
+    assert.deepEqual(notes(), before)
+    writer.redo()
+    assert.deepEqual([note(13)?.segment_id, note(13)?.anchored], [4, 1])
+  })
+
+  test("a note that is tied already is not tied to another paragraph; nor one to a paragraph that is not there", async () => {
+    const { notes, ops, run } = await fixture()
+    const before = notes()
+    assert.throws(() => run("setNoteAnchor", { noteId: 11, segmentId: 4, anchored: true }), refused(409, /already/))
+    assert.throws(() => run("setNoteAnchor", { noteId: 12, segmentId: 4, anchored: true }), refused(409, /already/))
+    assert.throws(() => run("setNoteAnchor", { noteId: 13, segmentId: 99, anchored: true }), refused(404))
+    assert.throws(() => run("setNoteAnchor", { noteId: 99, segmentId: 4, anchored: true }), refused(404))
+    assert.deepEqual([notes(), ops()], [before, []])
+  })
+
+  // --- the log, undo, and the paragraphs' own changes
+
+  test("the log rows are the prototype's: the command with the anchor as it was made, its inverse, the paragraph", async () => {
+    const { ops, at, run, note } = await fixture()
+    run("addNote", { segmentId: 2, at: at(2, "등불"), body: "등" })
+    run("setNote", { id: 11, body: "저기를 보라.", was: { body: null } })
+    run("setNoteAnchor", { noteId: 13, segmentId: 4, anchored: true }, CLAUDE)
+    run("deleteNote", { id: 14, was: "등" })
+    const anchor = { exact: "등불", prefix: "항구는 먼저 깨어났다.\n", suffix: "은 꺼져 있었다.", start: 13, end: 15 }
+    const createdAt = ops()[0]!.params.createdAt
+    assert.match(createdAt, /^\d{4}-/)
+    assert.deepEqual(ops(), [
+      { name: "addNote", params: { id: 14, segmentId: 2, anchor, body: "등", createdAt }, inverse_name: "deleteNote", inverse_params: { id: 14 }, segment_ids: "[2]", actor: "translator" },
+      { name: "setNote", params: { id: 11, body: "저기를 보라.", targetAnchor: null }, inverse_name: "setNote", inverse_params: { id: 11, body: null, targetAnchor: null }, segment_ids: "[2]", actor: "translator" },
+      { name: "setNoteAnchor", params: { noteId: 13, segmentId: 4, anchored: true }, inverse_name: "setNoteAnchor", inverse_params: { noteId: 13, segmentId: 3, anchored: false }, segment_ids: "[4,3]", actor: "agent" },
+      { name: "deleteNote", params: { id: 14 }, inverse_name: "addNote", inverse_params: { id: 14, segmentId: 2, anchor, body: "등", createdAt }, segment_ids: "[2]", actor: "translator" },
+    ])
+    assert.equal(note(14), null)
+  })
+
+  test("undo is refused over a later change to the same note; another note, or the paragraph, is not in its way", async () => {
+    const { writer, note, at, run } = await fixture()
+    run("setNote", { id: 11, body: "저기를 보라." })
+    run("setNote", { id: 12, body: "다른 주석" }, CLAUDE)
+    writer.execute("updateSegment", { id: 2, status: "reviewed" }, CLAUDE)
+    assert.equal(writer.undo()?.name, "setNote")
+    writer.redo()
+    run("setNote", { id: 11, at: at(2, "등불") }, CLAUDE)
+    assert.throws(() => writer.undo(), refused(409, /^Claude changed the note after this$/))
+    assert.equal(note(11)?.body_target, "저기를 보라.")
+  })
+
+  test("a paragraph joined to the one before takes its notes with it, undone gives them back, and theirs can be undone then", async () => {
+    const { writer, notes, note, at, run } = await fixture()
+    const id = run("addNote", { segmentId: 2, at: at(2, "등불"), body: "등" })!.id
+    run("setNote", { id: 11, body: "저기를 보라." })
+    const before = notes()
+    writer.execute("mergeWithNext", { id: 1 })
+    assert.deepEqual([11, 12, id].map((x) => note(x)?.segment_id), [1, 1, 1])
+    writer.undo()
+    assert.deepEqual(notes(), before)
+    writer.undo()
+    writer.undo()
+    assert.deepEqual([note(11)?.body_target, note(id)], [null, null])
+  })
+
+  test("a note Claude added to a joined paragraph is not lost when the joining is undone: it stays with the first", async () => {
+    const { writer, note, run, version } = await fixture()
+    writer.execute("mergeWithNext", { id: 2 })
+    const id = run("addNote", { segmentId: 2, at: { start: 13, end: 15, expectVersion: version(2) }, body: "등" }, CLAUDE)!.id
+    assert.equal(writer.undo()?.name, "mergeWithNext")
+    assert.deepEqual([note(id)?.segment_id, note(id)?.tgt_exact, note(13)?.segment_id], [2, "등불", 3])
+    assert.equal(writer.undoAgent(["toolu_test"]).length, 1)
+    assert.equal(note(id), null)
+  })
+
+  test("a note taken back by its tool call after its paragraph was joined to another, and the joining undone after that", async () => {
+    const { writer, note, notes, at, run } = await fixture()
+    const before = notes()
+    const id = run("addNote", { segmentId: 2, at: at(2, "등불"), body: "등" }, CLAUDE)!.id
+    writer.execute("mergeWithNext", { id: 1 })
+    assert.equal(note(id)?.segment_id, 1)
+    assert.equal(writer.undoAgent(["toolu_test"]).length, 1)
+    assert.equal(writer.undo()?.name, "mergeWithNext")
+    assert.deepEqual(notes(), before)
+  })
+
+  test("a paragraph with a note is not deleted by undoing its insertion: the reason is said, and nothing is lost", async () => {
+    const { writer, sql, notes, run } = await fixture()
+    const inserted = (writer.execute("insertSegment", { chapterId: 1, afterIdx: 3, kind: "caption", text: "a caption", pageNo: 1 }) as { id: number }).id
+    run("setNoteAnchor", { noteId: 13, segmentId: inserted, anchored: true }, CLAUDE)
+    const before = notes()
+    assert.throws(() => writer.undo(), refused(400, /note/))
+    assert.deepEqual(notes(), before)
+    assert.ok(sql.prepare("SELECT 1 FROM segment WHERE id = ?").get(inserted))
   })
 })

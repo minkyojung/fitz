@@ -113,9 +113,12 @@ function touches(row: Row): string[] {
       // the same word under another case is the same term: there is only ever one of them
       return [`term:${paramOf(row, "term").toLowerCase()}`]
     case "addNote":
+    case "setNote":
     case "deleteNote":
       // a note is changed on its own: neither its paragraph nor another note of it stands in the way
       return [`note:${paramOf(row, "id")}`]
+    case "setNoteAnchor":
+      return [`note:${paramOf(row, "noteId")}`]
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)
