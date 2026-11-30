@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 12
+export const PROTOCOL_VERSION = 13
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -117,6 +117,33 @@ export type GlossaryTermInBook = z.infer<typeof GlossaryTermInBook>
 /** What a page last saw of a term: a change that names something else than what is there is refused (409). */
 const GlossarySeen = z.strictObject(agreed)
 
+/** Some words of a text, and what is around them (shared/anchor.ts): where they are now is looked for. */
+const StoredAnchor = z.strictObject({ exact: z.string(), prefix: z.string(), suffix: z.string(), start: z.int(), end: z.int() })
+/** A note: the author's, from the book, or the translator's. */
+export const Note = z.strictObject({
+  id: z.int(),
+  segmentId: z.int(),
+  kind: z.enum(["author", "translator"]),
+  /** An author's note: where the book has it, in the source. */
+  sourceAnchor: StoredAnchor.nullable(),
+  /** The words of the translation it is placed at; null while it is not placed. */
+  targetAnchor: StoredAnchor.nullable(),
+  /** An author's note as the book has it. */
+  bodySource: z.string().nullable(),
+  /** A translator's note, or the translation of an author's; null while it has none. */
+  body: z.string().nullable(),
+  /** The note is tied to its paragraph. The import could not tie every author's note: one that is not is at a guess. */
+  linked: z.boolean(),
+  /** An author's note: the page it is on in the book's own notes, and the words it is on, where the import found them. */
+  page: z.int().nullable(),
+  quote: z.string().nullable(),
+})
+export type Note = z.infer<typeof Note>
+/** Some words of a paragraph's translation, as the page sees it: offsets into its text at that version. The server
+ *  makes the anchor; another version now is refused (409). */
+const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.int() })
+const NoteId = z.strictObject({ id: z.int() })
+
 /** A logged change, as undo and redo name it. */
 export const Change = z.strictObject({
   id: z.int(),
@@ -161,6 +188,22 @@ export const REQUESTS = {
   setGlossaryTerm: { params: z.strictObject({ term: z.string(), ...agreed, was: GlossarySeen.nullable() }), result: GlossaryTerm },
   /** Take a term out of the glossary. Refused (409) when a relation uses it. */
   removeGlossaryTerm: { params: z.strictObject({ term: z.string(), was: GlossarySeen }), result: z.null() },
+  /** A chapter's notes, in the order of the text. */
+  listNotes: { params: z.strictObject({ chapterId: z.int() }), result: z.array(Note) },
+  /** The book's author's notes that are not tied to a paragraph. */
+  listUnlinkedNotes: { params: none, result: z.array(Note) },
+  /** A translator's note on some words of a translation. */
+  addNote: { params: z.strictObject({ segmentId: z.int(), at: Place, body: z.string() }), result: NoteId },
+  /** Write a note's words: an author's note's translation (blank: none), or a translator's note, which cannot be blank.
+   *  `was` is what the page last saw of them (409 if they are something else now). */
+  setNoteBody: { params: z.strictObject({ id: z.int(), body: z.string(), was: z.string().nullable() }), result: NoteId },
+  /** Place a note at some words of its paragraph's translation, or (null) nowhere. `was` is the words the page last saw
+   *  it placed at. */
+  placeNote: { params: z.strictObject({ id: z.int(), at: Place.nullable(), was: z.string().nullable() }), result: NoteId },
+  /** Take a translator's note away. */
+  deleteNote: { params: z.strictObject({ id: z.int(), was: z.string() }), result: z.null() },
+  /** Tie an author's note to its paragraph. Refused (409) when it is tied already. */
+  linkNote: { params: z.strictObject({ id: z.int(), segmentId: z.int() }), result: NoteId },
   /** Take back the translator's last change still standing; null when there is none. Refused (409) when a later change touched the same thing. */
   undo: { params: none, result: Change.nullable() },
   /** Do again the translator's change taken back last; null when there is none. */

@@ -174,6 +174,21 @@ describe("the development copy of the book", () => {
     refused("removeGlossaryTerm", { term: "x", was: null }, 400)
     refused("removeGlossaryWord", { bookId: 1, term: "x" }, 404)
     assert.deepEqual(answer(library, "listGlossary", {}), book.glossaryInBook())
+    // a note's place is words the page sees, never an anchor it made; and a change says what it saw
+    const anchor = { exact: "x", prefix: "", suffix: "", start: 0, end: 1 }
+    refused("addNote", { segmentId: 1, anchor, body: "x" }, 400)
+    refused("addNote", { segmentId: 1, at: { start: 0, end: 1 }, body: "x" }, 400)
+    refused("addNote", { id: 1, segmentId: 1, anchor: null, body: "x", createdAt: "now" }, 400)
+    refused("setNote", { id: 1, body: "x" }, 404)
+    refused("setNoteBody", { id: 1, body: "x" }, 400)
+    refused("placeNote", { id: 1, at: null }, 400)
+    refused("placeNote", { id: 1, at: anchor, was: null }, 400)
+    refused("deleteNote", { id: Number(sql.prepare("SELECT id FROM note WHERE kind = 'translator' LIMIT 1").get()?.id) }, 400)
+    refused("linkNote", { id: 1 }, 400)
+    refused("setNoteAnchor", { noteId: 1, segmentId: 1, anchored: false }, 404)
+    refused("listNotes", {}, 400)
+    assert.deepEqual(answer(library, "listNotes", { chapterId: first.id }), book.listNotes(first.id))
+    assert.deepEqual(answer(library, "listUnlinkedNotes", {}), book.listUnlinkedNotes())
     // Claude's changes are named by tool call ids, and by nothing that is not one
     refused("undoAgent", {}, 400)
     refused("undoAgent", { toolUseIds: "toolu_1" }, 400)
@@ -197,6 +212,26 @@ describe("the development copy of the book", () => {
       assert.deepEqual(entry.first, in_[0] ? { segmentId: in_[0].id, chapterId: in_[0].chapter_id } : null, entry.term)
     }
     assert.ok(listed.some((e) => e.mentions > 5))
+  })
+
+  test("the notes of a chapter: every note of the book is in one, as the database has it, in the order of the text", () => {
+    const anchor = (r: Record<string, unknown>, side: string) =>
+      r[`${side}_exact`] === null ? null : { exact: r[`${side}_exact`], prefix: r[`${side}_prefix`], suffix: r[`${side}_suffix`], start: r[`${side}_start`], end: r[`${side}_end`] }
+    const listed = book.listChapters().flatMap((c) => {
+      const notes = book.listNotes(c.id)
+      const order = new Map(book.listSegments(c.id).map((s) => [s.id, s.idx]))
+      const places = notes.map((note) => [order.get(note.segmentId)!, note.sourceAnchor?.start ?? Infinity] as const)
+      for (const [i, [idx, start]] of places.entries()) if (i) assert.ok(places[i - 1]![0] < idx || (places[i - 1]![0] === idx && places[i - 1]![1] <= start), "in the order of the text")
+      return notes
+    })
+    const rows = sql.prepare("SELECT * FROM note ORDER BY id").all()
+    assert.ok(rows.length > 100)
+    assert.deepEqual([...listed].sort((a, b) => a.id - b.id), rows.map((r) => ({
+      id: r.id, segmentId: r.segment_id, kind: r.kind, sourceAnchor: anchor(r, "src"), targetAnchor: anchor(r, "tgt"),
+      bodySource: r.body_source, body: r.body_target, linked: r.anchored === 1, page: r.orig_page || null, quote: r.orig_quote,
+    })))
+    assert.throws(() => book.listNotes(999_999_999), (e) => e instanceof RequestError && e.status === 404)
+    assert.deepEqual(book.listUnlinkedNotes().map((note) => note.id).sort((a, b) => a - b), rows.filter((r) => r.anchored === 0).map((r) => r.id))
   })
 
   test("the notes placed in a paragraph's translation: which, and the words each is placed at", () => {

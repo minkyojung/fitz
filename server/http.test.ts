@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import { Hello, PROTOCOL_VERSION } from "../shared/protocol.ts"
+import { Hello, PROTOCOL_VERSION, type Note } from "../shared/protocol.ts"
 import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
@@ -290,6 +290,44 @@ describe("the server over HTTP", () => {
     // each was a change: ⌘Z takes them back, newest first
     for (const name of ["removeGlossaryWord", "setGlossaryTerm", "setGlossaryTerm"]) assert.equal((await api("undo", {})).json().name, name)
     assert.deepEqual(await list(), before)
+  })
+
+  test("notes over HTTP: listed, added, written, placed, taken away and tied, each a change that ⌘Z takes back", async () => {
+    const chapter = book.listChapters().find((c) => book.listNotes(c.id).some((note) => note.kind === "author" && note.body === null && book.getSegments([note.segmentId])[0]!.targetText))!
+    const list = async () => (await api("listNotes", { chapterId: chapter.id })).json() as Note[]
+    const before = await list()
+    const author = before.find((note) => note.kind === "author" && note.body === null && book.getSegments([note.segmentId])[0]!.targetText)!
+    const find = async (id: number) => (await list()).find((note) => note.id === id)
+    const segment = book.getSegments([author.segmentId])[0]!
+    const at = { start: 0, end: segment.targetText!.split(/[\s]/)[0]!.length, expectVersion: segment.version }
+    const words = segment.targetText!.slice(0, at.end)
+
+    const added = await api("addNote", { segmentId: segment.id, at, body: "역주" })
+    assert.equal(added.status, 200, added.text)
+    const { id } = added.json()
+    const mine = (await find(id))!
+    assert.deepEqual([mine.kind, mine.body, mine.targetAnchor?.exact, mine.linked], ["translator", "역주", words, true])
+    assert.equal((await api("addNote", { segmentId: segment.id, at: { ...at, expectVersion: at.expectVersion - 1 }, body: "역주" })).status, 409)
+
+    assert.equal((await api("setNoteBody", { id: author.id, body: "옮긴 주석", was: null })).status, 200)
+    assert.equal((await find(author.id))?.body, "옮긴 주석")
+    const stale = await api("setNoteBody", { id: author.id, body: "늦은 저장", was: null })
+    assert.equal(stale.status, 409)
+    assert.match(stale.json().error, /changed since it was read/)
+    assert.equal((await api("placeNote", { id: author.id, at, was: author.targetAnchor?.exact ?? null })).status, 200)
+    assert.equal((await find(author.id))?.targetAnchor?.exact, words)
+    assert.equal((await api("placeNote", { id: author.id, at: null, was: "다른 말" })).status, 409)
+    assert.equal((await api("deleteNote", { id: author.id, was: "옮긴 주석" })).status, 400, "an author's note is the book's")
+    assert.deepEqual([(await api("deleteNote", { id, was: "역주" })).json(), await find(id)], [null, undefined])
+
+    const [loose] = (await api("listUnlinkedNotes", {})).json() as Note[]
+    assert.equal((await api("linkNote", { id: loose!.id, segmentId: segment.id })).status, 200)
+    assert.deepEqual([(await find(loose!.id))?.segmentId, (await find(loose!.id))?.linked], [segment.id, true])
+    assert.equal((await api("linkNote", { id: loose!.id, segmentId: segment.id })).status, 409, "it is tied now")
+
+    for (const name of ["setNoteAnchor", "deleteNote", "setNote", "setNote", "addNote"]) assert.equal((await api("undo", {})).json().name, name)
+    assert.deepEqual(await list(), before)
+    assert.equal(book.getSegments([segment.id])[0]!.version, segment.version, "no paragraph changed")
   })
 
   test("a draft is kept and shown with its paragraph, and goes when the translation is saved or it is dropped", async () => {

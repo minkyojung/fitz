@@ -70,6 +70,26 @@ export function answer({ book, writer }: Library, name: string, params: unknown)
       return writer.execute("setGlossaryTerm", { bookId: book.getBook().id, ...sent(name) })
     case "removeGlossaryTerm":
       return writer.execute("removeGlossaryWord", { bookId: book.getBook().id, ...sent(name) })
+    case "listNotes":
+      return book.listNotes(sent(name).chapterId)
+    case "listUnlinkedNotes":
+      return book.listUnlinkedNotes()
+    case "addNote":
+      return writer.execute("addNote", sent(name))
+    case "setNoteBody": {
+      const { id, body, was } = sent(name)
+      return writer.execute("setNote", { id, body, was: { body: was } })
+    }
+    case "placeNote": {
+      const { id, at, was } = sent(name)
+      return writer.execute("setNote", { id, at, was: { quote: was } })
+    }
+    case "deleteNote":
+      return writer.execute("deleteNote", sent(name))
+    case "linkNote": {
+      const { id, segmentId } = sent(name)
+      return writer.execute("setNoteAnchor", { noteId: id, segmentId, anchored: true })
+    }
     case "undo":
       return writer.undo()
     case "redo":

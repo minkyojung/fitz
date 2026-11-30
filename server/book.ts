@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
-import { Book, Chapter, GlossaryTerm, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { Book, Chapter, GlossaryTerm, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { LATEST } from "./migrate.ts"
 
 /** A request that cannot be answered as asked: 400 for what was sent, 404 for what is not there. */
@@ -82,6 +82,17 @@ export function readSegments(db: DatabaseSync, by: "chapter" | "one", key: numbe
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
 export type PlacedNote = z.infer<typeof PlacedNote>
 
+const toNote = (r: Record<string, unknown>): Note =>
+  checked(Note, `note ${String(r.id)}`, () => {
+    const anchor = (side: "src" | "tgt") =>
+      r[`${side}_exact`] === null ? null : { exact: r[`${side}_exact`], prefix: r[`${side}_prefix`] ?? "", suffix: r[`${side}_suffix`] ?? "", start: r[`${side}_start`], end: r[`${side}_end`] }
+    return {
+      id: r.id, segmentId: r.segment_id, kind: r.kind, sourceAnchor: anchor("src"), targetAnchor: anchor("tgt"),
+      // a page 0 is none: the import found no number
+      bodySource: r.body_source, body: r.body_target, linked: r.anchored === 1, page: r.orig_page || null, quote: r.orig_quote,
+    }
+  })
+
 /** A paragraph a search found: where it is, and the text it was found in. */
 export interface Found {
   id: number
@@ -121,6 +132,9 @@ export function openBook(path: string) {
     const pageRows = db.prepare("SELECT page_no, pdf_index, image_path FROM page WHERE book_id = ? ORDER BY pdf_index")
     const glossaryRows = db.prepare("SELECT term, translation, aliases, kind FROM glossary WHERE book_id = ? ORDER BY term COLLATE NOCASE")
     const sourceTexts = db.prepare("SELECT s.id, s.chapter_id, s.source_text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY c.idx, s.idx")
+    const notes = (where: string) => db.prepare(`SELECT n.* FROM note n JOIN segment s ON s.id = n.segment_id JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND ${where} ORDER BY c.idx, s.idx, n.src_start IS NULL, n.src_start, n.id`)
+    const chapterNotes = notes("c.id = ?")
+    const unlinkedNotes = notes("n.kind = 'author' AND n.anchored = 0")
     const noteRows = db.prepare("SELECT id, kind, tgt_exact AS quote FROM note WHERE segment_id = ? AND tgt_exact <> '' ORDER BY id")
     const glossary = () => glossaryRows.all(bookId).map((r) => checked(GlossaryTerm, `glossary entry ${String(r.term)}`, () => ({ ...r, aliases: r.aliases ?? "" })))
     // instr: the exact text, case and all. The column is chosen here, never from what was asked.
@@ -185,6 +199,17 @@ export function openBook(path: string) {
           const found = paragraphs.filter((p) => pattern.test(String(p.source_text)))
           return { ...entry, mentions: found.length, first: found[0] ? { segmentId: Number(found[0].id), chapterId: Number(found[0].chapter_id) } : null }
         })
+      },
+
+      /** A chapter's notes, in the order of the text. */
+      listNotes(chapterId: number): Note[] {
+        if (!chapterExists.get(chapterId, bookId)) throw new RequestError(404, `chapter ${chapterId} not found`)
+        return chapterNotes.all(bookId, chapterId).map(toNote)
+      },
+
+      /** The author's notes the import could not tie to a paragraph. */
+      listUnlinkedNotes(): Note[] {
+        return unlinkedNotes.all(bookId).map(toNote)
       },
 
       /** The notes placed in a paragraph's translation, with the words each is placed at. */
