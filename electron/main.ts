@@ -44,6 +44,8 @@ const server = createServerProcess({
     // hold the translator's earlier conversations and are used only once the real book is moved (docs/assistant.md §3).
     agentDir: process.env.FITZ_AGENT_DIR ?? join(dirname(dbPath), "agent"),
     sessionsDir: process.env.FITZ_SESSIONS_DIR ?? join(dirname(dbPath), "sessions"),
+    // how the window is laid out, beside the development copy for now, as Claude's folders are
+    settingsPath: process.env.FITZ_SETTINGS ?? join(dirname(dbPath), "settings.json"),
     clientDir: join(ROOT, "app/dist"),
   },
   onCrash(words) {

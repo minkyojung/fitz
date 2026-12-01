@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 14
+export const PROTOCOL_VERSION = 15
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -149,6 +149,13 @@ export type Note = z.infer<typeof Note>
 const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.int() })
 const NoteId = z.strictObject({ id: z.int() })
 
+/** How the window is laid out, as the app keeps it between launches: the app's own, not the book's (server/settings.ts). */
+export const Settings = z.strictObject({
+  /** How wide Claude's panel was dragged, in pixels; null while it never was. */
+  claudeWidth: z.int().min(1).max(10_000).nullable(),
+})
+export type Settings = z.infer<typeof Settings>
+
 /** A logged change, as undo and redo name it. */
 export const Change = z.strictObject({
   id: z.int(),
@@ -211,6 +218,10 @@ export const REQUESTS = {
   deleteNote: { params: z.strictObject({ id: z.int(), was: z.string() }), result: z.null() },
   /** Tie an author's note to its paragraph. Refused (409) when it is tied already. */
   linkNote: { params: z.strictObject({ id: z.int(), segmentId: z.int() }), result: NoteId },
+  /** The app's settings. */
+  getSettings: { params: none, result: Settings },
+  /** Keep some of the settings: what is not named stays as it was. Not a change of the book: ⌘Z does not take it back. */
+  saveSettings: { params: Settings.partial(), result: Settings },
   /** Take back the translator's last change still standing; null when there is none. Refused (409) when a later change touched the same thing. */
   undo: { params: none, result: Change.nullable() },
   /** Do again the translator's change taken back last; null when there is none. */

@@ -12,6 +12,7 @@ import { Hello, PROTOCOL_VERSION, type Note } from "../shared/protocol.ts"
 import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
+import { openSettings } from "./settings.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
 const TOKEN = "t".repeat(48)
@@ -57,7 +58,7 @@ describe("the server over HTTP", () => {
     writeFileSync(join(dir, "secret.txt"), "outside the page folder")
     book = openBook(COPY)
     writer = openWriter(COPY)
-    server = createBookServer({ book, writer, pagesDir: PAGES, token: TOKEN, clientDir: join(dir, "client"), bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), pagesDir: PAGES, token: TOKEN, clientDir: join(dir, "client"), bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
   })
@@ -329,6 +330,17 @@ describe("the server over HTTP", () => {
     for (const name of ["setNoteAnchor", "deleteNote", "setNote", "setNote", "addNote"]) assert.equal((await api("undo", {})).json().name, name)
     assert.deepEqual(await list(), before)
     assert.equal(book.getSegments([segment.id])[0]!.version, segment.version, "no paragraph changed")
+  })
+
+  test("the app's settings are kept over HTTP, in their file, and are no change of the book", async () => {
+    const revision = writer.revision()
+    assert.deepEqual((await api("getSettings", {})).json(), { claudeWidth: null })
+    const saved = await api("saveSettings", { claudeWidth: 456 })
+    assert.deepEqual([saved.status, saved.json()], [200, { claudeWidth: 456 }])
+    assert.deepEqual((await api("getSettings", {})).json(), { claudeWidth: 456 })
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")), { claudeWidth: 456 })
+    assert.equal((await api("saveSettings", { claudeWidth: -5 })).status, 400)
+    assert.equal(writer.revision(), revision)
   })
 
   test("a draft is kept and shown with its paragraph, and goes when the translation is saved or it is dropped", async () => {

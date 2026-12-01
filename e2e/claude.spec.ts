@@ -130,7 +130,9 @@ test("a new conversation begins empty; the one before is in the list and opens a
   await expect(page.locator("[data-conversation-id][aria-current=true]")).toHaveText(/지난 대화를 다시 여는 시험/)
 })
 
-test("the panel is inside the page's card, beside the book: its width is dragged, kept while it is closed, and never under its least", async ({ page, door }) => {
+test("the panel is inside the page's card, beside the book: its width is dragged, kept while it is closed, and never under its least", async ({ page, door, api }) => {
+  // the width is the app's, kept by the server for every test of this run: begun from nothing set
+  await api("saveSettings", { claudeWidth: null })
   const { panel } = await openPanel(page, door)
   await expect(page.locator("[data-slot=sidebar-inset] [data-claude]")).toHaveCount(1)
   const width = async () => Math.round((await panel.boundingBox())!.width)
@@ -162,4 +164,18 @@ test("the panel is inside the page's card, beside the book: its width is dragged
   await expect.poll(width).toBe(484)
   await drag(600)
   await expect.poll(width).toBe(320)
+
+  // the server keeps it: a window that never saw this one — another launch, as far as a browser knows — opens as wide
+  await expect.poll(async () => (await api("getSettings", {})).body).toEqual({ claudeWidth: 320 })
+  await drag(-130)
+  await expect.poll(width).toBe(450)
+  await expect.poll(async () => (await api("getSettings", {})).body).toEqual({ claudeWidth: 450 })
+  const another = await page.context().browser()!.newContext()
+  try {
+    const opened = await openPanel(await another.newPage(), door)
+    await expect.poll(async () => Math.round((await opened.panel.boundingBox())!.width)).toBe(450)
+  } finally {
+    await another.close()
+    await api("saveSettings", { claudeWidth: null })
+  }
 })

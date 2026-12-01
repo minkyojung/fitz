@@ -21,6 +21,7 @@ import { openWriter } from "./commands.ts"
 import { createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
 import { migrate } from "./migrate.ts"
+import { openSettings } from "./settings.ts"
 
 /** How long open connections are given to end before the process leaves anyway. */
 const GRACE_MS = 3000
@@ -45,7 +46,7 @@ async function start(config: ServerConfig, listening: (port: number) => void): P
     return die(e instanceof Error ? e.message : String(e))
   }
   const bootId = randomUUID()
-  const server = createBookServer({ book, writer, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
+  const server = createBookServer({ book, writer, settings: openSettings(config.settingsPath), pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
   const records = openRecords(config.dbPath)
   // the conversations with Claude; in tests, a recording answers and no Claude Code is started
   const host = config.claudeRecording
@@ -111,6 +112,7 @@ if (process.send) {
     pagesDir: process.env.FITZ_PAGES_DIR ?? join(dirname(dbPath), "pages"),
     agentDir: process.env.FITZ_AGENT_DIR ?? join(dirname(dbPath), "agent"),
     sessionsDir: process.env.FITZ_SESSIONS_DIR ?? join(dirname(dbPath), "sessions"),
+    settingsPath: process.env.FITZ_SETTINGS ?? join(dirname(dbPath), "settings.json"),
     clientDir: process.env.FITZ_CLIENT_DIR ?? join(root, "app/dist"),
   })
   if (!config.success) die(`the settings in the environment are not usable:\n${z.prettifyError(config.error)}`)

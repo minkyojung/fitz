@@ -24,7 +24,7 @@ describe("the server as a process", () => {
   let dir: string
   let COPY: string
   let backupDir: string
-  const config = (more: Partial<ServerConfig> = {}): ServerConfig => ({ port: 0, token: TOKEN, dbPath: COPY, backupDir, pagesDir: PAGES, agentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions"), clientDir: join(ROOT, "app/dist"), ...more })
+  const config = (more: Partial<ServerConfig> = {}): ServerConfig => ({ port: 0, token: TOKEN, dbPath: COPY, backupDir, pagesDir: PAGES, agentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions"), settingsPath: join(dir, "settings.json"), clientDir: join(ROOT, "app/dist"), ...more })
   const started: ChildProcess[] = []
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "fitz-main-"))
@@ -121,6 +121,27 @@ describe("the server as a process", () => {
     } finally {
       db.close()
     }
+  })
+
+  test("the app's settings outlive the server: kept by one, they are there for the next", async () => {
+    const settingsPath = join(dir, "kept", "settings.json")
+    const ask = async (port: number, name: string, params: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+      return [res.status, await res.json()]
+    }
+    const first = run()
+    first.child.send({ start: config({ settingsPath }) })
+    const port = await ready(first.child)
+    assert.deepEqual(await ask(port, "getSettings", {}), [200, { claudeWidth: null }])
+    assert.deepEqual(await ask(port, "saveSettings", { claudeWidth: 512 }), [200, { claudeWidth: 512 }])
+    // killed outright: what was kept was already whole in its file
+    first.child.kill("SIGKILL")
+    await within(5000, "exit", first.exited)
+    const second = run()
+    second.child.send({ start: config({ settingsPath }) })
+    assert.deepEqual(await ask(await ready(second.child), "getSettings", {}), [200, { claudeWidth: 512 }])
+    second.child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", second.exited), 0)
   })
 
   test("each start has a boot id of its own", async () => {

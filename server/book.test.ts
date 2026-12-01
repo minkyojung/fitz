@@ -15,6 +15,7 @@ import { answer } from "./answer.ts"
 import { RequestError, openBook, openReadOnly } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { LATEST } from "./migrate.ts"
+import { openSettings } from "./settings.ts"
 import { bookCopy, newBook } from "./testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
@@ -144,7 +145,7 @@ describe("the development copy of the book", () => {
   })
 
   test("requests are answered by name, with what was sent checked", () => {
-    const library = { book, writer }
+    const library = { book, writer, settings: openSettings(join(work, "settings.json")) }
     const chapters = answer(library, "listChapters", {})
     assert.deepEqual(chapters, book.listChapters())
     assert.deepEqual(answer(library, "getBook", {}), book.getBook())
@@ -166,6 +167,18 @@ describe("the development copy of the book", () => {
     refused("updateSegment", { id: 1, patch: { status: "draft" } }, 400)
     refused("updateSegment", { id: 1, patch: { nonsense: 1 }, expectVersion: 0 }, 400)
     refused("undo", { extra: 1 }, 400)
+    // the app's settings: only the ones there are, each as it may be; saving them changes nothing of the book
+    refused("getSettings", { claudeWidth: 1 }, 400)
+    refused("saveSettings", { claudeWidth: 0 }, 400)
+    refused("saveSettings", { claudeWidth: 400.5 }, 400)
+    refused("saveSettings", { claudeWidth: "400" }, 400)
+    refused("saveSettings", { width: 400 }, 400)
+    const revision = writer.revision()
+    assert.deepEqual(answer(library, "getSettings", {}), { claudeWidth: null })
+    assert.deepEqual(answer(library, "saveSettings", { claudeWidth: 400 }), { claudeWidth: 400 })
+    assert.deepEqual(answer(library, "saveSettings", {}), { claudeWidth: 400 })
+    assert.deepEqual(answer(library, "getSettings", {}), { claudeWidth: 400 })
+    assert.equal(writer.revision(), revision)
     // a change to the glossary says what it saw
     refused("setGlossaryTerm", { term: "x", translation: "", aliases: "", kind: "other" }, 400)
     refused("setGlossaryTerm", { term: "x", translation: "", aliases: "", kind: "animal", was: null }, 400)

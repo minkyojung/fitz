@@ -5,6 +5,7 @@ import { z } from "zod"
 import { REQUESTS, isRequestName, type Params, type RequestName, type Result, type Segment } from "../shared/protocol.ts"
 import { RequestError, type BookReader } from "./book.ts"
 import type { Writer } from "./commands.ts"
+import type { SettingsStore } from "./settings.ts"
 
 export interface Library {
   /** Reads; its connection cannot write. */
@@ -12,10 +13,14 @@ export interface Library {
   /** Every change goes through here. */
   writer: Writer
 }
+/** What the page's requests are answered from: the book, and the app's own settings, which are not the book's. */
+export interface Desk extends Library {
+  settings: SettingsStore
+}
 
-export function answer<N extends RequestName>(library: Library, name: N, params: unknown): Result<N>
-export function answer(library: Library, name: string, params: unknown): unknown
-export function answer({ book, writer }: Library, name: string, params: unknown): unknown {
+export function answer<N extends RequestName>(desk: Desk, name: N, params: unknown): Result<N>
+export function answer(desk: Desk, name: string, params: unknown): unknown
+export function answer({ book, writer, settings }: Desk, name: string, params: unknown): unknown {
   if (!isRequestName(name)) throw new RequestError(404, `unknown request ${name}`)
   const parsed = REQUESTS[name].params.safeParse(params)
   if (!parsed.success) throw new RequestError(400, `${name}: ${z.prettifyError(parsed.error)}`)
@@ -93,6 +98,10 @@ export function answer({ book, writer }: Library, name: string, params: unknown)
       const { id, segmentId } = sent(name)
       return writer.execute("setNoteAnchor", { noteId: id, segmentId, anchored: true })
     }
+    case "getSettings":
+      return settings.get()
+    case "saveSettings":
+      return settings.save(sent(name))
     case "undo":
       return writer.undo()
     case "redo":

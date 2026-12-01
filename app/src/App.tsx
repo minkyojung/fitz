@@ -2,6 +2,7 @@ import { SidebarRightIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { usePanelRef } from "react-resizable-panels"
+import { toast } from "sonner"
 
 import { AppSidebar, type Stage } from "@/components/app-sidebar"
 import { ChapterView } from "@/components/chapter-view"
@@ -35,8 +36,8 @@ export function App() {
   // hello first: a server of another protocol is asked nothing else
   const loaded = useLoad("book", async (signal) => {
     await hello(signal)
-    const [book, chapters, pages, glossary] = await Promise.all([request("getBook", {}, signal), request("listChapters", {}, signal), request("listPages", {}, signal), request("listGlossary", {}, signal)])
-    return { book, chapters, pages, glossary }
+    const [book, chapters, pages, glossary, settings] = await Promise.all([request("getBook", {}, signal), request("listChapters", {}, signal), request("listPages", {}, signal), request("listGlossary", {}, signal), request("getSettings", {}, signal)])
+    return { book, chapters, pages, glossary, settings }
   }, changes)
   const [stage, setStage] = useState<Stage>("translate")
   const [pickedId, setPickedId] = useState<number | null>(null)
@@ -54,8 +55,9 @@ export function App() {
   const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
   useEffect(() => sessionStorage.setItem(CLAUDE_OPEN, claudeOpen ? "1" : "0"), [claudeOpen])
   // how wide it was dragged, in pixels: closed and opened again, it is as wide
+  // The server keeps it for the next launch: a browser's own storage is lost with the server's port.
   const claude = usePanelRef()
-  const [claudeWidth, setClaudeWidth] = useState(CLAUDE_WIDTH)
+  const [dragged, setDragged] = useState<number | null>(null)
   // ⌘L from anywhere, an editor included
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -70,7 +72,8 @@ export function App() {
   if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
   if (loaded.status === "error") return <div className="flex min-h-svh items-center justify-center p-6"><LoadError what="The book could not be opened" error={loaded.error} retry={loaded.retry} /></div>
 
-  const { book, chapters, pages, glossary } = loaded.data
+  const { book, chapters, pages, glossary, settings } = loaded.data
+  const claudeWidth = dragged ?? settings.claudeWidth ?? CLAUDE_WIDTH
   const chapter = chapters.find((c) => c.id === pickedId) ?? chapters[0]
 
   return (
@@ -100,7 +103,10 @@ export function App() {
         <ResizablePanelGroup
           orientation="horizontal"
           onLayoutChanged={(_, { isUserInteraction }) => {
-            if (isUserInteraction && claude.current) setClaudeWidth(Math.round(claude.current.getSize().inPixels))
+            if (!isUserInteraction || !claude.current) return
+            const width = Math.round(claude.current.getSize().inPixels)
+            setDragged(width)
+            request("saveSettings", { claudeWidth: width }).catch((e: unknown) => toast.error("The panel's width was not kept", { description: e instanceof Error ? e.message : String(e) }))
           }}
         >
           <ResizablePanel id="book" minSize="40%" className="flex flex-col">

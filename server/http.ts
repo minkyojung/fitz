@@ -15,7 +15,7 @@ import { extname, resolve, sep } from "node:path"
 import { z } from "zod"
 
 import { HelloParams, PROTOCOL_VERSION, type ErrorBody, type Hello } from "../shared/protocol.ts"
-import { answer, type Library } from "./answer.ts"
+import { answer, type Desk } from "./answer.ts"
 import { RequestError } from "./book.ts"
 
 export const COOKIE = "fitz_token"
@@ -40,7 +40,7 @@ const CSP = [
 ].join("; ")
 const ALWAYS = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" }
 
-export interface BookServerOptions extends Library {
+export interface BookServerOptions extends Desk {
   /** The book's scanned pages. */
   pagesDir: string
   /** This launch's secret. */
