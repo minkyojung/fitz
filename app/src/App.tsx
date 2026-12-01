@@ -163,7 +163,7 @@ export function App() {
               />
             ) : chapter ? (
               <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                <ChapterView key={chapter.id} chapter={chapter} changes={changes} goTo={goTo} onChanged={bookChanged} />
+                <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} />
               </div>
             ) : (
               <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>

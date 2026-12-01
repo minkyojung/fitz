@@ -1,10 +1,14 @@
-import type { Doc, Segment } from "@shared/protocol.ts"
+import { useMemo } from "react"
+
+import { findTerms, missingForms } from "@shared/glossary-rule.ts"
+import type { Doc, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { DocText } from "@/components/doc-text"
 import { SegmentEditor } from "@/components/segment-editor"
 import { SourceChangedMark } from "@/components/source-changed-mark"
+import { TermMark, type TermHandles } from "@/components/term-mark"
 import { Button } from "@/components/ui/button"
-import type { SideEdit } from "@/hooks/use-segment-edits"
+import { docText, type SideEdit } from "@/hooks/use-segment-edits"
 import { caretAt } from "@/lib/caret"
 import { cn } from "@/lib/utils"
 
@@ -21,14 +25,20 @@ const STATUS_DOT: Record<Segment["status"], string> = { untranslated: "bg-border
 const EMPTY: Doc = { type: "doc", content: [{ type: "paragraph" }] }
 
 /** One paragraph: its source, its status, its translation — which a click opens for editing. */
-export function SegmentRow({ segment, target: t, onSourceSeen }: {
+export function SegmentRow({ segment, target: t, glossary, terms, onSourceSeen }: {
   segment: Segment
   target: SideEdit
+  /** The book's terms, marked where they are in the source. */
+  glossary: GlossaryTerm[]
+  terms: TermHandles
   /** Called once the translator has looked at how the paragraph's source changed under its translation. */
   onSourceSeen: () => void
 }) {
   const target = t.shown
   const { draft, editing, onEdit, onLeave, onCancel, onDraft, onDiscard } = t
+  const places = useMemo(() => findTerms(segment.sourceText, glossary), [segment.sourceText, glossary])
+  // what is saved is judged, not what is being typed
+  const missing = new Set(target ? missingForms(places.map((place) => place.entry), docText(target)) : [])
   const side = cn("flex min-w-0 flex-col gap-2 text-sm leading-relaxed", KIND_STYLE[segment.kind])
   const translation = cn(side, "break-keep")
   return (
@@ -38,7 +48,11 @@ export function SegmentRow({ segment, target: t, onSourceSeen }: {
       className="grid grid-cols-[minmax(0,1fr)_0.375rem_minmax(0,1fr)] gap-x-4 border-b py-4 last:border-b-0"
     >
       <div data-side="source" lang="en" className={side}>
-        <DocText doc={segment.sourceDoc} />
+        <DocText
+          doc={segment.sourceDoc}
+          spans={places.map(({ start, end, entry }) => ({ start, end, value: entry }))}
+          mark={(entries, words) => <TermMark entries={entries} missing={missing} handles={terms}>{words}</TermMark>}
+        />
         {segment.sourceBefore !== null && <SourceChangedMark segmentId={segment.id} before={segment.sourceBefore} after={segment.sourceText} onSeen={onSourceSeen} />}
       </div>
       <span role="img" aria-label={STATUS_LABEL[segment.status]} title={STATUS_LABEL[segment.status]} className={cn("mt-2 size-1.5 rounded-full", STATUS_DOT[segment.status])} />
