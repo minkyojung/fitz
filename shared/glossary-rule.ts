@@ -14,6 +14,22 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 /** A term as a whole word, in any case, allowing a possessive or plural tail (Hale's, Hale’s, ledgers). */
 export const termPattern = (term: string): RegExp => new RegExp(`(?<![A-Za-z])${escape(term)}(?:[’']s|s)?(?![A-Za-z])`, "i")
 
+/** Where a term is in a text. */
+export interface TermPlace<E extends GlossaryEntry> {
+  start: number
+  end: number
+  entry: E
+}
+
+/** Every place of every term in a text, in the order of the text; of those that begin together, the longest first. Terms
+ *  may overlap (one within another): each is given, as the checks look at each. */
+export function findTerms<E extends GlossaryEntry>(text: string, entries: E[]): TermPlace<E>[] {
+  return entries
+    .filter((entry) => entry.term.trim())
+    .flatMap((entry) => [...text.matchAll(new RegExp(termPattern(entry.term), "gi"))].map((m) => ({ start: m.index, end: m.index + m[0].length, entry })))
+    .sort((a, b) => a.start - b.start || b.end - a.end)
+}
+
 /** The Korean forms a translation may use for an entry: its agreed translation, then its aliases. */
 export const acceptedForms = (entry: GlossaryEntry): string[] =>
   [entry.translation, ...(entry.aliases ?? "").split(",")].map((form) => form.trim()).filter(Boolean)
