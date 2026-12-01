@@ -49,6 +49,7 @@ describe("what is laid over a text", () => {
     const doc = docOf([text("one")])
     assert.deepEqual(shown(layText(doc, [span(-5, 1, "a"), span(2, 99, "b")])), ["[o|a]n[e|b]"])
     assert.deepEqual(shown(layText(doc, [span(1, 1, "a"), span(2, 1, "b"), span(9, 12, "c")])), ["one"])
+    assert.deepEqual(shown(layText(doc, [span(0, 3, "a"), span(1, 1, "b")])), ["[one|a]"], "nor is it part of a mark it stands in")
   })
 
   test("whatever is laid over it, the text is the text: every character once, marked as its spans say, italic as it was", () => {
