@@ -7,7 +7,11 @@ const body = (page: Page) => page.locator("[data-body]")
 const scrolled = (page: Page) => body(page).evaluate((el) => el.scrollTop)
 /** A press of the key scrolls the chapter. */
 async function scrolls(page: Page, key: string, why: string) {
-  await body(page).evaluate((el) => { el.scrollTop = 0 })
+  // back to the top, and drawn there before the key: a reset still on its way cancels the scroll the key begins
+  await body(page).evaluate((el) => {
+    el.scrollTop = 0
+    return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))
+  })
   await page.keyboard.press(key)
   await expect.poll(() => scrolled(page), { message: `${key} ${why}` }).toBeGreaterThan(0)
 }
