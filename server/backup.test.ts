@@ -163,7 +163,7 @@ describe("putting a copy back in the book's place", () => {
     set(db, "the latest")
     assert.ok(existsSync(`${path}-wal`))
 
-    const { kept } = restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
+    const { kept } = await restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
     db.close()
     assert.equal(kept, join(backupDir, "book.before-restore.20261202-093005.db"))
     assert.equal(valueIn(path), "the day before")
@@ -171,6 +171,11 @@ describe("putting a copy back in the book's place", () => {
     assert.equal(valueIn(kept!), "the latest", "the book as it was, -wal and all")
     assert.equal(readdirSync(join(backupDir, "daily")).length, 1, "the copy put back is still there")
     assert.deepEqual(readdirSync(join(path, "..")).filter((f) => f.includes("restoring")), [])
+
+    // and the book as it was can be put back the same way, what was only in its -wal included
+    assert.ok(existsSync(`${kept}-wal`))
+    await restoreBook(path, kept!, { backupDir, latest: LATEST, now: now() })
+    assert.equal(valueIn(path), "the latest")
   })
 
   test("a book that is damaged, or gone, can still be put back from a copy", async () => {
@@ -183,12 +188,12 @@ describe("putting a copy back in the book's place", () => {
     backups.close()
 
     writeFileSync(path, "not a database at all")
-    restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
+    await restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
     assert.equal(valueIn(path), "sound")
 
     rmSync(path)
     for (const beside of ["-wal", "-shm"]) rmSync(path + beside, { force: true })
-    const { kept } = restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
+    const { kept } = await restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
     assert.equal(kept, null, "there was no book to keep")
     assert.equal(valueIn(path), "sound")
   })
@@ -205,7 +210,7 @@ describe("putting a copy back in the book's place", () => {
       const at = join(path, "..", `candidate-${Math.random().toString(36).slice(2)}.db`)
       await make(at)
       const around = files()
-      assert.throws(() => restoreBook(path, at, { backupDir, latest: LATEST, now: now() }), why)
+      await assert.rejects(restoreBook(path, at, { backupDir, latest: LATEST, now: now() }), why)
       assert.deepEqual(files(), around, "nothing moved")
       assert.equal(valueIn(path), "the book")
       for (const f of readdirSync(join(path, "..")).filter((f) => f.startsWith("candidate-"))) rmSync(join(path, "..", f), { recursive: true, force: true })
@@ -218,7 +223,7 @@ describe("putting a copy back in the book's place", () => {
       newer.exec(`PRAGMA user_version = ${LATEST + 1}`)
       newer.close()
     }, /newer fitz/)
-    assert.throws(() => restoreBook(path, join(dir, "nowhere.db"), { backupDir, latest: LATEST, now: now() }), /no file/)
+    await assert.rejects(restoreBook(path, join(dir, "nowhere.db"), { backupDir, latest: LATEST, now: now() }), /no file/)
     for (const f of files()) if (!before.includes(f)) rmSync(join(path, "..", f), { recursive: true, force: true })
   })
 })

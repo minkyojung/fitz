@@ -43,7 +43,7 @@ async function start(config: ServerConfig, listening: (port: number) => void, re
   let daily: ReturnType<typeof dailyBackups>
   try {
     if (restore) {
-      const { kept } = restoreBook(config.dbPath, restore, { backupDir: config.backupDir, latest: LATEST })
+      const { kept } = await restoreBook(config.dbPath, restore, { backupDir: config.backupDir, latest: LATEST })
       console.log(`the book was put back from ${restore}${kept ? `; what it was is kept at ${kept}` : ""}`)
     }
     const moved = await migrate(config.dbPath, { backupDir: config.backupDir })

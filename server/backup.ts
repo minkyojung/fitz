@@ -3,7 +3,7 @@
 // A copy is made with SQLite's own backup, made one file, and checked before it is trusted: a backup of a WAL book is
 // itself in WAL mode and may hold part of itself in a -wal file beside it, and putting a copy back is a plain copy of
 // one file (docs/data-contract.md §1).
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { basename, join } from "node:path"
 import { DatabaseSync, backup } from "node:sqlite"
 
@@ -127,37 +127,44 @@ export function dailyBackups(path: string, dir: string, { days = DAYS, now = () 
   }
 }
 
-/** Why the file at `path` cannot take a book's place, or null if it can: a fitz book (its paragraphs have versions), of
- *  book version `latest` or before, not damaged. */
-function judge(path: string, latest: number): string | null {
-  let copy: DatabaseSync | null = null
-  try {
-    copy = new DatabaseSync(path, { readOnly: true })
-    if (!copy.prepare("PRAGMA table_info(segment)").all().some((c) => c.name === "version")) return "it is not a fitz book (it has no paragraphs with versions)"
-    const version = Number(one(copy, "PRAGMA user_version"))
-    if (version > latest) return `it was made by a newer fitz (book version ${version}; this app knows up to ${latest})`
-    const damaged = damage(copy)
-    return damaged ? `it is damaged (${damaged})` : null
-  } catch (e) {
-    return `it cannot be read as a book (${e instanceof Error ? e.message : String(e)})`
-  } finally {
-    copy?.close()
-  }
+/** Why the database cannot take a book's place, or null if it can: a fitz book (its paragraphs have versions), of book
+ *  version `latest` or before, not damaged. */
+function judge(copy: DatabaseSync, latest: number): string | null {
+  if (!copy.prepare("PRAGMA table_info(segment)").all().some((c) => c.name === "version")) return "it is not a fitz book (it has no paragraphs with versions)"
+  const version = Number(one(copy, "PRAGMA user_version"))
+  if (version > latest) return `it was made by a newer fitz (book version ${version}; this app knows up to ${latest})`
+  const damaged = damage(copy)
+  return damaged ? `it is damaged (${damaged})` : null
 }
 
 /** Put the copy at `from` in the place of the book at `path`, before the book is opened. The copy is judged first — a
- *  fitz book (its paragraphs have versions), of this app's book version `latest` or before (it is migrated as it is
- *  opened), not damaged — and nothing is moved unless it passes. The book as it was is not deleted: it is renamed, with
- *  whatever lies beside it (its -wal may hold part of it), into `backupDir` as <name>.before-restore.<stamp>.db.
- *  `kept` is where, or null when there was no book. The copy itself stays where it was. */
-export function restoreBook(path: string, from: string, { backupDir, latest, now = new Date() }: { backupDir: string; latest: number; now?: Date }): { kept: string | null } {
+ *  fitz book, of this app's book version `latest` or before (it is migrated as it is opened), not damaged — and nothing
+ *  is moved unless it passes. It is copied as SQLite reads it, what lies in a -wal beside it included, to one file laid
+ *  beside the book; only then is the book moved aside. The book as it was is not deleted: it is renamed, with whatever
+ *  lies beside it, into `backupDir` as <name>.before-restore.<stamp>.db. `kept` is where, or null when there was no
+ *  book. The copy itself stays where it was. */
+export async function restoreBook(path: string, from: string, { backupDir, latest, now = new Date() }: { backupDir: string; latest: number; now?: Date }): Promise<{ kept: string | null }> {
   if (!existsSync(from)) throw new Error(`no file at ${from}`)
-  const why = judge(from, latest)
-  if (why) throw new Error(`${from} cannot be put back: ${why}`)
-
-  // the copy is laid beside the book first: the book is moved aside only once what takes its place is there
   const staged = `${path}.restoring`
-  copyFileSync(from, staged)
+  let copy: DatabaseSync | null = null
+  try {
+    let why: string | null
+    try {
+      copy = new DatabaseSync(from, { readOnly: true })
+      why = judge(copy, latest)
+    } catch (e) {
+      why = `it cannot be read as a book (${e instanceof Error ? e.message : String(e)})`
+    }
+    if (why) throw new Error(`${from} cannot be put back: ${why}`)
+    rmSync(staged, { force: true })
+    await keepCopy(copy!, staged)
+  } catch (e) {
+    rmSync(staged, { force: true })
+    throw e
+  } finally {
+    copy?.close()
+  }
+
   const present = ["", "-wal", "-shm", "-journal"].filter((beside) => existsSync(path + beside))
   const kept = present.length ? freePath(backupDir, `${basename(path, ".db")}.before-restore.${stamp(now)}`) : null
   for (const beside of present) renameSync(path + beside, kept + beside)
