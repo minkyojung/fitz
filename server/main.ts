@@ -13,6 +13,7 @@ import { z } from "zod"
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { ServerConfig, ToServer, type ToShell } from "../shared/shellChannel.ts"
 import { createAgentHost } from "./agent/host.ts"
+import { dailyBackups } from "./backup.ts"
 import { openRecords } from "./agent/records.ts"
 import { claudeCodeStore } from "./agent/keep.ts"
 import { stubSessions, stubStore } from "./agent/stub-session.ts"
@@ -25,6 +26,8 @@ import { openSettings } from "./settings.ts"
 
 /** How long open connections are given to end before the process leaves anyway. */
 const GRACE_MS = 3000
+/** How often the day's copy of the book is taken again, if the book changed. */
+const DAILY_EVERY_MS = 60 * 60_000
 
 const die = (message: string): never => {
   console.error(message)
@@ -36,15 +39,27 @@ const die = (message: string): never => {
 async function start(config: ServerConfig, listening: (port: number) => void): Promise<() => void> {
   let book: ReturnType<typeof openBook>
   let writer: ReturnType<typeof openWriter>
+  let daily: ReturnType<typeof dailyBackups>
   try {
     const moved = await migrate(config.dbPath, { backupDir: config.backupDir })
     if (moved.backup) console.log(`book migrated from version ${moved.from} to ${moved.to}; what it was is kept at ${moved.backup}`)
     // two connections: every change goes through the writer; the reader's cannot write
     writer = openWriter(config.dbPath)
     book = openBook(config.dbPath)
+    daily = dailyBackups(config.dbPath, join(config.backupDir, "daily"))
   } catch (e) {
     return die(e instanceof Error ? e.message : String(e))
   }
+  // A copy of the book a day: as it is opened, every hour it changed, and as the server stops. One that fails is said
+  // (it reaches the shell's log) and does not stop the book from being served.
+  const takeDaily = (always = false) =>
+    daily.take({ always }).then(
+      (at) => { if (at) console.log(`the day's copy of the book is kept at ${at}`) },
+      (e: unknown) => console.error(`the day's copy of the book could not be kept: ${e instanceof Error ? e.message : String(e)}`),
+    )
+  void takeDaily(true)
+  const hourly = setInterval(() => void takeDaily(), DAILY_EVERY_MS)
+  hourly.unref()
   const bootId = randomUUID()
   const server = createBookServer({ book, writer, settings: openSettings(config.settingsPath), pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
   const records = openRecords(config.dbPath)
@@ -60,9 +75,12 @@ async function start(config: ServerConfig, listening: (port: number) => void): P
   return () => {
     if (stopping) return
     stopping = true
+    clearInterval(hourly)
     live.close()
-    // each Claude Code is ended and waited for: on its way out it still writes to its conversation's file
-    void host.close().catch((e) => console.error("ending Claude Code failed:", e)).finally(() => {
+    // each Claude Code is ended and waited for: on its way out it still writes to its conversation's file — and then
+    // the day's copy has the book as it is left
+    void host.close().catch((e) => console.error("ending Claude Code failed:", e)).then(() => takeDaily()).finally(() => {
+      daily.close()
       server.close(() => {
         records.close()
         book.close()

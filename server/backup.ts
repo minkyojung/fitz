@@ -3,9 +3,12 @@
 // A copy is made with SQLite's own backup, made one file, and checked before it is trusted: a backup of a WAL book is
 // itself in WAL mode and may hold part of itself in a -wal file beside it, and putting a copy back is a plain copy of
 // one file (docs/data-contract.md §1).
-import { existsSync, mkdirSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
+import { basename, join } from "node:path"
 import { DatabaseSync, backup } from "node:sqlite"
+
+/** How many days' copies are kept: the copy of a day the app was not opened is not made, and does not count. */
+const DAYS = 14
 
 export const one = (db: DatabaseSync, sql: string) => Object.values(db.prepare(sql).get() ?? {})[0]
 export const tableCounts = (db: DatabaseSync): Map<string, number> =>
@@ -60,5 +63,59 @@ export async function keepCopy(db: DatabaseSync, to: string): Promise<void> {
     if (why) throw new Error(`the backup at ${to} is not sound (${why}); the book was not touched`)
   } finally {
     copy.close()
+  }
+}
+
+const dayOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+
+/** A copy of the book at `path` a day, in `dir`, while the book is open: `<name>.<YYYY-MM-DD>.db`, the day's copy taking
+ *  the place of the one before it. A copy is written beside its place and put there only once it is found sound, so a
+ *  bad one never takes the place of a good one; then only the last `days` days are kept. Nothing else in `dir` is
+ *  touched, but for what a launch that died left half made.
+ *
+ *  It reads with a connection of its own, in one read transaction (the book in WAL, nothing waits for it): what is
+ *  written meanwhile is not half in the copy. `take` makes a copy only if the book changed since the last one
+ *  (`PRAGMA data_version`), unless told `always`; copies are taken one at a time. */
+export function dailyBackups(path: string, dir: string, { days = DAYS, now = () => new Date() }: { days?: number; now?: () => Date } = {}) {
+  const name = basename(path, ".db")
+  const isCopy = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.\\d{4}-\\d{2}-\\d{2}\\.db$`)
+  const db = new DatabaseSync(path, { readOnly: true })
+  /** The book's data_version when its last copy was taken. */
+  let taken: unknown = null
+  let queue: Promise<unknown> = Promise.resolve()
+
+  async function takeNow(always: boolean): Promise<string | null> {
+    const version = one(db, "PRAGMA data_version")
+    if (!always && version === taken) return null
+    mkdirSync(dir, { recursive: true })
+    for (const file of readdirSync(dir)) if (/\.partial(-journal)?$/.test(file)) rmSync(join(dir, file), { force: true })
+    const to = join(dir, `${name}.${dayOf(now())}.db`)
+    const partial = `${to}.partial`
+    db.exec("BEGIN")
+    try {
+      one(db, "SELECT count(*) FROM sqlite_master") // the moment the copy is of
+      await keepCopy(db, partial)
+    } catch (e) {
+      rmSync(partial, { force: true })
+      throw e
+    } finally {
+      db.exec("COMMIT")
+    }
+    renameSync(partial, to)
+    taken = version
+    for (const old of readdirSync(dir).filter((file) => isCopy.test(file)).sort().slice(0, -days)) rmSync(join(dir, old))
+    return to
+  }
+
+  return {
+    /** Take the day's copy; the path it was kept at, or null when the book had not changed. */
+    take({ always = false }: { always?: boolean } = {}): Promise<string | null> {
+      const next = queue.then(() => takeNow(always))
+      queue = next.catch(() => {})
+      return next
+    },
+    close(): void {
+      db.close()
+    },
   }
 }

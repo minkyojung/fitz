@@ -123,6 +123,33 @@ describe("the server as a process", () => {
     }
   })
 
+  test("a copy of the book a day is taken as it is opened, and again as the server stops, with what was changed", async () => {
+    const book = await bookCopy(join(dir, "daily"), "migrated")
+    const daily = join(book.backupDir, "daily")
+    const { child, output, exited } = run()
+    child.send({ start: config({ dbPath: book.path, backupDir: book.backupDir }) })
+    const port = await ready(child)
+    await within(5000, "the first copy", (async () => { while (!output.out.includes("the day's copy of the book is kept")) await new Promise((r) => setTimeout(r, 20)) })())
+    const copies = readdirSync(daily)
+    assert.equal(copies.length, 1)
+    assert.match(copies[0]!, /^book\.\d{4}-\d{2}-\d{2}\.db$/)
+
+    const api = (name: string, params: unknown) => fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) }).then((r) => r.json())
+    const [chapter] = await api("listChapters", {})
+    const [segment] = await api("listSegments", { chapterId: chapter.id })
+    await api("updateSegment", { id: segment.id, patch: { verified: !segment.verified }, expectVersion: segment.version })
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+
+    assert.deepEqual(readdirSync(daily), copies, "the day's copy took the place of the one before it")
+    const copy = new DatabaseSync(join(daily, copies[0]!), { readOnly: true })
+    try {
+      assert.equal(Boolean(Object.values(copy.prepare("SELECT verified FROM segment WHERE id = ?").get(segment.id) ?? {})[0]), !segment.verified)
+    } finally {
+      copy.close()
+    }
+  })
+
   test("the app's settings outlive the server: kept by one, they are there for the next", async () => {
     const settingsPath = join(dir, "kept", "settings.json")
     const ask = async (port: number, name: string, params: unknown) => {
@@ -204,7 +231,9 @@ describe("the server as a process", () => {
     const port = await ready(child)
     assert.equal((await hello(port)).status, 200)
     assert.deepEqual(version(), [LATEST, "wal"])
-    assert.equal(readdirSync(book.backupDir).length, 1)
+    // the migration's backup; beside it the day's copies have a folder of their own
+    const kept = () => readdirSync(book.backupDir).filter((name) => name.endsWith(".db"))
+    assert.equal(kept().length, 1)
     assert.match(output.out, new RegExp(`book migrated from version 0 to ${LATEST}`))
     child.kill("SIGTERM")
     assert.equal(await within(5000, "exit", exited), 0)
@@ -213,7 +242,7 @@ describe("the server as a process", () => {
     const again = run()
     again.child.send({ start: config({ dbPath: book.path, backupDir: book.backupDir }) })
     assert.equal((await hello(await ready(again.child))).status, 200)
-    assert.equal(readdirSync(book.backupDir).length, 1)
+    assert.equal(kept().length, 1)
     assert.ok(!again.output.out.includes("migrated"))
     again.child.kill("SIGTERM")
     await within(5000, "exit", again.exited)

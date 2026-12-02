@@ -78,7 +78,9 @@ test("the app opens on the book, as the database holds it", async () => {
   } finally {
     opened.close()
   }
-  expect(readdirSync(join(launched.book.path, "..", "backups"))).toHaveLength(1)
+  // the migration's backup; beside it the day's copies have a folder of their own
+  expect(readdirSync(join(launched.book.path, "..", "backups")).filter((name) => name.endsWith(".db"))).toHaveLength(1)
+  await expect.poll(() => existsSync(join(launched.book.path, "..", "backups", "daily")) && readdirSync(join(launched.book.path, "..", "backups", "daily")).length).toBe(1)
   const shown = await launched.printed(/\[shell\] window shown (\d+) ms after launch/g)
   test.info().annotations.push({ type: "startup", description: `window shown ${shown[0]?.[1]} ms after launch` })
 })
@@ -274,7 +276,7 @@ test("what was saved and what was being typed are both there when the app is ope
     await reopened.keyboard.press("Tab")
     await expect.poll(() => sql.prepare("SELECT target_text FROM segment WHERE id = ?").get(typing!.id)?.target_text).toBe("치던 중에 앱이 죽었다")
     // the book was migrated once, on the first opening; the second found nothing to do
-    expect(readdirSync(first.book.backupDir)).toHaveLength(1)
+    expect(readdirSync(first.book.backupDir).filter((name) => name.endsWith(".db"))).toHaveLength(1)
 
     // ⌘Z in the app takes back that last save, and the one before it, and no more
     await leaveEditor(reopened)
