@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path"
 
 import { BrowserWindow, Menu, app, dialog, nativeTheme, session, shell } from "electron"
 
+import { crashCounter } from "./crashes.ts"
 import { openLog, type Level } from "./log.ts"
 import { appMenu } from "./menu.ts"
 import { createServerProcess, type RunningServer } from "./server-process.ts"
@@ -16,13 +17,14 @@ import { createServerProcess, type RunningServer } from "./server-process.ts"
 enableCompileCache()
 
 const ROOT = resolve(import.meta.dirname, "..")
-/** A server that keeps crashing is not started again: this many times within the window is the end. */
+/** The server, or the window's page, that keeps crashing is not started again: this many times within 5 minutes is the end. */
 const RESTARTS = 3
 const RESTART_WINDOW_MS = 5 * 60_000
 
 let win: BrowserWindow | null = null
 let quitting = false
-const crashes: number[] = []
+const serverCrashes = crashCounter({ withinMs: RESTART_WINDOW_MS })
+const pageCrashes = crashCounter({ withinMs: RESTART_WINDOW_MS })
 
 const dbPath = process.env.FITZ_DB ?? join(ROOT, "dev-data/out/book.db")
 // new on every launch; it goes to the server over the IPC channel, never in the environment or the arguments, and is
@@ -64,11 +66,9 @@ const server = createServerProcess({
   },
   onCrash(words) {
     if (quitting) return
-    const now = Date.now()
-    crashes.push(now)
-    while (crashes[0] !== undefined && now - crashes[0] > RESTART_WINDOW_MS) crashes.shift()
-    if (crashes.length >= RESTARTS) return fatal("fitz's server keeps stopping", words)
-    say("error", `the server stopped; starting it again (${crashes.length} of ${RESTARTS - 1})`)
+    const n = serverCrashes.count()
+    if (n >= RESTARTS) return fatal("fitz's server keeps stopping", words)
+    say("error", `the server stopped; starting it again (${n} of ${RESTARTS - 1})`)
     server.start().then(open, (e: Error) => fatal("fitz's server could not be started again", [e.message]))
   },
   onLine(level, line) {
@@ -108,6 +108,17 @@ function createWindow(running: RunningServer): BrowserWindow {
   window.webContents.on("console-message", ({ level, message, sourceId, lineNumber }) => {
     if (level === "warning" || level === "error") log.write("page", level === "warning" ? "warn" : "error", `${message} (${sourceId}:${lineNumber})`)
   })
+  // The page's process gone (crashed, killed, out of memory): it is loaded again — the server holds the book, and the
+  // page's cookie still lets it in — unless it keeps going.
+  window.webContents.on("render-process-gone", (_event, { reason, exitCode }) => {
+    if (reason === "clean-exit" || quitting) return
+    const n = pageCrashes.count()
+    if (n >= RESTARTS) return fatal("fitz's window keeps failing", [`its page stopped (${reason}, exit code ${exitCode})`])
+    say("error", `the page stopped (${reason}, exit code ${exitCode}); loading it again (${n} of ${RESTARTS - 1})`)
+    window.webContents.reload()
+  })
+  window.on("unresponsive", () => say("warn", "the window is not responding"))
+  window.on("responsive", () => say("info", "the window responds again"))
   // the window is this app's page and nothing else: links to the web open in the person's browser
   window.webContents.on("will-navigate", (event, url) => {
     if (new URL(url).origin !== origin) event.preventDefault()

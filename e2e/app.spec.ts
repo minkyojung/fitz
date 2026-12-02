@@ -201,6 +201,22 @@ test("the menu bar is Electron's own menus, editing keys and all, with Show Logs
   expect(menus?.find((m) => m.role === "help")?.items).toEqual(["Show Logs"])
 })
 
+test("a page whose process dies is loaded again, and the book comes back", async () => {
+  const launched = await launch()
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-segment-id]").first()).toBeVisible()
+  await launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer())
+  await launched.printed(/\[shell\] the page stopped \(killed, exit code -?\d+\); loading it again \(1 of 2\)/g)
+  // the page as the main process sees it: the crashed page's handle in the test does not outlive its process
+  const drawn = () => launched.app.evaluate(async ({ BrowserWindow }) => {
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents
+    if (!contents || contents.isCrashed()) return 0
+    return Number(await contents.executeJavaScript("document.querySelectorAll('[data-segment-id]').length").catch(() => 0))
+  })
+  await expect.poll(drawn, { timeout: 15_000 }).toBeGreaterThan(0)
+})
+
 test("quitting the app stops its server", async () => {
   const launched = await launch()
   running = launched
