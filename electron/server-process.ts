@@ -37,7 +37,8 @@ export function createServerProcess({ entry, config, onCrash, onLine }: {
   /** The port the server had, asked for again after a crash so the page finds it where it was. */
   let port = config.port
 
-  function start(): Promise<RunningServer> {
+  /** Start the server; with `restore`, on that copy of the book put back in its place (server/backup.ts), this once. */
+  function start(restore?: string): Promise<RunningServer> {
     stopping = false
     const words: string[] = []
     const said = (line: string) => {
@@ -73,7 +74,7 @@ export function createServerProcess({ entry, config, onCrash, onLine }: {
         const url = `http://127.0.0.1:${port}/`
         resolve({ pid: c.pid ?? 0, port, url, door: `${url}?token=${config.token}` })
       })
-      c.send({ start: { ...config, port } } satisfies ToServer)
+      c.send({ start: { ...config, port }, ...(restore ? { restore } : {}) } satisfies ToServer)
     })
   }
 

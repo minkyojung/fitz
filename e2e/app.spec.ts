@@ -189,18 +189,58 @@ test("what the shell, the server and the page say is kept in the log beside the 
   expect(text, "the token is never written").not.toMatch(/token=(?!\[hidden\])/)
 })
 
-test("the menu bar is Electron's own menus, editing keys and all, with Show Logs under Help", async () => {
+test("the menu bar is Electron's own menus, editing keys and all, with Restore under File and Show Logs under Help", async () => {
   const launched = await launch()
   running = launched
   await launched.app.firstWindow()
   // Electron gives the roles back in lower case, whatever its types say
   const menus = await launched.app.evaluate(({ Menu }) =>
-    Menu.getApplicationMenu()?.items.map((menu) => ({ role: menu.role?.toLowerCase(), items: menu.submenu?.items.map((item) => item.role?.toLowerCase() ?? item.label) ?? [] })),
+    Menu.getApplicationMenu()?.items.map((menu) => ({ name: menu.role?.toLowerCase() ?? menu.label, items: menu.submenu?.items.map((item) => item.role?.toLowerCase() ?? item.label) ?? [] })),
   )
-  expect(menus?.map((m) => m.role)).toEqual(["appmenu", "filemenu", "editmenu", "viewmenu", "windowmenu", "help"])
-  expect(menus?.find((m) => m.role === "editmenu")?.items).toEqual(expect.arrayContaining(["undo", "redo", "cut", "copy", "paste", "selectall"]))
-  expect(menus?.find((m) => m.role === "appmenu")?.items).toEqual(expect.arrayContaining(["quit"]))
-  expect(menus?.find((m) => m.role === "help")?.items).toEqual(["Show Logs"])
+  expect(menus?.map((m) => m.name)).toEqual(["appmenu", "File", "editmenu", "viewmenu", "windowmenu", "help"])
+  expect(menus?.find((m) => m.name === "File")?.items).toEqual(["Restore from a Backup…", "", "close"])
+  expect(menus?.find((m) => m.name === "editmenu")?.items).toEqual(expect.arrayContaining(["undo", "redo", "cut", "copy", "paste", "selectall"]))
+  expect(menus?.find((m) => m.name === "appmenu")?.items).toEqual(expect.arrayContaining(["quit"]))
+  expect(menus?.find((m) => m.name === "help")?.items).toEqual(["Show Logs"])
+})
+
+test("a copy picked from File ▸ Restore from a Backup… is put back, even today's: the book as it was then, and as it is now kept", async () => {
+  const launched = await launch()
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-segment-id]").first()).toBeVisible()
+  const backups = join(launched.book.path, "..", "backups")
+  const daily = join(backups, "daily")
+  await expect.poll(() => (existsSync(daily) ? readdirSync(daily).length : 0)).toBe(1)
+  const picked = join(daily, readdirSync(daily)[0]!)
+
+  // the book changed after today's copy: the server, stopped to put the copy back, takes today's copy again as it goes
+  const verifiedOf = (path: string, id: number) => {
+    const db = new DatabaseSync(path, { readOnly: true })
+    try { return Number(Object.values(db.prepare("SELECT verified FROM segment WHERE id = ?").get(id) ?? {})[0]) } finally { db.close() }
+  }
+  const book = new DatabaseSync(launched.book.path)
+  const id = Number(Object.values(book.prepare("SELECT id FROM segment ORDER BY id LIMIT 1").get() ?? {})[0])
+  const was = verifiedOf(picked, id)
+  book.prepare("UPDATE segment SET verified = ? WHERE id = ?").run(1 - was, id)
+  book.close()
+
+  await launched.app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as unknown as typeof dialog.showOpenDialog
+    dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox
+  }, picked)
+  await launched.app.evaluate(({ Menu }) => {
+    const file = Menu.getApplicationMenu()?.items.find((menu) => menu.label === "File")
+    file?.submenu?.items.find((item) => item.label === "Restore from a Backup…")?.click()
+  })
+  await launched.printed(/\[server\] the book was put back from /g)
+  await launched.serverPids(2)
+  await expect(page.locator("[data-segment-id]").first()).toBeVisible()
+
+  expect(verifiedOf(launched.book.path, id), "the book is today's copy as it was picked").toBe(was)
+  const kept = readdirSync(backups).find((name) => /^book\.before-restore\.\d{8}-\d{6}\.db$/.test(name))
+  expect(kept).toBeTruthy()
+  expect(verifiedOf(join(backups, kept!), id), "the book as it was is kept").toBe(1 - was)
 })
 
 test("a page whose process dies is loaded again, and the book comes back", async () => {

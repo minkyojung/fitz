@@ -3,14 +3,17 @@
 // The window is closed off from Node and from everything but this app's own server: sandboxed, no preload (the page
 // needs nothing of the shell yet), no navigation elsewhere, no new windows, no permissions.
 import { randomBytes } from "node:crypto"
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
 import { enableCompileCache } from "node:module"
-import { dirname, join, resolve } from "node:path"
+import { tmpdir } from "node:os"
+import { basename, dirname, join, resolve } from "node:path"
 
 import { BrowserWindow, Menu, app, dialog, nativeTheme, session, shell } from "electron"
 
 import { crashCounter } from "./crashes.ts"
 import { openLog, type Level } from "./log.ts"
 import { appMenu } from "./menu.ts"
+import { recover } from "./recover.ts"
 import { createServerProcess, type RunningServer } from "./server-process.ts"
 
 // compiled code is kept between launches, so the next one starts faster
@@ -27,6 +30,7 @@ const serverCrashes = crashCounter({ withinMs: RESTART_WINDOW_MS })
 const pageCrashes = crashCounter({ withinMs: RESTART_WINDOW_MS })
 
 const dbPath = process.env.FITZ_DB ?? join(ROOT, "dev-data/out/book.db")
+const backupDir = join(dirname(dbPath), "backups")
 // new on every launch; it goes to the server over the IPC channel, never in the environment or the arguments, and is
 // never written to the log
 const token = randomBytes(32).toString("base64url")
@@ -39,6 +43,8 @@ function say(level: Level, text: string): void {
   else console.error(`[shell] ${text}`)
   log.write("shell", level, text)
 }
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** Say why the app cannot go on, and end it. */
 function fatal(title: string, words: string[]): void {
@@ -53,7 +59,7 @@ const server = createServerProcess({
     port: Number(process.env.FITZ_PORT ?? 0),
     token,
     dbPath,
-    backupDir: join(dirname(dbPath), "backups"),
+    backupDir,
     // the scanned pages sit beside the book, as the import left them
     pagesDir: process.env.FITZ_PAGES_DIR ?? join(dirname(dbPath), "pages"),
     // Development keeps Claude's folders beside the development copy. The real ones (~/.fitz/agent, ~/.fitz/sessions)
@@ -82,6 +88,64 @@ const server = createServerProcess({
 function open(running: RunningServer): void {
   say("info", `server ready pid=${running.pid} port=${running.port}`)
   win?.loadURL(running.door).catch((e: Error) => say("error", `the page could not be loaded: ${e.message}`))
+}
+
+/** The copy of the book the person picks and says to put back, or null if they pick none or think better of it. */
+async function chooseBackup(): Promise<string | null> {
+  const picked = await dialog.showOpenDialog({ title: "Restore from a Backup", defaultPath: join(backupDir, "daily"), properties: ["openFile"], filters: [{ name: "fitz book", extensions: ["db"] }] })
+  const from = picked.filePaths[0]
+  if (picked.canceled || !from) return null
+  const { response } = await dialog.showMessageBox({
+    type: "warning",
+    message: `Put the book back as it was in ${basename(from)}?`,
+    detail: "The book as it is now is not deleted: it is kept in the backups folder, and can be put back the same way. Conversations with Claude newer than this copy no longer show in the list.",
+    buttons: ["Restore", "Cancel"],
+    defaultId: 0,
+    cancelId: 1,
+  })
+  return response === 0 ? from : null
+}
+
+/** The copy at `from` laid aside, -wal and all, to be put back from there: a server stopping takes the day's copy as it
+ *  goes, and that may be the very file picked. `clear` takes it away once it is put back, or is not. */
+function layAside(from: string): { path: string; clear: () => void } {
+  const aside = mkdtempSync(join(tmpdir(), "fitz-restore-"))
+  const path = join(aside, basename(from))
+  for (const beside of ["", "-wal"]) if (existsSync(from + beside)) copyFileSync(from + beside, path + beside)
+  return { path, clear: () => rmSync(aside, { recursive: true, force: true }) }
+}
+
+let restoring = false
+/** File ▸ Restore from a Backup…: the server is stopped and started again on the copy. A copy that cannot be put back is
+ *  said, and the server is started again on the book as it was. */
+async function restoreFromBackup(): Promise<void> {
+  if (restoring) return
+  restoring = true
+  try {
+    const from = await chooseBackup()
+    if (!from) return
+    let copy: ReturnType<typeof layAside>
+    try {
+      copy = layAside(from)
+    } catch (e) {
+      dialog.showErrorBox("The backup could not be read", messageOf(e))
+      return
+    }
+    say("info", `putting the book back from ${from}`)
+    await server.stop()
+    try {
+      open(await server.start(copy.path))
+    } catch (e) {
+      const why = messageOf(e).replaceAll(copy.path, from)
+      say("error", `the book could not be put back: ${why}`)
+      dialog.showErrorBox("The book could not be put back", `${why}\n\nThe book is as it was.`)
+      await server.start().then(open, (e2: Error) => fatal("fitz's server could not be started again", [e2.message]))
+    } finally {
+      copy.clear()
+    }
+  } finally {
+    restoring = false
+  }
 }
 
 function createWindow(running: RunningServer): BrowserWindow {
@@ -158,13 +222,34 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false))
-    Menu.setApplicationMenu(appMenu({ logFile: log.file }))
+    Menu.setApplicationMenu(appMenu({ logFile: log.file, onRestore: () => void restoreFromBackup() }))
+    let running: RunningServer | null
     try {
-      const running = await starting
-      win = createWindow(running)
-      open(running)
+      running = await starting
     } catch (e) {
-      fatal("fitz could not open the book", [e instanceof Error ? e.message : String(e)])
+      // when a copy is most needed: said why, the person may put one back from here
+      say("error", `fitz could not open the book\n${messageOf(e)}`)
+      running = await recover(messageOf(e), {
+        ask: async (why) => {
+          const { response } = await dialog.showMessageBox({ type: "error", message: "fitz could not open the book", detail: why, buttons: ["Quit", "Restore from a Backup…"], defaultId: 1, cancelId: 0 })
+          return response === 1 ? "restore" : "quit"
+        },
+        choose: chooseBackup,
+        startOn: async (from) => {
+          const copy = layAside(from)
+          say("info", `putting the book back from ${from}`)
+          try {
+            return await server.start(copy.path)
+          } catch (e2) {
+            throw new Error(messageOf(e2).replaceAll(copy.path, from))
+          } finally {
+            copy.clear()
+          }
+        },
+      })
+      if (!running) return app.exit(1)
     }
+    win = createWindow(running)
+    open(running)
   })
 }
