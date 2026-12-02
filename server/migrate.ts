@@ -3,9 +3,11 @@
 // The order is: back up → run the steps → check → on any doubt, put the backup back. A book that cannot be brought
 // up is left exactly as it was found (docs/data-contract.md). `PRAGMA user_version` is the book's version;
 // the prototype's books are 0.
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs"
-import { basename, join } from "node:path"
-import { DatabaseSync, backup } from "node:sqlite"
+import { copyFileSync, existsSync, rmSync } from "node:fs"
+import { basename } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+
+import { freePath, keepCopy, one, stamp, tableCounts, unsound } from "./backup.ts"
 
 export interface Migration {
   /** The version the book has once this step is done. */
@@ -89,33 +91,6 @@ export interface Migrated {
   backup: string | null
 }
 
-export const one = (db: DatabaseSync, sql: string) => Object.values(db.prepare(sql).get() ?? {})[0]
-export const tableCounts = (db: DatabaseSync): Map<string, number> =>
-  new Map(
-    db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
-      .map((t) => [String(t.name), Number(one(db, `SELECT count(*) FROM "${String(t.name)}"`))]),
-  )
-
-/** Why the database is not sound, or null if it is. */
-export function unsound(db: DatabaseSync, expected: Map<string, number>): string | null {
-  const integrity = one(db, "PRAGMA integrity_check")
-  if (integrity !== "ok") return `integrity check: ${integrity}`
-  const orphans = db.prepare("PRAGMA foreign_key_check").all()
-  if (orphans.length) return `${orphans.length} row(s) point at rows that are not there (first in table ${orphans[0]?.table})`
-  const counts = tableCounts(db)
-  for (const [table, want] of expected) {
-    const got = counts.get(table)
-    if (got !== want) return `table ${table} has ${got ?? "no"} rows, expected ${want}`
-  }
-  for (const table of counts.keys()) if (!expected.has(table)) return `table ${table} appeared`
-  return null
-}
-
-export const stamp = (d: Date) => {
-  const p = (n: number) => String(n).padStart(2, "0")
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
-}
-
 export async function migrate(
   path: string,
   { backupDir, migrations = MIGRATIONS, now = new Date() }: { backupDir: string; migrations?: Migration[]; now?: Date },
@@ -132,28 +107,10 @@ export async function migrate(
       throw new Error(`${path} has no paragraph versions (segment.version)`)
     if (from === latest) return { from, to: latest, backup: null }
 
-    // 1. back up, with SQLite's own backup, and make sure the backup holds what the book holds
-    mkdirSync(backupDir, { recursive: true })
-    let kept = join(backupDir, `${basename(path, ".db")}.v${from}.${stamp(now)}.db`)
-    for (let i = 2; existsSync(kept); i++) kept = join(backupDir, `${basename(path, ".db")}.v${from}.${stamp(now)}-${i}.db`)
-    await backup(db, kept)
-    // A backup of a WAL book is itself in WAL mode, and may hold part of itself in a -wal file beside it. It is made
-    // one whole file, so that putting it back is a plain copy of that file.
-    const whole = new DatabaseSync(kept)
-    try {
-      const mode = one(whole, "PRAGMA journal_mode = DELETE")
-      if (mode !== "delete") throw new Error(`the backup at ${kept} could not be made one file (journal mode ${mode}); the book was not touched`)
-    } finally {
-      whole.close()
-    }
+    // 1. back up, and make sure the backup holds what the book holds
+    const kept = freePath(backupDir, `${basename(path, ".db")}.v${from}.${stamp(now)}`)
+    await keepCopy(db, kept)
     const before = tableCounts(db)
-    const copy = new DatabaseSync(kept, { readOnly: true })
-    try {
-      const why = unsound(copy, before)
-      if (why) throw new Error(`the backup at ${kept} is not sound (${why}); the book was not touched`)
-    } finally {
-      copy.close()
-    }
 
     // 2. the steps, each in a transaction of its own with its version
     const expected = new Map(before)

@@ -4,11 +4,12 @@
 // As a migration is done (migrate.ts): back up → change, in one transaction → check → on any doubt, put the backup back.
 // It is not one of the book's changes: nothing is logged in `ops`, and nothing made before it can be taken back after
 // it (the log holds the old source). It is run with the book closed, by hand (scripts/resync.ts).
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs"
-import { basename, join } from "node:path"
-import { DatabaseSync, backup, type SQLInputValue, type SQLOutputValue } from "node:sqlite"
+import { copyFileSync, existsSync, rmSync } from "node:fs"
+import { basename } from "node:path"
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite"
 
-import { LATEST, one, stamp, tableCounts, unsound } from "../migrate.ts"
+import { freePath, keepCopy, one, stamp, tableCounts, unsound } from "../backup.ts"
+import { LATEST } from "../migrate.ts"
 import { HOLDING, fingerprint, letters, type Plan } from "./plan.ts"
 
 export interface Applied {
@@ -76,25 +77,9 @@ export async function applyResync(
     if (fingerprint(db) !== plan.from.old || fingerprint(next) !== plan.from.new) throw new Error("the plan was made from another book or another import than these: plan again")
 
     // 1. the backup, checked before anything is changed (as migrate.ts does)
-    mkdirSync(backupDir, { recursive: true })
-    let kept = join(backupDir, `${basename(path, ".db")}.before-resync.${stamp(now)}.db`)
-    for (let i = 2; existsSync(kept); i++) kept = join(backupDir, `${basename(path, ".db")}.before-resync.${stamp(now)}-${i}.db`)
-    await backup(db, kept)
-    const whole = new DatabaseSync(kept)
-    try {
-      const mode = one(whole, "PRAGMA journal_mode = DELETE")
-      if (mode !== "delete") throw new Error(`the backup at ${kept} could not be made one file (journal mode ${mode}); the book was not touched`)
-    } finally {
-      whole.close()
-    }
+    const kept = freePath(backupDir, `${basename(path, ".db")}.before-resync.${stamp(now)}`)
+    await keepCopy(db, kept)
     const before = tableCounts(db)
-    const copy = new DatabaseSync(kept, { readOnly: true })
-    try {
-      const why = unsound(copy, before)
-      if (why) throw new Error(`the backup at ${kept} is not sound (${why}); the book was not touched`)
-    } finally {
-      copy.close()
-    }
     const translations = () => db.prepare("SELECT id, target_doc, target_text, status FROM segment WHERE target_doc IS NOT NULL ORDER BY id").all().map((r) => ({ ...r }))
     const translated = translations()
 
