@@ -3,7 +3,7 @@
 // A copy is made with SQLite's own backup, made one file, and checked before it is trusted: a backup of a WAL book is
 // itself in WAL mode and may hold part of itself in a -wal file beside it, and putting a copy back is a plain copy of
 // one file (docs/data-contract.md §1).
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs"
 import { basename, join } from "node:path"
 import { DatabaseSync, backup } from "node:sqlite"
 
@@ -17,12 +17,19 @@ export const tableCounts = (db: DatabaseSync): Map<string, number> =>
       .map((t) => [String(t.name), Number(one(db, `SELECT count(*) FROM "${String(t.name)}"`))]),
   )
 
-/** Why the database is not sound, or null if it is. */
-export function unsound(db: DatabaseSync, expected: Map<string, number>): string | null {
+/** What is damaged in the database, or null if nothing is: its integrity, and rows pointing at rows not there. */
+function damage(db: DatabaseSync): string | null {
   const integrity = one(db, "PRAGMA integrity_check")
   if (integrity !== "ok") return `integrity check: ${integrity}`
   const orphans = db.prepare("PRAGMA foreign_key_check").all()
   if (orphans.length) return `${orphans.length} row(s) point at rows that are not there (first in table ${orphans[0]?.table})`
+  return null
+}
+
+/** Why the database is not sound, or null if it is: damaged, or not holding the rows `expected` (each table's count). */
+export function unsound(db: DatabaseSync, expected: Map<string, number>): string | null {
+  const damaged = damage(db)
+  if (damaged) return damaged
   const counts = tableCounts(db)
   for (const [table, want] of expected) {
     const got = counts.get(table)
@@ -118,4 +125,42 @@ export function dailyBackups(path: string, dir: string, { days = DAYS, now = () 
       db.close()
     },
   }
+}
+
+/** Why the file at `path` cannot take a book's place, or null if it can: a fitz book (its paragraphs have versions), of
+ *  book version `latest` or before, not damaged. */
+function judge(path: string, latest: number): string | null {
+  let copy: DatabaseSync | null = null
+  try {
+    copy = new DatabaseSync(path, { readOnly: true })
+    if (!copy.prepare("PRAGMA table_info(segment)").all().some((c) => c.name === "version")) return "it is not a fitz book (it has no paragraphs with versions)"
+    const version = Number(one(copy, "PRAGMA user_version"))
+    if (version > latest) return `it was made by a newer fitz (book version ${version}; this app knows up to ${latest})`
+    const damaged = damage(copy)
+    return damaged ? `it is damaged (${damaged})` : null
+  } catch (e) {
+    return `it cannot be read as a book (${e instanceof Error ? e.message : String(e)})`
+  } finally {
+    copy?.close()
+  }
+}
+
+/** Put the copy at `from` in the place of the book at `path`, before the book is opened. The copy is judged first — a
+ *  fitz book (its paragraphs have versions), of this app's book version `latest` or before (it is migrated as it is
+ *  opened), not damaged — and nothing is moved unless it passes. The book as it was is not deleted: it is renamed, with
+ *  whatever lies beside it (its -wal may hold part of it), into `backupDir` as <name>.before-restore.<stamp>.db.
+ *  `kept` is where, or null when there was no book. The copy itself stays where it was. */
+export function restoreBook(path: string, from: string, { backupDir, latest, now = new Date() }: { backupDir: string; latest: number; now?: Date }): { kept: string | null } {
+  if (!existsSync(from)) throw new Error(`no file at ${from}`)
+  const why = judge(from, latest)
+  if (why) throw new Error(`${from} cannot be put back: ${why}`)
+
+  // the copy is laid beside the book first: the book is moved aside only once what takes its place is there
+  const staged = `${path}.restoring`
+  copyFileSync(from, staged)
+  const present = ["", "-wal", "-shm", "-journal"].filter((beside) => existsSync(path + beside))
+  const kept = present.length ? freePath(backupDir, `${basename(path, ".db")}.before-restore.${stamp(now)}`) : null
+  for (const beside of present) renameSync(path + beside, kept + beside)
+  renameSync(staged, path)
+  return { kept }
 }

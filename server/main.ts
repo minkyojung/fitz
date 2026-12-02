@@ -13,7 +13,7 @@ import { z } from "zod"
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { ServerConfig, ToServer, type ToShell } from "../shared/shellChannel.ts"
 import { createAgentHost } from "./agent/host.ts"
-import { dailyBackups } from "./backup.ts"
+import { dailyBackups, restoreBook } from "./backup.ts"
 import { openRecords } from "./agent/records.ts"
 import { claudeCodeStore } from "./agent/keep.ts"
 import { stubSessions, stubStore } from "./agent/stub-session.ts"
@@ -21,7 +21,7 @@ import { openBook } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
-import { migrate } from "./migrate.ts"
+import { LATEST, migrate } from "./migrate.ts"
 import { openSettings } from "./settings.ts"
 
 /** How long open connections are given to end before the process leaves anyway. */
@@ -34,13 +34,18 @@ const die = (message: string): never => {
   process.exit(1)
 }
 
-/** Bring the book to this app's version, open it and listen. Returns what stops it. A book that cannot be migrated or
- *  opened, or a port that cannot be had, ends the process — the book left as it was found. */
-async function start(config: ServerConfig, listening: (port: number) => void): Promise<() => void> {
+/** Put back the copy `restore` names, if any; bring the book to this app's version, open it and listen. Returns what
+ *  stops it. A copy that cannot be put back, a book that cannot be migrated or opened, or a port that cannot be had, ends
+ *  the process — the book left as it was found. */
+async function start(config: ServerConfig, listening: (port: number) => void, restore?: string): Promise<() => void> {
   let book: ReturnType<typeof openBook>
   let writer: ReturnType<typeof openWriter>
   let daily: ReturnType<typeof dailyBackups>
   try {
+    if (restore) {
+      const { kept } = restoreBook(config.dbPath, restore, { backupDir: config.backupDir, latest: LATEST })
+      console.log(`the book was put back from ${restore}${kept ? `; what it was is kept at ${kept}` : ""}`)
+    }
     const moved = await migrate(config.dbPath, { backupDir: config.backupDir })
     if (moved.backup) console.log(`book migrated from version ${moved.from} to ${moved.to}; what it was is kept at ${moved.backup}`)
     // two connections: every change goes through the writer; the reader's cannot write
@@ -101,9 +106,9 @@ let stop = (): void => {
   if (starting) stopRequested = true
   else process.exit(0)
 }
-const begin = (config: ServerConfig, listening: (port: number) => void) => {
+const begin = (config: ServerConfig, listening: (port: number) => void, restore?: string) => {
   starting = true
-  void start(config, listening).then((stopper) => {
+  void start(config, listening, restore).then((stopper) => {
     stop = stopper
     if (stopRequested) stopper()
   })
@@ -117,7 +122,7 @@ if (process.send) {
   process.once("message", (first) => {
     const told = ToServer.safeParse(first)
     if (!told.success) return die(`the shell's first message is not a start:\n${z.prettifyError(told.error)}`)
-    begin(told.data.start, (port) => tellShell({ ready: { port, protocol: PROTOCOL_VERSION } }))
+    begin(told.data.start, (port) => tellShell({ ready: { port, protocol: PROTOCOL_VERSION } }), told.data.restore)
   })
 } else {
   const root = resolve(import.meta.dirname, "..")

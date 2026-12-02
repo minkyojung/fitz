@@ -28,8 +28,9 @@ export const ServerConfig = z.strictObject({
 })
 export type ServerConfig = z.infer<typeof ServerConfig>
 
-/** Shell → server. */
-export const ToServer = z.strictObject({ start: ServerConfig })
+/** Shell → server. `restore`: a copy of the book to put in its place before it is opened (server/backup.ts). Apart from
+ *  the settings, which every start is given again: a server started again after a crash does not put it back again. */
+export const ToServer = z.strictObject({ start: ServerConfig, restore: z.string().min(1).optional() })
 export type ToServer = z.infer<typeof ToServer>
 
 /** Server → shell. */

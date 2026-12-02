@@ -2,7 +2,7 @@
 // signal or by the shell going away. Run with the same binary as the tests (node, or Electron as node).
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -148,6 +148,52 @@ describe("the server as a process", () => {
     } finally {
       copy.close()
     }
+  })
+
+  test("told to put a copy back, it does so before the book is opened, keeping the book as it was", async () => {
+    const book = await bookCopy(join(dir, "restore"), "migrated")
+    const verifiedOf = (id: number) => {
+      const db = new DatabaseSync(book.path, { readOnly: true })
+      try { return Boolean(Object.values(db.prepare("SELECT verified FROM segment WHERE id = ?").get(id) ?? {})[0]) } finally { db.close() }
+    }
+    // a first run: its copy is the book before the change made next
+    const first = run()
+    first.child.send({ start: config({ dbPath: book.path, backupDir: book.backupDir }) })
+    const port = await ready(first.child)
+    const api = (name: string, params: unknown) => fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) }).then((r) => r.json())
+    await within(5000, "the first copy", (async () => { while (!first.output.out.includes("the day's copy of the book is kept")) await new Promise((r) => setTimeout(r, 20)) })())
+    const [copyName] = readdirSync(join(book.backupDir, "daily"))
+    const copy = join(dir, "restore", "chosen.db")
+    copyFileSync(join(book.backupDir, "daily", copyName!), copy)
+    const [chapter] = await api("listChapters", {})
+    const [segment] = await api("listSegments", { chapterId: chapter.id })
+    await api("updateSegment", { id: segment.id, patch: { verified: !segment.verified }, expectVersion: segment.version })
+    first.child.kill("SIGTERM")
+    await within(5000, "exit", first.exited)
+    assert.equal(verifiedOf(segment.id), !segment.verified)
+
+    // a file that is not a book ends it, saying so, and the book is as it was
+    writeFileSync(join(dir, "restore", "junk.db"), "not a book")
+    const refused = run()
+    refused.child.send({ start: config({ dbPath: book.path, backupDir: book.backupDir }), restore: join(dir, "restore", "junk.db") })
+    assert.notEqual(await within(5000, "exit", refused.exited), 0)
+    assert.match(refused.output.err, /junk\.db/)
+    assert.equal(verifiedOf(segment.id), !segment.verified)
+
+    const again = run()
+    again.child.send({ start: config({ dbPath: book.path, backupDir: book.backupDir }), restore: copy })
+    assert.equal((await hello(await ready(again.child))).status, 200)
+    assert.match(again.output.out, /the book was put back from .*chosen\.db; what it was is kept at .*book\.before-restore\.\d{8}-\d{6}\.db/)
+    assert.equal(verifiedOf(segment.id), segment.verified, "the book is the copy")
+    const kept = readdirSync(book.backupDir).find((name) => /^book\.before-restore\.\d{8}-\d{6}\.db$/.test(name))!
+    const before = new DatabaseSync(join(book.backupDir, kept), { readOnly: true })
+    try {
+      assert.equal(Boolean(Object.values(before.prepare("SELECT verified FROM segment WHERE id = ?").get(segment.id) ?? {})[0]), !segment.verified, "the book as it was is kept")
+    } finally {
+      before.close()
+    }
+    again.child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", again.exited), 0)
   })
 
   test("the app's settings outlive the server: kept by one, they are there for the next", async () => {

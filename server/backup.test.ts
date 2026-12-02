@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import { dailyBackups, one, tableCounts } from "./backup.ts"
+import { dailyBackups, one, restoreBook, tableCounts } from "./backup.ts"
+import { LATEST } from "./migrate.ts"
 import { newBook } from "./testing.ts"
 
 const DAY = (d: number) => new Date(2026, 11, d, 9, 30)
@@ -130,5 +131,94 @@ describe("a copy of the book a day", () => {
     const days = Array.from({ length: 14 }, (_, i) => `book.2026-12-${String(i + 3).padStart(2, "0")}.db`)
     assert.deepEqual(readdirSync(daily).sort(), [...days, "notes.txt"].sort())
     assert.ok(!existsSync(join(daily, "book.2026-12-01.db")))
+  })
+})
+
+describe("putting a copy back in the book's place", () => {
+  let dir: string
+  let n = 0
+  const fresh = async () => {
+    const at = join(dir, `${++n}`)
+    mkdirSync(at)
+    return { path: await newBook(join(at, "book.db")), backupDir: join(at, "backups") }
+  }
+  const valueIn = (path: string) => {
+    const db = new DatabaseSync(path, { readOnly: true })
+    try { return one(db, "SELECT value FROM meta WHERE key = 'test'") ?? null } finally { db.close() }
+  }
+  const set = (db: DatabaseSync, value: string) => db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('test', ?)").run(value)
+  const now = () => new Date(2026, 11, 2, 9, 30, 5)
+  before(() => { dir = mkdtempSync(join(tmpdir(), "fitz-restore-")) })
+  after(() => rmSync(dir, { recursive: true, force: true }))
+
+  test("the copy takes the book's place; the book as it was is kept whole, what was only in its -wal included", async () => {
+    const { path, backupDir } = await fresh()
+    const db = new DatabaseSync(path)
+    set(db, "the day before")
+    const backups = dailyBackups(path, join(backupDir, "daily"), { now })
+    const copy = (await backups.take({ always: true }))!
+    backups.close()
+    // written after the copy, and left in the -wal: the book is closed the way a crash closes it
+    db.exec("PRAGMA wal_autocheckpoint = 0")
+    set(db, "the latest")
+    assert.ok(existsSync(`${path}-wal`))
+
+    const { kept } = restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
+    db.close()
+    assert.equal(kept, join(backupDir, "book.before-restore.20261202-093005.db"))
+    assert.equal(valueIn(path), "the day before")
+    assert.ok(!existsSync(`${path}-wal`) || statSync(`${path}-wal`).size === 0)
+    assert.equal(valueIn(kept!), "the latest", "the book as it was, -wal and all")
+    assert.equal(readdirSync(join(backupDir, "daily")).length, 1, "the copy put back is still there")
+    assert.deepEqual(readdirSync(join(path, "..")).filter((f) => f.includes("restoring")), [])
+  })
+
+  test("a book that is damaged, or gone, can still be put back from a copy", async () => {
+    const { path, backupDir } = await fresh()
+    const db = new DatabaseSync(path)
+    set(db, "sound")
+    db.close()
+    const backups = dailyBackups(path, join(backupDir, "daily"), { now })
+    const copy = (await backups.take({ always: true }))!
+    backups.close()
+
+    writeFileSync(path, "not a database at all")
+    restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
+    assert.equal(valueIn(path), "sound")
+
+    rmSync(path)
+    for (const beside of ["-wal", "-shm"]) rmSync(path + beside, { force: true })
+    const { kept } = restoreBook(path, copy, { backupDir, latest: LATEST, now: now() })
+    assert.equal(kept, null, "there was no book to keep")
+    assert.equal(valueIn(path), "sound")
+  })
+
+  test("a file that is not a sound fitz book of this app's version or before is refused, and nothing is touched", async () => {
+    const { path, backupDir } = await fresh()
+    const db = new DatabaseSync(path)
+    set(db, "the book")
+    db.close()
+    // the book's files, and nothing new beside them; a candidate opened to be judged has its own -wal and -shm
+    const files = () => readdirSync(join(path, "..")).filter((f) => !f.startsWith("candidate-")).sort()
+    const before = files()
+    const refused = async (make: (at: string) => void | Promise<void>, why: RegExp) => {
+      const at = join(path, "..", `candidate-${Math.random().toString(36).slice(2)}.db`)
+      await make(at)
+      const around = files()
+      assert.throws(() => restoreBook(path, at, { backupDir, latest: LATEST, now: now() }), why)
+      assert.deepEqual(files(), around, "nothing moved")
+      assert.equal(valueIn(path), "the book")
+      for (const f of readdirSync(join(path, "..")).filter((f) => f.startsWith("candidate-"))) rmSync(join(path, "..", f), { recursive: true, force: true })
+    }
+    await refused((at) => writeFileSync(at, "not a database at all"), /not a fitz book|not a database|file is not a database/i)
+    await refused((at) => { const other = new DatabaseSync(at); other.exec("CREATE TABLE something(x)"); other.close() }, /not a fitz book/)
+    await refused(async (at) => {
+      await newBook(at)
+      const newer = new DatabaseSync(at)
+      newer.exec(`PRAGMA user_version = ${LATEST + 1}`)
+      newer.close()
+    }, /newer fitz/)
+    assert.throws(() => restoreBook(path, join(dir, "nowhere.db"), { backupDir, latest: LATEST, now: now() }), /no file/)
+    for (const f of files()) if (!before.includes(f)) rmSync(join(path, "..", f), { recursive: true, force: true })
   })
 })
