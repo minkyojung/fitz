@@ -1,13 +1,16 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { toast } from "sonner"
 
 import type { Chapter, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { LoadError } from "@/components/load-error"
 import { SegmentRow } from "@/components/segment-row"
+import { SelectionBar } from "@/components/selection-bar"
 import { TermPopover } from "@/components/term-form"
 import { TermTip, type TermHandles } from "@/components/term-mark"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { request } from "@/data/api"
 import { useLoad } from "@/hooks/use-load"
@@ -29,6 +32,7 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
   const segments: Segment[] = loaded.status === "ready" ? loaded.data : []
   const edits = useSegmentEdits({ side: "target", segments, setSegments: (s) => loaded.status === "ready" && loaded.set(s), onChanged })
 
+  const rows = useRef<HTMLDivElement>(null)
   // one popover and one tooltip for all the terms
   const [terms] = useState<TermHandles>(() => ({ form: PopoverPrimitive.createHandle(), tip: TooltipPrimitive.createHandle() }))
 
@@ -56,12 +60,37 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
     )
 
   return (
-    <div className="flex flex-1 flex-col px-4 pb-8">
+    <div ref={rows} className="flex flex-1 flex-col px-4 pb-8">
       {segments.map((segment) => (
         <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} glossary={glossary} terms={terms} onSourceSeen={onChanged} />
       ))}
+      <SelectionBar root={rows} offer={(chosen, done) => (chosen.side === "source" ? <AddToGlossary words={chosen.words} glossary={glossary} done={done} onChanged={onChanged} /> : null)} />
       <TermPopover handle={terms.form} terms={glossary} onChanged={onChanged} />
       <TermTip handle={terms.tip} />
     </div>
   )
+}
+
+/** Words chosen in a source, as a term: without the marks around them (a comma, a quotation mark). Not a sentence. */
+const asTerm = (words: string) => {
+  const term = words.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+  return term && term.length <= 80 && !/\n/.test(term) ? term : null
+}
+
+/** Put the chosen words in the glossary, its form not yet decided; or say they are there already. */
+function AddToGlossary({ words, glossary, done, onChanged }: { words: string; glossary: GlossaryTerm[]; done: () => void; onChanged: () => void }) {
+  const term = asTerm(words)
+  if (!term) return null
+  if (glossary.some((t) => t.term.toLowerCase() === term.toLowerCase()))
+    return <Button variant="ghost" size="xs" className="rounded-full" disabled>In glossary</Button>
+  const add = async () => {
+    try {
+      await request("setGlossaryTerm", { term, translation: "", aliases: "", kind: "other", was: null })
+      done()
+      onChanged()
+    } catch (e) {
+      toast.error(`“${term}” was not added to the glossary`, { description: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  return <Button variant="ghost" size="xs" className="rounded-full" onClick={() => void add()}>Add to glossary</Button>
 }
