@@ -8,6 +8,7 @@ import { _electron as electron, expect, test, type ElectronApplication } from "@
 
 import { LATEST } from "../server/migrate.ts"
 import { PAGES, bookCopy } from "../server/testing.ts"
+import { leaveEditor } from "./editing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
 
@@ -183,8 +184,13 @@ test("what was saved and what was being typed are both there when the app is ope
   const page = await first.app.firstWindow()
   const sql = new DatabaseSync(first.book.path, { readOnly: true })
   try {
-    const rows = sql.prepare("SELECT id, chapter_id FROM segment WHERE target_doc IS NULL ORDER BY chapter_id, idx LIMIT 2").all()
-    const [saved, typing] = rows.map((r) => ({ id: Number(r.id), chapterId: Number(r.chapter_id) }))
+    // two untranslated paragraphs, one after the other, and one more after them: Tab goes from the first to the second,
+    // and from the second on to the third
+    const pair = sql.prepare(`SELECT a.id saved, b.id typing, a.chapter_id FROM segment a
+      JOIN segment b ON b.chapter_id = a.chapter_id AND b.idx = a.idx + 1
+      JOIN segment c ON c.chapter_id = a.chapter_id AND c.idx = a.idx + 2
+      WHERE a.target_doc IS NULL AND b.target_doc IS NULL ORDER BY a.chapter_id, a.idx LIMIT 1`).get()!
+    const [saved, typing] = [pair.saved, pair.typing].map((id) => ({ id: Number(id), chapterId: Number(pair.chapter_id) }))
     const target = (id: number, on = page) => on.locator(`[data-segment-id="${id}"] [data-side=target]`)
     const editor = (id: number, on = page) => on.locator(`[data-segment-id="${id}"] [contenteditable=true]`)
     await page.locator(`[data-chapter-id="${saved!.chapterId}"] button`).click()
@@ -222,7 +228,7 @@ test("what was saved and what was being typed are both there when the app is ope
     expect(readdirSync(first.book.backupDir)).toHaveLength(1)
 
     // ⌘Z in the app takes back that last save, and the one before it, and no more
-    await reopened.keyboard.press("Escape")
+    await leaveEditor(reopened)
     await reopened.locator("header").click()
     await reopened.keyboard.press("ControlOrMeta+z")
     await expect(target(typing!.id, reopened)).toHaveText("Not translated")

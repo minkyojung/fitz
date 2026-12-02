@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 
 import type { Page } from "@playwright/test"
 
+import { leaveEditor } from "./editing.ts"
 import { expect, test } from "./server.ts"
 
 const row = (sql: DatabaseSync, id: number) => ({ ...sql.prepare("SELECT target_text, status, version FROM segment WHERE id = ?").get(id) })
@@ -82,7 +83,7 @@ test("Escape and a save both leave no draft behind, however fast the edit was le
   await page.keyboard.insertText("곧바로 저장")
   await page.keyboard.press("Tab")
   await expect.poll(() => row(sql, id).target_text).toBe("곧바로 저장")
-  await page.keyboard.press("Escape")
+  await leaveEditor(page)
   await page.waitForTimeout(700)
   expect(drafts(sql)).toBe(0)
 })
@@ -100,7 +101,7 @@ test("a draft still on its way when the edit is left does not land after the sav
   await page.waitForRequest("**/api/saveDraft")
   await page.keyboard.press("Tab")
   await expect.poll(() => row(sql, id).target_text).toBe("느린 초안, 빠른 저장")
-  await page.keyboard.press("Escape")
+  await leaveEditor(page)
   await page.waitForTimeout(900)
   expect(draftOf(sql, id), "the save waited for the draft, and took its place").toBe(null)
 })
