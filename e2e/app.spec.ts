@@ -187,6 +187,20 @@ test("what the shell, the server and the page say is kept in the log beside the 
   expect(text, "the token is never written").not.toMatch(/token=(?!\[hidden\])/)
 })
 
+test("the menu bar is Electron's own menus, editing keys and all, with Show Logs under Help", async () => {
+  const launched = await launch()
+  running = launched
+  await launched.app.firstWindow()
+  // Electron gives the roles back in lower case, whatever its types say
+  const menus = await launched.app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()?.items.map((menu) => ({ role: menu.role?.toLowerCase(), items: menu.submenu?.items.map((item) => item.role?.toLowerCase() ?? item.label) ?? [] })),
+  )
+  expect(menus?.map((m) => m.role)).toEqual(["appmenu", "filemenu", "editmenu", "viewmenu", "windowmenu", "help"])
+  expect(menus?.find((m) => m.role === "editmenu")?.items).toEqual(expect.arrayContaining(["undo", "redo", "cut", "copy", "paste", "selectall"]))
+  expect(menus?.find((m) => m.role === "appmenu")?.items).toEqual(expect.arrayContaining(["quit"]))
+  expect(menus?.find((m) => m.role === "help")?.items).toEqual(["Show Logs"])
+})
+
 test("quitting the app stops its server", async () => {
   const launched = await launch()
   running = launched

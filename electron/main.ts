@@ -6,9 +6,10 @@ import { randomBytes } from "node:crypto"
 import { enableCompileCache } from "node:module"
 import { dirname, join, resolve } from "node:path"
 
-import { BrowserWindow, app, dialog, nativeTheme, session, shell } from "electron"
+import { BrowserWindow, Menu, app, dialog, nativeTheme, session, shell } from "electron"
 
 import { openLog, type Level } from "./log.ts"
+import { appMenu } from "./menu.ts"
 import { createServerProcess, type RunningServer } from "./server-process.ts"
 
 // compiled code is kept between launches, so the next one starts faster
@@ -146,6 +147,7 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false))
+    Menu.setApplicationMenu(appMenu({ logFile: log.file }))
     try {
       const running = await starting
       win = createWindow(running)
