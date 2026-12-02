@@ -3,6 +3,7 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
+import { notesOf } from "@shared/note-marks.ts"
 import type { Chapter, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { LoadError } from "@/components/load-error"
@@ -28,9 +29,15 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
   /** Called once this view has changed what the server holds. */
   onChanged: () => void
 }) {
-  const loaded = useLoad(chapter.id, (signal) => request("listSegments", { chapterId: chapter.id }, signal), changes)
-  const segments: Segment[] = loaded.status === "ready" ? loaded.data : []
-  const edits = useSegmentEdits({ side: "target", segments, setSegments: (s) => loaded.status === "ready" && loaded.set(s), onChanged })
+  // the paragraphs and their notes, asked for together: one change, and both are as the book is
+  const loaded = useLoad(chapter.id, async (signal) => {
+    const [segments, notes] = await Promise.all([request("listSegments", { chapterId: chapter.id }, signal), request("listNotes", { chapterId: chapter.id }, signal)])
+    return { segments, notes }
+  }, changes)
+  const segments: Segment[] = loaded.status === "ready" ? loaded.data.segments : []
+  const edits = useSegmentEdits({ side: "target", segments, setSegments: (s) => loaded.status === "ready" && loaded.set({ ...loaded.data, segments: s }), onChanged })
+  // where each note is in the translation as it is shown (a save on its way included), numbered across the chapter
+  const notes = notesOf(segments.map((segment) => ({ id: segment.id, target: edits.sideOf(segment).shown })), loaded.status === "ready" ? loaded.data.notes : [])
 
   const rows = useRef<HTMLDivElement>(null)
   // one popover and one tooltip for all the terms
@@ -62,7 +69,7 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
   return (
     <div ref={rows} className="flex flex-1 flex-col px-4 pb-8">
       {segments.map((segment) => (
-        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} glossary={glossary} terms={terms} onSourceSeen={onChanged} />
+        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} notes={notes.get(segment.id)!} glossary={glossary} terms={terms} onSourceSeen={onChanged} />
       ))}
       <SelectionBar root={rows} offer={(chosen, done) => (chosen.side === "source" ? <AddToGlossary words={chosen.words} glossary={glossary} done={done} onChanged={onChanged} /> : null)} />
       <TermPopover handle={terms.form} terms={glossary} onChanged={onChanged} />

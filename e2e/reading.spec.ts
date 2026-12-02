@@ -51,10 +51,11 @@ async function fontsOf(cdp: CDPSession, selector: string): Promise<string[]> {
 }
 
 for (const width of [1280, 900]) {
-  test(`opening a translation to edit moves none of its lines, ${width} px wide: a long one, one of several paragraphs, a heading`, async ({ page, door, sql }) => {
+  test(`opening a translation to edit moves none of its lines, ${width} px wide: a long one, one of several paragraphs, a heading, one with notes`, async ({ page, door, sql }) => {
     await page.setViewportSize({ width, height: 900 })
     const pick = (where: string) => sql.prepare(`SELECT id, chapter_id FROM segment WHERE target_doc IS NOT NULL AND ${where} ORDER BY length(target_text) DESC LIMIT 1`).get()!
-    const picked = [pick("kind = 'paragraph'"), pick(`target_text LIKE '%' || char(10) || '%'`), pick("kind = 'heading'")]
+    // and one with notes marked in it: a mark takes no room
+    const picked = [pick("kind = 'paragraph'"), pick(`target_text LIKE '%' || char(10) || '%'`), pick("kind = 'heading'"), pick("id IN (SELECT segment_id FROM note WHERE tgt_exact IS NOT NULL GROUP BY segment_id HAVING count(*) > 1)")]
     await page.goto(door)
     for (const p of picked) {
       await page.locator(`[data-chapter-id="${p.chapter_id}"] button`).click()

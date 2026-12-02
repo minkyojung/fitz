@@ -1,10 +1,13 @@
 import { useMemo } from "react"
 
 import { docText } from "@shared/doc.ts"
+import type { NoteInPlace, NoteMark } from "@shared/note-marks.ts"
+import type { Point } from "@shared/text-layers.ts"
 import { findTerms, missingForms } from "@shared/glossary-rule.ts"
 import type { Doc, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { DocText } from "@/components/doc-text"
+import { NoteMarks } from "@/components/note-mark"
 import { SegmentEditor } from "@/components/segment-editor"
 import { SourceChangedMark } from "@/components/source-changed-mark"
 import { TermMark, type TermHandles } from "@/components/term-mark"
@@ -27,9 +30,11 @@ const STATUS_DOT: Record<Segment["status"], string> = { untranslated: "bg-border
 const EMPTY: Doc = { type: "doc", content: [{ type: "paragraph" }] }
 
 /** One paragraph: its source, its status, its translation — which a click opens for editing. */
-export function SegmentRow({ segment, target: t, glossary, terms, onSourceSeen }: {
+export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourceSeen }: {
   segment: Segment
   target: SideEdit
+  /** The paragraph's notes, and their marks in the translation shown (shared/note-marks.ts). */
+  notes: { notes: NoteInPlace[]; points: Point<NoteMark>[] }
   /** The book's terms, marked where they are in the source. */
   glossary: GlossaryTerm[]
   terms: TermHandles
@@ -78,7 +83,7 @@ export function SegmentRow({ segment, target: t, glossary, terms, onSourceSeen }
             onEdit(target ? caretAt(event) : "end")
           }}
         >
-          {target ? <DocText doc={target} /> : "Not translated"}
+          {target ? <DocText doc={target} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
         </div>
         {draft && (
           <div data-draft className="flex items-center gap-2 text-xs text-muted-foreground">
