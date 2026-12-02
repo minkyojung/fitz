@@ -135,3 +135,23 @@ test("a save the server refuses loses nothing: the other writer's text shows, mi
   await expect.poll(() => draftOf(sql, id)).toBe(null)
   complaints.length = 0 // the refused save is the point of this test
 })
+
+test("what was typed the moment before its part of the window broke is saved, not lost", async ({ page, door, sql, complaints }) => {
+  const { id, chapterId } = untranslated(sql)
+  const { edit, target } = await open(page, door, chapterId, id)
+  await edit()
+  await page.keyboard.insertText("깨지기 직전에 친 글")
+  // at once, before the draft's own wait is over: the book's part breaks (app/src/components/boundary.tsx) on the next
+  // drawing, which ⌘L brings without the editor losing the keys. The editor, taken away, loses the focus — and an edit
+  // that loses the focus is left, and saved.
+  await page.evaluate(() => { (globalThis as { fitzBreak?: string }).fitzBreak = "body" })
+  await page.keyboard.press("ControlOrMeta+l")
+  await expect(page.locator('[data-boundary="body"]')).toBeVisible()
+  await expect.poll(() => row(sql, id).target_text).toBe("깨지기 직전에 친 글")
+  complaints.length = 0
+
+  // drawn again, the paragraph shows it
+  await page.evaluate(() => { (globalThis as { fitzBreak?: string }).fitzBreak = undefined })
+  await page.locator('[data-boundary="body"]').getByRole("button", { name: "Try again" }).click()
+  await expect(target).toHaveText("깨지기 직전에 친 글")
+})
