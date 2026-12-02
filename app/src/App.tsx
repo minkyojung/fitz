@@ -113,18 +113,20 @@ export function App() {
           }}
         >
           <ResizablePanel id="book" minSize="40%" className="flex flex-col">
-            <header className="flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
-              <div className="flex items-center gap-2 px-4">
-                <SidebarTrigger className="app-no-drag -ml-1" />
-                <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-auto" />
-                <Breadcrumb>
-                  <BreadcrumbList>
-                    <BreadcrumbItem className="hidden md:block">{book.title}</BreadcrumbItem>
+            <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
+              {/* One line, whatever the width: the titles are cut short and said in full on hover. The book's title shows
+                  only where the header itself has room — its width is the book panel's, not the window's. */}
+              <div className="flex min-w-0 items-center gap-2 px-4">
+                <SidebarTrigger className="app-no-drag -ml-1 shrink-0" />
+                <Separator orientation="vertical" className="mr-2 shrink-0 data-vertical:h-4 data-vertical:self-auto" />
+                <Breadcrumb className="min-w-0">
+                  <BreadcrumbList className="flex-nowrap">
+                    <BreadcrumbItem className="hidden min-w-0 shrink-[2] truncate @xl:block" title={book.title}>{book.title}</BreadcrumbItem>
                     {(glossaryOpen || chapter) && (
                       <>
-                        <BreadcrumbSeparator className="hidden md:block" />
-                        <BreadcrumbItem>
-                          <BreadcrumbPage>{glossaryOpen ? "Glossary" : chapter!.title}</BreadcrumbPage>
+                        <BreadcrumbSeparator className="hidden shrink-0 @xl:block" />
+                        <BreadcrumbItem className="min-w-0">
+                          <BreadcrumbPage className="block truncate" title={glossaryOpen ? "Glossary" : chapter!.title}>{glossaryOpen ? "Glossary" : chapter!.title}</BreadcrumbPage>
                         </BreadcrumbItem>
                       </>
                     )}
@@ -132,7 +134,7 @@ export function App() {
                 </Breadcrumb>
               </div>
               {/* the left trigger's mirror image */}
-              <Button variant="ghost" size="icon-sm" className="app-no-drag mr-3 ml-auto" aria-label="Claude" title="Claude" aria-pressed={claudeOpen} onClick={toggleClaude}>
+              <Button variant="ghost" size="icon-sm" className="app-no-drag mr-3 ml-auto shrink-0" aria-label="Claude" title="Claude" aria-pressed={claudeOpen} onClick={toggleClaude}>
                 <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
               </Button>
             </header>

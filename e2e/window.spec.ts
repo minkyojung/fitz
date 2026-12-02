@@ -108,3 +108,31 @@ test("dark is dark for the browser's own parts too, and there is no room for a w
   await expect(page.locator("[data-slot=sidebar][data-state=collapsed]")).toHaveCount(1)
   await expect(page.locator("header")).toHaveCSS("padding-left", "0px")
 })
+
+test("the header stays one line at any width: a long title ends in an ellipsis, and says itself in full on hover", async ({ page, door, sql }) => {
+  const long = sql.prepare("SELECT id, title FROM chapter ORDER BY length(title) DESC LIMIT 1").get()!
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${long.id}"] button`).click()
+  await expect(page.locator("[data-segment-id]").first()).toBeVisible()
+  const title = page.locator("[data-slot=breadcrumb-page]")
+  await expect(title).toHaveAttribute("title", String(long.title))
+  for (const claude of [false, true]) {
+    if (claude) await page.keyboard.press("ControlOrMeta+l")
+    await expect(page.locator("[data-claude]")).toHaveCount(claude ? 1 : 0)
+    for (const width of [1280, 1000, 900, 820, 768, 720]) {
+      await page.setViewportSize({ width, height: 800 })
+      const where = `${width} px${claude ? ", Claude's panel open" : ""}`
+      await expect.poll(() => page.evaluate(() => {
+        const header = document.querySelector("header")!.getBoundingClientRect()
+        const list = document.querySelector("[data-slot=breadcrumb-list]")!.getBoundingClientRect()
+        const button = document.querySelector("header button[aria-label=Claude]")!.getBoundingClientRect()
+        // the book's title and the mark after it go together: no mark is left before the chapter's alone
+        const crumbs = [...document.querySelectorAll("[data-slot=breadcrumb-list] > li")].map((li) => li.getBoundingClientRect().width)
+        const whole = crumbs.length < 3 || (crumbs[0]! > 0) === (crumbs[1]! > 0)
+        return { oneLine: list.height <= 24, inHeader: list.top >= header.top && list.bottom <= header.bottom, clearOfButton: list.right <= button.left, buttonInHeader: button.right <= header.right, whole }
+      }), { message: where }).toEqual({ oneLine: true, inHeader: true, clearOfButton: true, buttonInHeader: true, whole: true })
+    }
+  }
+  // at the narrowest, with the panel open, the title is cut short — not wrapped
+  expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth), "the title is cut with an ellipsis").toBe(true)
+})
