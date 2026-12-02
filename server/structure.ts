@@ -7,7 +7,8 @@ import { z } from "zod"
 
 import { Doc, SEGMENT_KINDS, SEGMENT_STATUSES } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
-import { type Command, type Row, checkVersion, docText, getSegment, segmentOut, sent, textDoc } from "./command-kit.ts"
+import { docText } from "../shared/doc.ts"
+import { type Command, type Row, checkVersion, getSegment, segmentOut, sent, textDoc } from "./command-kit.ts"
 
 /** Tables whose rows belong to one paragraph (each has `segment_id`). The source-side ones carry offsets into its text. */
 const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick"] as const

@@ -1,13 +1,13 @@
 import { useRef, useState } from "react"
 import { toast } from "sonner"
 
+import { docText } from "@shared/doc.ts"
 import type { Doc, Segment, SegmentPatch, Side } from "@shared/protocol.ts"
 
 import type { Leave } from "@/components/segment-editor"
 import { request } from "@/data/api"
 
 /** A document's plain text: blocks joined by a line break. */
-export const docText = (doc: Doc) => doc.content.map((p) => (p.content ?? []).map((n) => n.text).join("")).join("\n")
 const sameDoc = (a: Doc | null, b: Doc | null) => JSON.stringify(a) === JSON.stringify(b)
 const docOf = (segment: Segment, side: Side) => (side === "source" ? segment.sourceDoc : segment.targetDoc)
 const WHAT: Record<Side, string> = { source: "The paragraph", target: "The translation" }

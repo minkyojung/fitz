@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 
 import type { Doc } from "../shared/protocol.ts"
 import { layText, type Run } from "../shared/text-layers.ts"
-import { docText } from "./command-kit.ts"
+import { docText } from "../shared/doc.ts"
 
 const EM = [{ type: "italic" }]
 const text = (value: string, marks?: { type: string }[]) => ({ type: "text" as const, text: value, ...(marks && { marks }) })

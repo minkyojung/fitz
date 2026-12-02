@@ -38,7 +38,6 @@ export const checkVersion = (row: Row, expectVersion: number | undefined) => {
 }
 
 /** Plain text of a document: text nodes joined, paragraphs joined by a newline. */
-export const docText = (doc: Doc) => doc.content.map((p) => (p.content ?? []).map((n) => n.text).join("")).join("\n")
 export const textDoc = (text: string): Doc => ({ type: "doc", content: [{ type: "paragraph", content: text ? [{ type: "text", text }] : [] }] })
 
 type TextNode = { type: "text"; text: string; marks?: { type: string }[] }

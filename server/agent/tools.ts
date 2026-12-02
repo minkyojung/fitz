@@ -9,7 +9,8 @@ import type { WriteToolName } from "../../shared/live-protocol.ts"
 import type { Doc, Segment } from "../../shared/protocol.ts"
 import type { Library } from "../answer.ts"
 import { RequestError, type BookReader } from "../book.ts"
-import { docText, replaceRange } from "../command-kit.ts"
+import { docText } from "../../shared/doc.ts"
+import { replaceRange } from "../command-kit.ts"
 
 /** Characters of source and translation one read may return. A tool result past Claude Code's own limit (25k tokens)
  *  is moved to a file Claude cannot open here, so a long read stops and says how to go on. */

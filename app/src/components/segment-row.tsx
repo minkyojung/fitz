@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 
+import { docText } from "@shared/doc.ts"
 import { findTerms, missingForms } from "@shared/glossary-rule.ts"
 import type { Doc, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
@@ -8,7 +9,7 @@ import { SegmentEditor } from "@/components/segment-editor"
 import { SourceChangedMark } from "@/components/source-changed-mark"
 import { TermMark, type TermHandles } from "@/components/term-mark"
 import { Button } from "@/components/ui/button"
-import { docText, type SideEdit } from "@/hooks/use-segment-edits"
+import { type SideEdit } from "@/hooks/use-segment-edits"
 import { caretAt } from "@/lib/caret"
 import { cn } from "@/lib/utils"
 

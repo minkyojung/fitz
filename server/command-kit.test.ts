@@ -4,7 +4,8 @@ import { describe, test } from "node:test"
 
 import { Doc } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
-import { docText, replaceRange } from "./command-kit.ts"
+import { docText } from "../shared/doc.ts"
+import { replaceRange } from "./command-kit.ts"
 
 const EM = [{ type: "italic" }]
 const text = (value: string, marks?: { type: string }[]) => ({ type: "text" as const, text: value, ...(marks && { marks }) })
