@@ -37,7 +37,9 @@ export function ReviewRow({ segment, selected, source, hasNext, onSelect, onVeri
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: "nearest" })
   }, [selected])
-  const text = cn("flex flex-col gap-2 leading-relaxed", segment.kind === "heading" && "font-medium", segment.kind === "verse" && "whitespace-pre-wrap")
+  // the source's words, read or edited: one rule for both (.reading), so that an editor opened on them moves no line;
+  // a verse's line breaks are kept by it too
+  const text = cn("reading flex flex-col gap-2", segment.kind === "heading" && "font-medium")
   return (
     <article
       ref={ref}

@@ -17,7 +17,8 @@ const KIND_STYLE: Record<Segment["kind"], string> = {
   heading: "text-base font-medium",
   blockquote: "border-l-2 pl-4",
   caption: "text-xs text-muted-foreground",
-  verse: "whitespace-pre-wrap",
+  // its line breaks are kept by .reading, in the reader as in the editor
+  verse: "",
 }
 const STATUS_LABEL: Record<Segment["status"], string> = { untranslated: "Not translated", draft: "Draft", reviewed: "Reviewed", final: "Final" }
 const STATUS_DOT: Record<Segment["status"], string> = { untranslated: "bg-border", draft: "bg-muted-foreground/50", reviewed: "bg-primary", final: "bg-primary" }
@@ -39,26 +40,29 @@ export function SegmentRow({ segment, target: t, glossary, terms, onSourceSeen }
   const places = useMemo(() => findTerms(segment.sourceText, glossary), [segment.sourceText, glossary])
   // what is saved is judged, not what is being typed
   const missing = new Set(target ? missingForms(places.map((place) => place.entry), docText(target)) : [])
-  const side = cn("flex min-w-0 flex-col gap-2 text-sm leading-relaxed", KIND_STYLE[segment.kind])
-  const translation = cn(side, "break-keep")
+  // The words of either side, read or edited: one rule for both (.reading), so that an editor opened on them moves no
+  // line. Only the words: a button beside them keeps the app's own font.
+  const words = cn("reading flex min-w-0 flex-col gap-2", KIND_STYLE[segment.kind])
   return (
     <article
       data-segment-id={segment.id}
       data-status={segment.status}
       className="grid grid-cols-[minmax(0,1fr)_0.375rem_minmax(0,1fr)] gap-x-4 border-b py-4 last:border-b-0"
     >
-      <div data-side="source" lang="en" className={side}>
-        <DocText
-          doc={segment.sourceDoc}
-          spans={places.map(({ start, end, entry }) => ({ start, end, value: entry }))}
-          mark={(entries, words) => <TermMark entries={entries} missing={missing} handles={terms}>{words}</TermMark>}
-        />
+      <div data-side="source" lang="en" className="flex min-w-0 flex-col gap-2 text-sm">
+        <div className={words}>
+          <DocText
+            doc={segment.sourceDoc}
+            spans={places.map(({ start, end, entry }) => ({ start, end, value: entry }))}
+            mark={(entries, text) => <TermMark entries={entries} missing={missing} handles={terms}>{text}</TermMark>}
+          />
+        </div>
         {segment.sourceBefore !== null && <SourceChangedMark segmentId={segment.id} before={segment.sourceBefore} after={segment.sourceText} onSeen={onSourceSeen} />}
       </div>
       <span role="img" aria-label={STATUS_LABEL[segment.status]} title={STATUS_LABEL[segment.status]} className={cn("mt-2 size-1.5 rounded-full", STATUS_DOT[segment.status])} />
       {editing ? (
         <div data-side="target" data-translated={target !== null}>
-          <SegmentEditor lang="ko" doc={editing.doc ?? EMPTY} caret={editing.caret} className={cn(translation, "outline-none")} onLeave={onLeave} onCancel={onCancel} onDraft={onDraft} />
+          <SegmentEditor lang="ko" doc={editing.doc ?? EMPTY} caret={editing.caret} className={cn(words, "outline-none")} onLeave={onLeave} onCancel={onCancel} onDraft={onDraft} />
         </div>
       ) : (
         <div className="flex min-w-0 flex-col gap-2">
@@ -66,7 +70,7 @@ export function SegmentRow({ segment, target: t, glossary, terms, onSourceSeen }
           data-side="target"
           data-translated={target !== null}
           lang="ko"
-          className={cn(translation, "cursor-text", target === null && "text-muted-foreground")}
+          className={cn(words, "cursor-text", target === null && "text-muted-foreground")}
           onClick={(event) => {
             // words dragged over to copy are a selection, not a wish to edit
             if (!window.getSelection()?.isCollapsed) return

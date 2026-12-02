@@ -39,7 +39,7 @@ export function SourceChangedMark({ segmentId, before, after, onSeen }: {
       </PopoverTrigger>
       <PopoverContent align="start" className="flex w-[min(36rem,90vw)] flex-col gap-3">
         <div className="text-xs font-medium text-muted-foreground">The source changed since this was translated</div>
-        <p data-diff lang="en" className="text-sm leading-relaxed whitespace-pre-wrap">
+        <p data-diff lang="en" className="reading text-[13px]">
           <DiffWords before={before} after={after} />
         </p>
         <Button size="sm" className="self-end" onClick={() => void seen()}>Seen</Button>

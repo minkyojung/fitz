@@ -13,7 +13,7 @@ export function EditedMark({ ocrText, sourceText }: { ocrText: string; sourceTex
       />
       <PopoverContent align="start" className="w-[min(36rem,90vw)]">
         <div className="mb-2 text-xs font-medium text-muted-foreground">Edited — compared with the OCR</div>
-        <p data-diff lang="en" className="text-sm leading-relaxed whitespace-pre-wrap">
+        <p data-diff lang="en" className="reading text-[13px]">
           <DiffWords before={ocrText} after={sourceText} />
         </p>
       </PopoverContent>

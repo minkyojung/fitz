@@ -2,6 +2,10 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
+/* the book's own words: Literata (optical sizes, upright and italic) for the English, Noto Serif KR for the Korean */
+@import "@fontsource-variable/literata/opsz.css";
+@import "@fontsource-variable/literata/opsz-italic.css";
+@import "@fontsource-variable/noto-serif-kr";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -150,4 +154,28 @@
   html {
     @apply font-sans;
     }
+}
+@layer components {
+  /* The book's own words, read or edited: one rule for both, so that opening an editor moves no line. ProseMirror forces
+     the last four on the editor; the reader takes them too. Given only to what holds the words, never to a row with
+     buttons in it. Below the utilities, so a text-* or leading-* beside it still wins. */
+  .reading {
+    font-size: 0.9375rem;
+    line-height: 1.65;
+    max-width: 38rem;
+    text-wrap: pretty;
+    white-space: break-spaces;
+    overflow-wrap: break-word;
+    font-variant-ligatures: none;
+    font-feature-settings: "liga" 0;
+  }
+  .reading:lang(en) {
+    font-family: 'Literata Variable', Georgia, serif;
+  }
+  /* Korean breaks between words (eojeol), reading and editing alike */
+  .reading:lang(ko) {
+    font-family: 'Noto Serif KR Variable', serif;
+    line-height: 1.75;
+    word-break: keep-all;
+  }
 }

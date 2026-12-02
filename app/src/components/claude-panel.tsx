@@ -33,7 +33,7 @@ function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (decision: "allow" | "
       <div className="text-xs font-medium">
         {ASKS[ask.tool]} ¶{segmentId}?{demoted && <span className="font-normal text-muted-foreground"> It is {status}, and becomes a draft.</span>}
       </div>
-      <p data-diff lang="ko" className="leading-relaxed break-keep whitespace-pre-wrap">
+      <p data-diff lang="ko" className="reading text-sm/relaxed">
         {/* a first translation is all new: shown as it is, not as one long insertion */}
         {before ? <DiffWords before={before} after={after} /> : after}
       </p>

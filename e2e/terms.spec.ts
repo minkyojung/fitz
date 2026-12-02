@@ -52,7 +52,7 @@ test("every term of a chapter's source is marked, and the text on the screen is 
   await openChapter(page, door, busiest.id)
   await expect(page.locator("[data-side=source] [data-term]")).toHaveCount(busiest.marks)
   const rows = segmentsOf(sql, busiest.id)
-  const shown = await page.locator("[data-segment-id]").evaluateAll((els) => els.map((el) => [...el.querySelectorAll("[data-side=source] > p")].map((p) => p.textContent).join("\n")))
+  const shown = await page.locator("[data-segment-id]").evaluateAll((els) => els.map((el) => [...el.querySelectorAll("[data-side=source] p")].map((p) => p.textContent).join("\n")))
   expect(shown).toEqual(rows.map((s) => s.source))
   // no term is marked in a translation, and none in Review, where a click on the source edits it
   await expect(page.locator("[data-side=target] [data-term]")).toHaveCount(0)
