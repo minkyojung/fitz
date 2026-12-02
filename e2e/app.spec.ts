@@ -1,5 +1,5 @@
 // The real app: Electron started as a person starts it, with a profile of its own, on the development copy.
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -166,6 +166,25 @@ test("a server that dies is started again and the book comes back", async () => 
   expect(second).not.toBe(first)
   await expect(page.locator("[data-segment-id]").first()).toBeVisible()
   await expect(page.getByRole("alert")).toHaveCount(0)
+})
+
+test("what the shell, the server and the page say is kept in the log beside the book, and the token is not", async () => {
+  const launched = await launch()
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  await page.evaluate(() => {
+    console.error("a page's error, for the log")
+    void Promise.reject(new Error("a promise nobody waited for"))
+  })
+  const file = join(launched.book.path, "..", "logs", "fitz.log")
+  const kept = () => (existsSync(file) ? readFileSync(file, "utf8") : "")
+  await expect.poll(kept).toContain("[page] a page's error, for the log")
+  await expect.poll(kept).toContain("a promise nobody waited for")
+  const text = kept()
+  expect(text).toMatch(/ info {2}\[shell\] server ready pid=/)
+  expect(text).toMatch(/ info {2}\[server\] book migrated from version 0/)
+  expect(text, "the token is never written").not.toMatch(/token=(?!\[hidden\])/)
 })
 
 test("quitting the app stops its server", async () => {

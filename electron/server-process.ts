@@ -1,7 +1,9 @@
 // The server as the shell runs it: one child process — this same Electron binary run as plain Node, so the app
 // does not depend on whatever node the machine has — told its settings over the IPC channel (shared/shellChannel.ts).
-// A server that stops unasked has crashed, and that is the caller's to hear (`onCrash`).
+// A server that stops unasked has crashed, and that is the caller's to hear (`onCrash`). What it says is the caller's
+// too, a line at a time (`onLine`).
 import { spawn, type ChildProcess } from "node:child_process"
+import { createInterface } from "node:readline"
 
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { ToShell, type ServerConfig, type ToServer } from "../shared/shellChannel.ts"
@@ -21,12 +23,14 @@ export interface RunningServer {
   door: string
 }
 
-export function createServerProcess({ entry, config, onCrash }: {
+export function createServerProcess({ entry, config, onCrash, onLine }: {
   /** The server's entry file. */
   entry: string
   config: ServerConfig
   /** A started server ended without being asked to. `words` is what it last said. */
   onCrash: (words: string[]) => void
+  /** A line the server wrote: to its standard output ("info") or its standard error ("error"). */
+  onLine: (level: "info" | "error", line: string) => void
 }) {
   let child: ChildProcess | null = null
   let stopping = false
@@ -36,16 +40,18 @@ export function createServerProcess({ entry, config, onCrash }: {
   function start(): Promise<RunningServer> {
     stopping = false
     const words: string[] = []
-    const said = (text: string) => {
-      words.push(...text.split("\n").filter(Boolean))
+    const said = (line: string) => {
+      if (!line) return
+      words.push(line)
       if (words.length > KEPT) words.splice(FIRST, words.length - KEPT, "…")
     }
     const c = spawn(process.execPath, [entry], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "pipe", "ipc"] })
     child = c
-    c.stdout?.on("data", (d) => process.stdout.write(`[server] ${d}`))
-    c.stderr?.on("data", (d) => {
-      process.stderr.write(`[server] ${d}`)
-      said(String(d))
+    // whole lines, however the pipe cuts what was written; a last line without its end is given when the pipe closes
+    if (c.stdout) createInterface({ input: c.stdout, crlfDelay: Infinity }).on("line", (line) => onLine("info", line))
+    if (c.stderr) createInterface({ input: c.stderr, crlfDelay: Infinity }).on("line", (line) => {
+      onLine("error", line)
+      said(line)
     })
     return new Promise((resolve, reject) => {
       let ready = false

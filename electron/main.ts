@@ -8,6 +8,7 @@ import { dirname, join, resolve } from "node:path"
 
 import { BrowserWindow, app, dialog, nativeTheme, session, shell } from "electron"
 
+import { openLog, type Level } from "./log.ts"
 import { createServerProcess, type RunningServer } from "./server-process.ts"
 
 // compiled code is kept between launches, so the next one starts faster
@@ -22,20 +23,32 @@ let win: BrowserWindow | null = null
 let quitting = false
 const crashes: number[] = []
 
+const dbPath = process.env.FITZ_DB ?? join(ROOT, "dev-data/out/book.db")
+// new on every launch; it goes to the server over the IPC channel, never in the environment or the arguments, and is
+// never written to the log
+const token = randomBytes(32).toString("base64url")
+// the Mac's place for an installed app's logs (~/Library/Logs/fitz); in development, beside the book, as its other folders
+const log = openLog(process.env.FITZ_LOG_DIR ?? (app.isPackaged ? app.getPath("logs") : join(dirname(dbPath), "logs")), { secrets: [token] })
+
+/** What the shell says goes to its own output, for whoever started it, and to the log. */
+function say(level: Level, text: string): void {
+  if (level === "info") console.log(`[shell] ${text}`)
+  else console.error(`[shell] ${text}`)
+  log.write("shell", level, text)
+}
+
 /** Say why the app cannot go on, and end it. */
 function fatal(title: string, words: string[]): void {
-  console.error(`[shell] ${title}\n${words.join("\n")}`)
+  say("error", `${title}\n${words.join("\n")}`)
   dialog.showErrorBox(title, words.join("\n"))
   app.exit(1)
 }
 
-const dbPath = process.env.FITZ_DB ?? join(ROOT, "dev-data/out/book.db")
 const server = createServerProcess({
   entry: join(ROOT, "server/main.ts"),
   config: {
     port: Number(process.env.FITZ_PORT ?? 0),
-    // new on every launch; it goes to the server over the IPC channel, never in the environment or the arguments
-    token: randomBytes(32).toString("base64url"),
+    token,
     dbPath,
     backupDir: join(dirname(dbPath), "backups"),
     // the scanned pages sit beside the book, as the import left them
@@ -54,15 +67,20 @@ const server = createServerProcess({
     crashes.push(now)
     while (crashes[0] !== undefined && now - crashes[0] > RESTART_WINDOW_MS) crashes.shift()
     if (crashes.length >= RESTARTS) return fatal("fitz's server keeps stopping", words)
-    console.error(`[shell] the server stopped; starting it again (${crashes.length} of ${RESTARTS - 1})`)
+    say("error", `the server stopped; starting it again (${crashes.length} of ${RESTARTS - 1})`)
     server.start().then(open, (e: Error) => fatal("fitz's server could not be started again", [e.message]))
+  },
+  onLine(level, line) {
+    if (level === "info") console.log(`[server] ${line}`)
+    else console.error(`[server] ${line}`)
+    log.write("server", level, line)
   },
 })
 
 /** Point the window at the server. The page keeps nothing the server does not hold, so a restart is a reload. */
 function open(running: RunningServer): void {
-  console.log(`[shell] server ready pid=${running.pid} port=${running.port}`)
-  win?.loadURL(running.door).catch((e: Error) => console.error(`[shell] the page could not be loaded: ${e.message}`))
+  say("info", `server ready pid=${running.pid} port=${running.port}`)
+  win?.loadURL(running.door).catch((e: Error) => say("error", `the page could not be loaded: ${e.message}`))
 }
 
 function createWindow(running: RunningServer): BrowserWindow {
@@ -82,7 +100,12 @@ function createWindow(running: RunningServer): BrowserWindow {
   })
   window.once("ready-to-show", () => {
     window.show()
-    console.log(`[shell] window shown ${Math.round(process.uptime() * 1000)} ms after launch`)
+    say("info", `window shown ${Math.round(process.uptime() * 1000)} ms after launch`)
+  })
+  // what goes wrong in the page is in the log, with nothing of the log in the page: its warnings and errors, and what
+  // nothing caught there (Chromium says those as errors too)
+  window.webContents.on("console-message", ({ level, message, sourceId, lineNumber }) => {
+    if (level === "warning" || level === "error") log.write("page", level === "warning" ? "warn" : "error", `${message} (${sourceId}:${lineNumber})`)
   })
   // the window is this app's page and nothing else: links to the web open in the person's browser
   window.webContents.on("will-navigate", (event, url) => {
@@ -99,7 +122,7 @@ function createWindow(running: RunningServer): BrowserWindow {
 if (!app.requestSingleInstanceLock()) {
   // one fitz at a time, on one book: this launch brings the running one forward and ends — said, so that a run that
   // shows an older window is not taken for this code
-  console.log("[shell] fitz is already running: its window was brought forward and this launch ends. Quit it (⌘Q) to start this one.")
+  say("info", "fitz is already running: its window was brought forward and this launch ends. Quit it (⌘Q) to start this one.")
   app.quit()
 } else {
   // the server starts at once, beside Electron's own startup
