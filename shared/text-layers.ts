@@ -28,32 +28,63 @@ function marksOf<T>(spans: Span<T>[]): { start: number; end: number; values: T[]
   return marks
 }
 
-/** A document's blocks as the runs to draw, with the spans laid over them. A mark over the break between blocks is a mark
- *  in each; one that is not of the text is cut to it. */
-export function layText<T>(doc: Doc, spans: Span<T>[]): Run<T>[][] {
+/** A place in a text, between two of its characters (an offset into its plain text, as a span's), and what is laid there. */
+export interface Point<P> {
+  at: number
+  value: P
+}
+
+/** A place in a block where points are laid: no text of its own. */
+export interface PointRun<P> {
+  points: P[]
+}
+
+/** What a block is drawn as: runs of its text, and the places between them where points are laid. */
+export type Laid<T, P = never> = Run<T> | PointRun<P>
+
+/** A document's blocks as the runs to draw, with the spans laid over them and the points laid between their characters.
+ *  A mark over the break between blocks is a mark in each; one that is not of the text is cut to it. Points at one place
+ *  are one; a point at a block's end is in that block, after the break it begins the next; one inside a mark cuts it in
+ *  two; one that is not of the text is not there. */
+export function layText<T>(doc: Doc, spans: Span<T>[]): Run<T>[][]
+export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[]): Laid<T, P>[][]
+export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[] = []): Laid<T, P>[][] {
   const marks = marksOf(spans)
+  const pointsAt = new Map<number, P[]>()
+  for (const point of points) pointsAt.set(point.at, [...(pointsAt.get(point.at) ?? []), point.value])
   let blockStart = 0
   return doc.content.map((block) => {
     const nodes = block.content ?? []
-    const runs: Run<T>[] = []
+    const runs: Laid<T, P>[] = []
     let at = blockStart
     let under: (typeof marks)[number] | undefined
+    /** The points laid at `offset`, once; the text after them is a run of its own. */
+    const pointHere = (offset: number) => {
+      const here = pointsAt.get(offset)
+      if (!here) return
+      runs.push({ points: here })
+      pointsAt.delete(offset)
+      under = undefined
+    }
     for (const node of nodes) {
       const italic = node.marks?.some((mark) => mark.type === "italic") ?? false
       const end = at + node.text.length
       for (let from = at; from < end; ) {
+        pointHere(from)
         const mark = marks.find((m) => m.start <= from && from < m.end)
-        // up to where this mark ends, or the next begins
-        const to = Math.min(end, mark ? mark.end : (marks.find((m) => m.start > from)?.start ?? end))
+        // up to where this mark ends, or the next begins, or a point is laid
+        const nextPoint = Math.min(...[...pointsAt.keys()].filter((offset) => offset > from))
+        const to = Math.min(end, nextPoint, mark ? mark.end : (marks.find((m) => m.start > from)?.start ?? end))
         const piece = { text: node.text.slice(from - at, to - at), italic }
         const run = runs.at(-1)
-        if (run && mark === under) run.pieces.push(piece)
+        if (run && "pieces" in run && mark === under) run.pieces.push(piece)
         else runs.push({ values: mark?.values ?? null, pieces: [piece] })
         under = mark
         from = to
       }
       at = end
     }
+    pointHere(at)
     blockStart = at + 1
     return runs
   })
