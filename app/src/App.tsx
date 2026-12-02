@@ -5,6 +5,7 @@ import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
 
 import { AppSidebar, type Stage } from "@/components/app-sidebar"
+import { Boundary } from "@/components/boundary"
 import { ChapterView } from "@/components/chapter-view"
 import { ClaudePanel } from "@/components/claude-panel"
 import { GlossaryView } from "@/components/glossary-view"
@@ -79,25 +80,27 @@ export function App() {
   return (
     <SidebarProvider className="h-svh">
       <title>{book.title}</title>
-      <AppSidebar
-        book={book}
-        stage={stage}
-        onStage={(next) => {
-          setStage(next)
-          setGlossaryOpen(false)
-          setGoTo(null)
-        }}
-        chapters={chapters}
-        selectedId={chapter?.id ?? null}
-        onPick={(id) => {
-          setPickedId(id)
-          setArrivalPage(null)
-          setGlossaryOpen(false)
-          setGoTo(null)
-          body.current?.scrollTo({ top: 0 })
-        }}
-        glossary={{ open: glossaryOpen, undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setGlossaryOpen(true) }}
-      />
+      <Boundary name="sidebar" what="The sidebar could not be shown">
+        <AppSidebar
+          book={book}
+          stage={stage}
+          onStage={(next) => {
+            setStage(next)
+            setGlossaryOpen(false)
+            setGoTo(null)
+          }}
+          chapters={chapters}
+          selectedId={chapter?.id ?? null}
+          onPick={(id) => {
+            setPickedId(id)
+            setArrivalPage(null)
+            setGlossaryOpen(false)
+            setGoTo(null)
+            body.current?.scrollTo({ top: 0 })
+          }}
+          glossary={{ open: glossaryOpen, undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setGlossaryOpen(true) }}
+        />
+      </Boundary>
       {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
       <SidebarInset className="min-w-0 overflow-hidden">
         <ResizablePanelGroup
@@ -133,48 +136,53 @@ export function App() {
                 <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
               </Button>
             </header>
-            {glossaryOpen ? (
-              <div key="glossary" ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                <GlossaryView
-                  terms={glossary}
+            {/* another place in the book is drawn afresh, past whatever broke where the reader was */}
+            <Boundary key={glossaryOpen ? "glossary" : `${stage}:${chapter?.id}`} name="body" what="This part of the book could not be shown">
+              {glossaryOpen ? (
+                <div key="glossary" ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                  <GlossaryView
+                    terms={glossary}
+                    onChanged={bookChanged}
+                    onGo={({ segmentId, chapterId }) => {
+                      setGlossaryOpen(false)
+                      setStage("translate")
+                      setPickedId(chapterId)
+                      setArrivalPage(null)
+                      setGoTo({ segmentId })
+                    }}
+                  />
+                </div>
+              ) : chapter && stage === "review" ? (
+                <ReviewView
+                  key={chapter.id}
+                  chapter={chapter}
+                  chapters={chapters}
+                  pages={pages}
+                  arrivalPage={arrivalPage}
+                  changes={changes}
                   onChanged={bookChanged}
-                  onGo={({ segmentId, chapterId }) => {
-                    setGlossaryOpen(false)
-                    setStage("translate")
-                    setPickedId(chapterId)
-                    setArrivalPage(null)
-                    setGoTo({ segmentId })
+                  onChapter={(id, pageNo) => {
+                    setPickedId(id)
+                    setArrivalPage(pageNo)
                   }}
                 />
-              </div>
-            ) : chapter && stage === "review" ? (
-              <ReviewView
-                key={chapter.id}
-                chapter={chapter}
-                chapters={chapters}
-                pages={pages}
-                arrivalPage={arrivalPage}
-                changes={changes}
-                onChanged={bookChanged}
-                onChapter={(id, pageNo) => {
-                  setPickedId(id)
-                  setArrivalPage(pageNo)
-                }}
-              />
-            ) : chapter ? (
-              <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} />
-              </div>
-            ) : (
-              <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
-            )}
+              ) : chapter ? (
+                <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                  <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} />
+                </div>
+              ) : (
+                <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
+              )}
+            </Boundary>
           </ResizablePanel>
           {claudeOpen && (
             <>
               {/* its top is where the window is moved by: there too it is dragged, not the window */}
               <ResizableHandle className="app-no-drag" />
               <ResizablePanel id="claude" panelRef={claude} defaultSize={`${claudeWidth}px`} minSize="320px" maxSize="50%" groupResizeBehavior="preserve-pixel-size">
-                <ClaudePanel changes={changes} />
+                <Boundary name="claude" what="Claude's panel could not be shown">
+                  <ClaudePanel changes={changes} />
+                </Boundary>
               </ResizablePanel>
             </>
           )}
