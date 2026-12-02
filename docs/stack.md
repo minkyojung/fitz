@@ -19,6 +19,7 @@ fitz.app
 | 셸 | Electron 45 + TypeScript. 45.5.0(Node 24.22.3, SQLite 3.54.1)에서 `node:sqlite`와 서버 테스트 통과를 확인했다(2026-11-28) | Agent SDK가 앱 안의 Node에서 그대로 돈다. Octave와 T3 Code가 같은 구성으로 배포 중이다 |
 | 서버 | Electron 실행 파일을 `ELECTRON_RUN_AS_NODE=1`로 띄운 자식 프로세스 하나. 미리 번들한 파일 하나로 둔다 | 맥에 깔린 Node에 기대지 않는다. 동기식 `node:sqlite`가 창을 멈추지 않는다. 서버가 죽어도 창이 살아서 이유를 보여 준다 |
 | 화면 | React + Vite, shadcn 디자인 시스템(Base UI, 프리셋 `b1VlJAwK`). 기본 컴포넌트(`app/src/components/ui/`)는 도구로 받아 고치지 않고, 배치는 `sidebar-08` 블록을 따른다. 빌드된 화면을 서버가 127.0.0.1로 준다 | 편집기(TipTap)가 React다. 이 흐름을 처음부터 세워 두면 편집기를 붙일 때 다시 짓지 않는다 |
+| 글꼴 | 책의 글은 영어 Literata, 한국어 Noto Serif KR(둘 다 가변 글꼴, OFL, 앱에 함께 넣음). 앱의 글은 Inter. 책의 글에만 `.reading` 규칙 하나(`app/src/index.css`)를 주고, 읽기와 편집기가 같은 규칙을 쓴다: 15px, 행간 1.65(한국어 1.75), 한 줄 38rem, ProseMirror가 편집기에 강제하는 `break-spaces`·합자 끄기·`break-word`, 한국어는 어절 단위(`keep-all`) | 번역자의 말(2026-12-02): 책은 책의 글꼴로, 앱은 Inter로. 규칙이 하나라 편집을 열어도 줄이 움직이지 않는다(`e2e/reading.spec.ts`, 이전에는 원문 416·번역 65문단이 움직였다) |
 | 창 | 시스템 제목줄을 숨기고(`titleBarStyle: "hidden"`) 화면의 헤더가 그 자리를 맡는다. 신호등 자리는 셸이 preload 없이 CSS `env(titlebar-area-*)`로 알린다(`titleBarOverlay`). 높이는 `--header-height` 하나다. 창을 잡는 띠는 `app/index.html`에 하나만 두고, 그 위의 버튼에는 `app-no-drag`를 준다. 문서는 스크롤하지 않고 본문만 스크롤하며, 스크롤 키는 `use-scroll-keys`가 본문에 넘긴다(2026-11-30) | 헤더에 drag를 주면 카드 위 여백과 오류 화면에서 창을 못 옮긴다. 전체 화면과 브라우저에서는 `env()`가 비어 같은 코드가 그대로 맞는다 |
 | 화면 ↔ 서버 | HTTP(조회와 저장) + WebSocket(실시간, 편집기와 함께). 메시지 규약은 파일 하나에 닫힌 목록으로 정의하고 받을 때 검증한다 | 규약이 셸과 무관하면 화면이나 셸을 바꿔도 서버는 그대로 쓴다(Codex, Zed의 ACP) |
 | 셸 ↔ 서버 | 자식 프로세스 IPC 채널. 역시 닫힌 메시지 목록 | Octave 방식 |
