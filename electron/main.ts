@@ -153,6 +153,10 @@ function createWindow(running: RunningServer): BrowserWindow {
   const window = new BrowserWindow({
     width: 1280,
     height: 800,
+    // Below 768 px the sidebar slides over instead, and the book and Claude's panel (at most half) share the window: at
+    // 720 the book keeps 360 px. Below 480 px high, the header leaves the text no room.
+    minWidth: 720,
+    minHeight: 480,
     // shown once the page has drawn, over the page's own background: no white flash
     show: false,
     // No title bar of the system's: the page's header is in its place, and only the window's three buttons stay, at the

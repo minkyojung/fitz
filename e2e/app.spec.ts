@@ -108,6 +108,13 @@ test("the window is closed off from Node and from other sites", async () => {
   expect(await launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1)
 })
 
+test("the window is not made smaller than the book can be read in: 720 by 480", async () => {
+  const launched = await launch()
+  running = launched
+  await launched.app.firstWindow()
+  expect(await launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getMinimumSize())).toEqual([720, 480])
+})
+
 test("the page's header is the window's: level with its buttons, clear of them, and the window is moved by it", async () => {
   const launched = await launch()
   running = launched
