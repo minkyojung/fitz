@@ -14,7 +14,7 @@
 | 동기 SQLite, 읽기/쓰기 연결 분리, WAL | 유지 | 로컬 앱의 표준이다(better-sqlite3 문서) |
 | Claude: 기본 도구 0개, fitz 도구만, 턴이 끝나면 앱이 검사, 놀고 있는 세션은 종료 | 유지 | 최소 권한에 결정적 검증을 더한 방식이다 |
 | ① 화면의 변경 반영 | **고친다** | §2 |
-| ② AI 출구 | **고친다** (배포 전 필수, `docs/architecture.md`의 §36) | §3 |
+| ② AI 출구 | **고쳤다** (배포 전 필수, `docs/assistant.md` §12) | §3 |
 | ③ 서버 이벤트 루프 | **재 보고 결정한다** | §4 |
 
 ## 2. 화면의 변경 반영
@@ -42,12 +42,12 @@ React는 같은 task 안의 상태 변경만 자동으로 묶는다(React 18 aut
 
 **As-Is.** 1차 방어는 이미 구조로 되어 있다. `server/agent/session.ts`가 `tools: []`(Read·Bash 없음)와 `settingSources: []`로 설정하고, 모든 도구 결과는 `server/agent/tools.ts`의 `result()` 한 함수를 거쳐 텍스트 JSON으로 나간다. 없는 것은 세 가지다. 도구마다 나가도 되는 필드가 정해져 있지 않고, 무엇이 나갔는지 기록하지 않고, 프롬프트 쪽 경로를 기록하지 않는다.
 
-**To-Be.**
-1. `result()`에 들어가는 값을 도구마다 출력 스키마(zod)로 검사한다. 허용 목록에 있는 필드만 나간다.
-2. 기록한다. `result()`에서 도구 이름, 크기, 해시를 남기고, `UserPromptSubmit` hook에서 프롬프트의 크기와 해시를 남긴다.
-3. `tools: []`와 `settingSources: []`를 테스트로 고정한다. 이 설정이 깨지면 계약이 깨진다.
-4. 이미지나 경로 패턴을 찾아내는 내용 필터는 보조로만 둔다. 넣는다면 마지막에 넣는다.
-5. 로컬 모델은 붙일 때 같은 `result()`와 같은 기록을 쓰게 한다. 미리 추상화하지 않는다.
+**To-Be (완료, 2026-12-03).** 구현은 `docs/assistant.md` §12에 적었다. 계획과 달라진 점은 세 가지다.
+1. 출력 스키마(`OUTPUTS`)로 도구마다 허용 목록을 둔다. 계획대로다.
+2. 메시지 기록은 `UserPromptSubmit` hook이 아니라 `host.send()`에서 한다. 번역가의 말은 그 한 곳으로만 들어가고, 그곳은 우리 코드다.
+3. 계획에 없던 구멍을 하나 막았다. 뜻하지 않은 실패의 메시지(경로가 들어 있을 수 있다)가 그대로 Claude에게 가던 것이다. 이제는 늘 같은 문구만 가고, 내용은 로그로만 간다.
+
+`tools: []`와 `settingSources: []`는 이미 테스트로 고정되어 있었다(`session.test.ts`). 거기에 커넥터·메모리·스킬 설정과 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`를 더했다. 내용 필터는 넣지 않았다.
 
 **근거.**
 - OWASP Top 10 for LLM 2025, LLM02 Sensitive Information Disclosure([Barracuda 해설](https://blog.barracuda.com/2024/11/20/owasp-top-10-risks-large-language-models-2025-updates), [Check Point 해설](https://www.checkpoint.com/cyber-hub/what-is-llm-security/sensitive-information-disclosure)): 입력과 출력을 모두 거르고, 민감한 데이터는 모델에 닿기 전에 막는다. 원천에서 막는 것이 먼저다. OWASP 원문은 직접 확인하지 않았고, 위는 2차 자료다.

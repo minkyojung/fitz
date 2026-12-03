@@ -317,7 +317,7 @@ export function makeWrite(library: AgentLibrary, name: string, input: unknown, t
 
 // --- what may leave: every answer a tool gives Claude is checked against its own shape here, just before it goes. Only
 // these fields, and only text and numbers in them: no page image, no path, nothing of where a paragraph is on the scan.
-// An answer with anything else is not sent (docs/assistant.md, the AI's way out).
+// An answer with anything else is not sent (docs/assistant.md §12).
 
 const WRITTEN_TRANSLATION = z.strictObject({ id: z.int(), status: z.enum(SEGMENT_STATUSES), version: z.int(), targetText: z.string().nullable() })
 const NOTE_ID = z.strictObject({ id: z.int() })

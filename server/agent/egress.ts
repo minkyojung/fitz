@@ -1,6 +1,6 @@
 // What left for the model: a line for each message the translator sent and each answer a fitz tool gave Claude —
 // when, in which conversation, how many bytes, and their SHA-256. Not the words: those are in Claude Code's own file of
-// the conversation, on this machine, and the hash says which of them went (docs/assistant.md, the AI's way out).
+// the conversation, on this machine, and the hash says which of them went (docs/assistant.md §12).
 import { createHash } from "node:crypto"
 import { appendFileSync, mkdirSync } from "node:fs"
 import { dirname } from "node:path"
