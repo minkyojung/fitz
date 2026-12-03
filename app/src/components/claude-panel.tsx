@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Textarea } from "@/components/ui/textarea"
 import { request } from "@/data/api"
 import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
+import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
 import { cn } from "@/lib/utils"
 
@@ -21,6 +22,21 @@ import { cn } from "@/lib/utils"
 const toolLabel = (name: string) => name.replace(/^mcp__fitz__/, "")
 
 const NO_CHANGES: AgentChange[] = []
+/** Claude Code's errors of a sign-in: the panel asks after it again. */
+const SIGN_IN_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed"])
+/** What a turn that ended on Claude Code's own error says (its codes as the SDK names them), in the translator's terms:
+ *  what happened, and what to do. One not named here says its code. */
+const ERRORS: Record<string, string> = {
+  authentication_failed: "Claude is not signed in: nothing was sent to it.",
+  oauth_org_not_allowed: "Claude's account may not be used here: sign in with another.",
+  billing_error: "Claude's account has a billing problem: see claude.ai.",
+  account_on_hold: "Claude's account is on hold: see claude.ai.",
+  verification_required: "Claude's account needs verifying: see claude.ai.",
+  rate_limit: "Claude's usage limit is reached: try again later.",
+  overloaded: "Claude is overloaded just now: try again in a moment.",
+  server_error: "Claude had a problem on its side: try again.",
+  max_output_tokens: "Claude's answer was too long and was cut short.",
+}
 
 /** What Claude asks to do with each tool that writes. */
 const ASKS: Record<Ask["tool"], string> = { set_translation: "Write the translation of", edit_translation: "Change words in the translation of" }
@@ -67,7 +83,7 @@ function ConversationItem({ item, undone }: { item: Item; /** A write whose chan
       return item.reason === "stopped" ? (
         <div data-item="turn" className="text-xs text-muted-foreground">Stopped</div>
       ) : item.isError ? (
-        <div data-item="turn" role="alert" className="text-xs text-destructive">The turn ended with an error ({item.reason})</div>
+        <div data-item="turn" role="alert" className="text-xs text-destructive">{ERRORS[item.reason] ?? `The turn ended with an error (${item.reason})`}</div>
       ) : null
   }
 }
@@ -135,10 +151,14 @@ export function ClaudePanel({ changes }: {
 /** One conversation: what was said, what Claude is doing, and a place to write. */
 function Thread({ convId, changes }: { convId: string; changes: number }) {
   const { conversation, asks, error, working, send, stop, answer } = useClaude(convId)
+  const items = conversation?.items ?? []
+  // asked after as the panel opens, and again after each turn that ended for want of a sign-in
+  const { auth, signIn, opened } = useClaudeAuth(items.filter((item) => item.type === "turn" && SIGN_IN_ERRORS.has(item.reason)).length)
+  // signed out, nothing is sent: what is sent then is refused, and the refusal kept in the conversation's file for good
+  const signedOut = auth?.loggedIn === false
   const [draft, setDraft] = useState("")
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const items = conversation?.items ?? []
   const liveText = conversation?.live?.kind === "text" ? conversation.live.text : null
 
   // Claude's writes in this conversation, and which of their changes still stand in the book
@@ -182,7 +202,7 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
 
   const submit = () => {
     const text = draft.trim()
-    if (!text) return
+    if (!text || signedOut) return
     send(text)
     setDraft("")
   }
@@ -212,9 +232,21 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
         {error && <div role="alert" className="text-xs text-destructive">{error}</div>}
         <div ref={end} />
       </div>
+      {signedOut && (
+        <div data-sign-in role="status" className="flex shrink-0 items-center gap-3 border-t bg-muted/50 px-3 py-2.5 text-xs">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="font-medium">Claude is not signed in</span>
+            <span className="text-muted-foreground">
+              {opened ? "Sign in in the Terminal window that opened, then come back here." : "Sign in to Claude Code with your Claude account to talk with Claude."}
+            </span>
+          </div>
+          <Button size="xs" className="shrink-0" onClick={() => void signIn()}>Sign in</Button>
+        </div>
+      )}
       <div className="flex shrink-0 items-end gap-2 border-t p-3">
         <Textarea
           ref={input}
+          disabled={signedOut}
           aria-label="Message Claude"
           placeholder="Message Claude"
           rows={2}
@@ -233,11 +265,12 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
             <HugeiconsIcon icon={StopIcon} strokeWidth={2} />
           </Button>
         ) : (
-          <Button size="icon" aria-label="Send" disabled={!draft.trim()} onClick={submit}>
+          <Button size="icon" aria-label="Send" disabled={!draft.trim() || signedOut} onClick={submit}>
             <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} />
           </Button>
         )}
       </div>
+      {auth?.method === "apiKey" && <p data-api-key className="shrink-0 px-3 pb-2 text-[11px] text-muted-foreground">Claude is used with an API key here: billed by use.</p>}
     </>
   )
 }

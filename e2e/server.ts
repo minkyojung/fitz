@@ -22,6 +22,8 @@ interface WorkerFixtures {
   /** Serve the small invented book the recordings of writes were made on (server/agent/fixture-book.ts), not the copy
    *  of the real one: a recorded write names its paragraphs and their versions. */
   inventedBook: boolean
+  /** With a recording: whether Claude Code is taken to be signed in; Sign in makes it so (nothing is opened). */
+  claudeSignedIn: boolean
   /** The server's address, and the address the shell would open: it carries the token once. */
   server: { origin: string; door: string; sql: DatabaseSync }
   door: string
@@ -38,7 +40,8 @@ interface TestFixtures {
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   recording: [undefined, { option: true, scope: "worker" }],
   inventedBook: [false, { option: true, scope: "worker" }],
-  server: [async ({ recording, inventedBook }, use) => {
+  claudeSignedIn: [true, { option: true, scope: "worker" }],
+  server: [async ({ recording, inventedBook, claudeSignedIn }, use) => {
     if (!existsSync(join(CLIENT, "index.html"))) throw new Error(`no built page at ${CLIENT} — build it with: pnpm --dir app build`)
     // a copy of its own, as the prototype left it: the server migrates it before serving, as it will a real book
     const dir = mkdtempSync(join(tmpdir(), "fitz-e2e-"))
@@ -47,7 +50,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     const port = await new Promise<number>((done, fail) => {
       child.once("message", (m: { ready: { port: number } }) => done(m.ready.port))
       child.once("exit", (code) => fail(new Error(`the server ended with ${code} before it was ready`)))
-      child.send({ start: { port: 0, token: TOKEN, dbPath: book.path, backupDir: book.backupDir, pagesDir: PAGES, agentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions"), settingsPath: join(dir, "settings.json"), clientDir: CLIENT, ...(recording ? { claudeRecording: recording } : {}) } })
+      child.send({ start: { port: 0, token: TOKEN, dbPath: book.path, backupDir: book.backupDir, pagesDir: PAGES, agentDir: join(dir, "agent"), sessionsDir: join(dir, "sessions"), settingsPath: join(dir, "settings.json"), clientDir: CLIENT, ...(recording ? { claudeRecording: recording, claudeSignedIn } : {}) } })
     })
     const origin = `http://127.0.0.1:${port}`
     const sql = new DatabaseSync(book.path, { readOnly: true })

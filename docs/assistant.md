@@ -179,7 +179,7 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 번역자가 답을 쓰는 중에 멈추면 불리지 않는다 | 멈춘 턴에는 판정이 없다 | ✅ (6번에서 잼). hook이 도는 중에 멈추는 경우는 재지 않았다: 검사가 동기 함수라 겹칠 수 없다 |
 | 쓰기 알림(`wrote`)은 도구 호출 안에서 불리므로 hook보다 먼저다 | 스트림을 기다리지 않는다 | ✅ (6번에서 잼) |
 | 되돌려 받은 Claude(Haiku)가 `edit_translation`으로 그 낱말만 고친다. 번역자가 정해 준 표현이면 고치지 않고 이유를 말한다 | 다시 쓰지 않았으면 또 되돌려 보내지 않는다 | ✅ (6번에서 잼) 장면 `check`, `leave` |
-| 로그인이 없으면 `assistant.error: "authentication_failed"` | 화면에 로그인 안내 | ✅ (5번에서 잼) 글은 "Not logged in · Please run /login", `result`는 `api_error`. **안내 화면은 아직 없다**: 지금은 턴이 오류로 끝났다고만 보인다 |
+| 로그인이 없으면 `assistant.error: "authentication_failed"` | 화면에 로그인 안내 | ✅ (5번에서 잼) 글은 "Not logged in · Please run /login", `result`는 `api_error`. 안내 화면은 2026-12-03에 생겼다: 패널이 `claude auth status`로 묻고(두 값만 읽음), 로그아웃이면 카드와 Sign in(터미널에서 Claude Code 자신의 `auth login`)을 보이고 보내기를 막는다. `<synthetic>` 글은 Claude의 말로 접지 않고, 턴의 이유는 오류 코드다(녹화 `nologin`, 비용 0). 인증 오류로 끝난 턴의 프로세스는 바로 끝낸다 |
 
 - 녹화는 일곱이다: `talk`(두 턴, 읽기 도구), `stop`(멈춤), `write`(두 턴, 턴마다 쓰기 하나를 허락), `refuse`(쓰기를 거절), `edit`(구절 바꾸기를 허락), `check`(되돌려 받고 고침), `leave`(되돌려 받았지만 번역자의 말이라 둠).
 - 가짜 세션(`stub-session.ts`)은 녹화 속 쓰기를 Claude Code처럼 묻고, 허락되면 실제로 쓴다. 턴의 끝에서는 Claude Code가 물은 자리에서 `stop`을 부르고, 녹화와 다른 답이면 오류다. 그래서 쓰기 녹화를 재생하는 테스트는 녹화할 때와 같은 지어낸 책으로 한다(브라우저 테스트의 `inventedBook`).
