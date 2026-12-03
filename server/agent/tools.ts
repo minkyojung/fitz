@@ -303,6 +303,8 @@ export function previewWrite(book: BookReader, name: string, input: unknown): Wr
  *  waits on what Claude Code streams. */
 export interface AgentLibrary extends Library {
   wrote?: (segmentId: number, before: string, version: number) => void
+  /** Hears each answer a tool gives Claude, exactly as it goes, before it goes; throws when it cannot keep it. */
+  sent?: (tool: string, toolUseId: string, text: string) => void
 }
 
 /** Make Claude's write, as it was shown. */
@@ -354,15 +356,26 @@ const failed = (e: unknown) => ({ content: [{ type: "text" as const, text: e ins
 /** Said to Claude when a tool fails in a way fitz did not mean. What failed may name a file or a folder, and what is
  *  thrown out of a tool reaches the model as it is: so only the log hears it. */
 const UNEXPECTED = "fitz could not answer this. The translator can see why in the app's log."
-const answer = (name: ToolName, make: () => Record<string, unknown>) => async () => {
+const answer = (library: AgentLibrary, name: ToolName, make: () => Record<string, unknown>) => async (extra: unknown) => {
+  let said
   try {
-    return result(name, make())
+    said = result(name, make())
   } catch (e) {
     // a RequestError is fitz's own word to Claude: what was wrong with what it asked
-    if (e instanceof RequestError) return failed(e)
-    console.error("a fitz tool failed:", e)
+    if (e instanceof RequestError) said = failed(e)
+    else {
+      console.error("a fitz tool failed:", e)
+      said = failed(new Error(UNEXPECTED))
+    }
+  }
+  // what is not kept does not go: in its place, only the words above, which are the same every time
+  try {
+    library.sent?.(name, toolUseIdOf(extra), said.content[0]!.text)
+  } catch (e) {
+    console.error(`what ${name} said could not be kept, and was not sent:`, e)
     return failed(new Error(UNEXPECTED))
   }
+  return said
 }
 // read tools never change anything; alwaysLoad keeps them in the prompt, so Claude does not have to look them up first
 const READ_ONLY = { annotations: { readOnlyHint: true }, alwaysLoad: true }
@@ -384,7 +397,7 @@ export function fitzServer(library: AgentLibrary) {
 export function fitzTools(library: AgentLibrary) {
   const { book } = library
   return [
-    tool("book", "The book being translated: its title and author, and its chapters in order with how many paragraphs each has and how many are translated.", {}, answer("book", () => bookOverview(book)), READ_ONLY),
+    tool("book", "The book being translated: its title and author, and its chapters in order with how many paragraphs each has and how many are translated.", {}, (_args, extra) => answer(library, "book", () => bookOverview(book))(extra), READ_ONLY),
     tool(
       "read",
       "Read paragraphs: the English source, the Korean translation so far (empty if none), its status, and its version. " +
@@ -396,7 +409,7 @@ export function fitzTools(library: AgentLibrary) {
         around: z.number().int().min(1).max(10).optional().describe("With exactly one id: paragraphs on each side to include"),
         from: z.number().int().min(0).optional().describe("With chapterId: start at this paragraph idx (as given in `next`)"),
       },
-      (args) => answer("read", () => readParagraphs(book, args))(),
+      (args, extra) => answer(library, "read", () => readParagraphs(book, args))(extra),
       READ_ONLY,
     ),
     tool(
@@ -404,7 +417,7 @@ export function fitzTools(library: AgentLibrary) {
       "The book's glossary: each English term with its agreed Korean form (`translation`), the other accepted forms (`aliases`), and its kind. " +
         "Write a term in its agreed form; an empty translation means the form is not decided yet.",
       {},
-      answer("glossary", () => glossaryEntries(book)),
+      (_args, extra) => answer(library, "glossary", () => glossaryEntries(book))(extra),
       READ_ONLY,
     ),
     tool(
@@ -415,7 +428,7 @@ export function fitzTools(library: AgentLibrary) {
         query: z.string().min(1).max(500).describe("The exact text to find"),
         side: z.enum(["source", "target"]).optional().describe("source (the default): the English; target: the translation so far"),
       },
-      (args) => answer("search", () => searchBook(book, args))(),
+      (args, extra) => answer(library, "search", () => searchBook(book, args))(extra),
       READ_ONLY,
     ),
     tool(
@@ -424,7 +437,7 @@ export function fitzTools(library: AgentLibrary) {
         "It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
         "if the paragraph changed since, nothing is written and you must read it again.",
       SET_TRANSLATION,
-      (args, extra) => answer("set_translation", () => makeWrite(library, "set_translation", args, toolUseIdOf(extra)))(),
+      (args, extra) => answer(library, "set_translation", () => makeWrite(library, "set_translation", args, toolUseIdOf(extra)))(extra),
       WRITES,
     ),
     tool(
@@ -433,7 +446,7 @@ export function fitzTools(library: AgentLibrary) {
         "The translator is shown the change and decides whether it is made. It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
         "if the paragraph changed since, nothing is written and you must read it again. For a first translation, or to change most of one, use set_translation.",
       EDIT_TRANSLATION,
-      (args, extra) => answer("edit_translation", () => makeWrite(library, "edit_translation", args, toolUseIdOf(extra)))(),
+      (args, extra) => answer(library, "edit_translation", () => makeWrite(library, "edit_translation", args, toolUseIdOf(extra)))(extra),
       WRITES,
     ),
     tool(
@@ -442,7 +455,7 @@ export function fitzTools(library: AgentLibrary) {
         "The translator is shown the change and decides whether it is made. Give `expectTranslation`, the agreed form as glossary gave it (\"\" when not decided), or null for a new term; " +
         "if the glossary changed since, nothing is set and you must read it again.",
       SET_GLOSSARY_TERM,
-      (args, extra) => answer("set_glossary_term", () => makeWrite(library, "set_glossary_term", args, toolUseIdOf(extra)))(),
+      (args, extra) => answer(library, "set_glossary_term", () => makeWrite(library, "set_glossary_term", args, toolUseIdOf(extra)))(extra),
       WRITES,
     ),
     tool(
@@ -450,7 +463,7 @@ export function fitzTools(library: AgentLibrary) {
       "Add a translator's note at some words of a paragraph's Korean translation. `quote` is the exact words it is on, found once in the translation, within one block. " +
         "The translator is shown the note and decides whether it is made. Give `expectVersion`, the paragraph's `version` as read gave it; if the paragraph changed since, nothing is made and you must read it again.",
       ADD_TRANSLATOR_NOTE,
-      (args, extra) => answer("add_translator_note", () => makeWrite(library, "add_translator_note", args, toolUseIdOf(extra)))(),
+      (args, extra) => answer(library, "add_translator_note", () => makeWrite(library, "add_translator_note", args, toolUseIdOf(extra)))(extra),
       WRITES,
     ),
     tool(
@@ -458,7 +471,7 @@ export function fitzTools(library: AgentLibrary) {
       "Write a note's text: an author's note's Korean translation (read gives the note in English as `source`), or a translator's note as it becomes. " +
         "The translator is shown the change and decides whether it is made. Give `expectBody`, its text as read gave it (`body`), null for none; if it changed since, nothing is written and you must read it again.",
       SET_NOTE,
-      (args, extra) => answer("set_note", () => makeWrite(library, "set_note", args, toolUseIdOf(extra)))(),
+      (args, extra) => answer(library, "set_note", () => makeWrite(library, "set_note", args, toolUseIdOf(extra)))(extra),
       WRITES,
     ),
   ]

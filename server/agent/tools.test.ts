@@ -397,6 +397,26 @@ describe("what Claude writes to the book", () => {
     }
   })
 
+  test("each answer a tool gives Claude is heard before it goes, exactly as it goes; what cannot be kept does not go", async (t) => {
+    const { book, writer } = await library()
+    const heard: [string, string, string][] = []
+    const extra = { _meta: { "claudecode/toolUseId": "toolu_kept" } }
+    const call = async (sent: (tool: string, id: string, text: string) => void, name: string, args: object) =>
+      fitzTools({ book, writer, sent }).find((tool) => tool.name === name)!.handler(args as never, extra)
+    const keep = (tool: string, id: string, text: string) => { heard.push([tool, id, text]) }
+    // an answer, and a refusal: both go, and both are heard
+    const answered = await call(keep, "glossary", {})
+    const refused = await call(keep, "read", { ids: [999] })
+    assert.equal(refused.isError, true)
+    const textOf = (said: typeof answered) => (said.content[0] as { text: string }).text
+    assert.deepEqual(heard, [["glossary", "toolu_kept", textOf(answered)], ["read", "toolu_kept", textOf(refused)]])
+    // a record that cannot be kept: the answer does not go, only words that are the same every time
+    t.mock.method(console, "error", () => {})
+    const unkept = await call(() => { throw new Error("disk full") }, "glossary", {})
+    assert.equal(unkept.isError, true)
+    assert.ok(!JSON.stringify(unkept).includes("entries"))
+  })
+
   test("a failure fitz did not mean is not said to Claude: what failed may name a file, so only the log hears it", async (t) => {
     const { book, writer } = await library()
     const where = "/Users/someone/.fitz/book/book.db"

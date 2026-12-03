@@ -112,12 +112,14 @@ export interface SessionConfig {
   /** Told of each of Claude's writes once it is made: the paragraph, the translation it had before ("" for none), and
    *  the version it has now. */
   wrote?: (segmentId: number, before: string, version: number) => void
+  /** Hears each answer a fitz tool gives Claude, exactly as it goes, before it goes (egress.ts). */
+  sent?: (tool: string, toolUseId: string, text: string) => void
   /** Asked when Claude would end its turn: what to send back to it, the same turn going on, or null to let it end. The
    *  signal is aborted when the turn is stopped meanwhile. */
   stop?: (signal: AbortSignal) => string | null
 }
 
-export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, stop }: SessionConfig): Options {
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, sent, stop }: SessionConfig): Options {
   return {
     pathToClaudeCodeExecutable: claudeBinary(),
     cwd,
@@ -133,7 +135,7 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     skills: [],
     settings: { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true },
     tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened
-    mcpServers: { fitz: fitzServer({ book, writer, wrote }) },
+    mcpServers: { fitz: fitzServer({ book, writer, wrote, sent }) },
     allowedTools: READ_TOOLS, // reading never asks
     permissionMode: "default", // not bypass: anything that is not a read is asked about
     canUseTool: async (toolName, input, options) => (ask ? ask(toolName, input, options) : { behavior: "deny", message: `${toolName} is not available in this conversation.` }),

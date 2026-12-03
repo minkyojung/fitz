@@ -14,6 +14,7 @@ import { WRITE_TOOLS, type Ask } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
+import type { Sent } from "./egress.ts"
 import { createAgentHost, type HostEvent } from "./host.ts"
 import { FIXTURE_PARAGRAPHS } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
@@ -50,7 +51,7 @@ describe("the host of the conversations", () => {
     sql?.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const make = (name = "talk", { idleMs, closingMs = 0 }: { idleMs?: number; closingMs?: number } = {}) => {
+  const make = (name = "talk", { idleMs, closingMs = 0, egress }: { idleMs?: number; closingMs?: number; egress?: (sent: Sent) => void } = {}) => {
     const sessions = stubSessions(name)
     const store = stubStore(name)
     // ending takes a while, as Claude Code's does (0.4–0.5 s): it writes its file on its way out
@@ -58,7 +59,7 @@ describe("the host of the conversations", () => {
       const session = sessions.open(config)
       return closingMs ? { ...session, close: async () => { await new Promise((r) => setTimeout(r, closingMs)); await session.close() } } : session
     }
-    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }) })
+    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }), ...(egress && { egress }) })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
     return { host, sessions, store, heard }
@@ -95,6 +96,25 @@ describe("the host of the conversations", () => {
     assert.equal((await host.open("conv-2"))?.working, false)
     await host.close()
     assert.equal(sessions.opened[0]!.closed, true)
+  })
+
+  test("what the translator says is recorded before it goes to Claude Code; what cannot be recorded does not go", async () => {
+    const kept: Sent[] = []
+    const { host, sessions } = make("talk", { egress: (sent) => { kept.push(sent) } })
+    await host.start("conv-egress")
+    await host.send("conv-egress", "이 책의 첫 장을 읽어 줘.")
+    await settle()
+    assert.deepEqual(kept, [{ convId: "conv-egress", kind: "message", text: "이 책의 첫 장을 읽어 줘." }])
+    // and every session is told where its tools' answers are recorded
+    sessions.opened[0]!.config.sent!("read", "toolu_1", "{}")
+    assert.deepEqual(kept.at(-1), { convId: "conv-egress", kind: "tool", tool: "read", toolUseId: "toolu_1", text: "{}" })
+    await host.close()
+
+    const broken = make("talk", { egress: () => { throw new Error("disk full") } })
+    await broken.host.start("conv-unkept")
+    await assert.rejects(broken.host.send("conv-unkept", "보내지 않을 말"), /disk full/)
+    assert.deepEqual(broken.sessions.opened.map((s) => s.sent), [[]])
+    await broken.host.close()
   })
 
   test("the conversation's session id and each turn's end are kept in the book's records", async () => {
