@@ -38,3 +38,4 @@ pnpm run server       # 서버만 띄운다. 출력된 주소를 브라우저로
 - `docs/assistant.md` — 번역 조수(Claude): 원칙, 구조, SDK 설정, 순서
 - `docs/architecture.md` — 방향과 근거
 - `docs/structure-review.md` — 지금 구조의 점검: As-Is, To-Be, 근거, 순서
+- `docs/testing.md` — 테스트 원칙: 개발 중엔 관련된 것만, PR 전에 전체
