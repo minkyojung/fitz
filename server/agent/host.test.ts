@@ -405,7 +405,7 @@ describe("the writes Claude asks to make", () => {
     rmSync(dir, { recursive: true, force: true })
   })
   /** A host on a fixture book of its own, as the recording found it: ¶3 to ¶5 are not translated. */
-  const make = async (name: "write" | "refuse" | "edit" | "term", { idleMs }: { idleMs?: number } = {}) => {
+  const make = async (name: "write" | "refuse" | "edit" | "term" | "note", { idleMs }: { idleMs?: number } = {}) => {
     const path = await fixtureBook(join(dir, `book-${n++}.db`))
     const book = openBook(path)
     const writer = openWriter(path)
@@ -422,7 +422,9 @@ describe("the writes Claude asks to make", () => {
     const asks = () => heard.flatMap((e) => (e.type === "ask" ? [e.ask] : []))
     const tools = async (convId: string) => (await host.open(convId))!.state.items.flatMap((i) => (i.type === "tool" && WRITE_TOOLS.includes(i.name) ? [i] : []))
     const glossary = (term: string) => ({ ...sql.prepare("SELECT translation, aliases, kind FROM glossary WHERE term = ?").get(term) })
-    return { host, writer, sessions, heard, target, ops, asks, tools, glossary }
+    const note = (id: number) => ({ ...sql.prepare("SELECT segment_id, kind, tgt_exact, body_target FROM note WHERE id = ?").get(id) })
+    const notesOf = (segmentId: number) => sql.prepare("SELECT id, kind, tgt_exact, body_target FROM note WHERE segment_id = ? ORDER BY id").all(segmentId).map((r) => ({ ...r }))
+    return { host, writer, sessions, heard, target, ops, asks, tools, glossary, note, notesOf }
   }
 
   test("a write waits for the translator: what it would do is shown, nothing is written, and Claude Code hears nothing until the answer", async () => {
@@ -507,6 +509,26 @@ describe("the writes Claude asks to make", () => {
     await settle()
     assert.equal(glossary("inspector").translation, "감독관")
     assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[]" }])
+    await host.close()
+  })
+
+  test("notes Claude would write wait for the translator one by one, each shown as it would be; allowed, each is made as Claude's", async () => {
+    const { host, ops, asks, note, notesOf } = await make("note")
+    await host.start("n")
+    await host.send("n", "¶2의 저자 주를 옮기고, '등불'에 역주를 달아 줘.")
+    await settle()
+    const [translate] = asks()
+    assert.deepEqual(translate!.preview, { kind: "note", segmentId: 2, noteId: 1, noteKind: "author", quote: null, source: "The quay's lamps were lit by gas until 1912.", before: null, after: "부두의 등불은 1912년까지 가스등으로 켜졌다." })
+    host.answer("n", translate!.toolUseId, "allow")
+    await settle()
+    assert.equal(note(1).body_target, "부두의 등불은 1912년까지 가스등으로 켜졌다.")
+    const add = asks()[1]!
+    assert.deepEqual(add.preview, { kind: "note", segmentId: 2, noteId: null, noteKind: "translator", quote: "등불", source: null, before: null, after: "이 시절 부두의 등불은 가스등이었다." })
+    assert.equal(notesOf(2).length, 1, "nothing added before the answer")
+    host.answer("n", add.toolUseId, "allow")
+    await settle()
+    assert.deepEqual(notesOf(2).at(-1), { id: notesOf(2).at(-1)!.id, kind: "translator", tgt_exact: "등불", body_target: "이 시절 부두의 등불은 가스등이었다." })
+    assert.deepEqual(ops().map((o) => o.tool_use_id), [translate!.toolUseId, add.toolUseId])
     await host.close()
   })
 

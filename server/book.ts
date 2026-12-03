@@ -139,6 +139,7 @@ export function openBook(path: string) {
     const sourceTexts = db.prepare("SELECT s.id, s.chapter_id, s.source_text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY c.idx, s.idx")
     const notes = (where: string) => db.prepare(`SELECT n.* FROM note n JOIN segment s ON s.id = n.segment_id JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND ${where} ORDER BY c.idx, s.idx, n.src_start IS NULL, n.src_start, n.id`)
     const chapterNotes = notes("c.id = ?")
+    const oneNote = notes("n.id = ?")
     const unlinkedNotes = notes("n.kind = 'author' AND n.anchored = 0")
     const noteRows = db.prepare("SELECT id, kind, tgt_exact AS quote FROM note WHERE segment_id = ? AND tgt_exact <> '' ORDER BY id")
     const glossary = () => glossaryRows.all(bookId).map((r) => checked(GlossaryTerm, `glossary entry ${String(r.term)}`, () => ({ ...r, aliases: r.aliases ?? "" })))
@@ -207,6 +208,12 @@ export function openBook(path: string) {
       },
 
       /** A chapter's notes, in the order of the text. */
+      /** A note of the book, by its id; null when there is none. */
+      getNote(id: number): Note | null {
+        const row = oneNote.get(bookId, id)
+        return row ? toNote(row) : null
+      },
+
       listNotes(chapterId: number): Note[] {
         if (!chapterExists.get(chapterId, bookId)) throw new RequestError(404, `chapter ${chapterId} not found`)
         return chapterNotes.all(bookId, chapterId).map(toNote)

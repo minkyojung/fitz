@@ -14,8 +14,12 @@ export const FIXTURE_PARAGRAPHS: { kind: string; source: string; target?: string
   { kind: "paragraph", source: "When the inspector finally came, he asked to see the books. She handed him the ledger without a word and went back to the scales." },
 ]
 
-/** The fixture book at `path`, migrated like any book: one chapter, five paragraphs, the first two translated, and a
- *  glossary of one term (in ¶5) whose agreed form is not the one a translator would think of first. */
+/** The author's one note, on ¶2's "lamps": not placed in the translation, nor translated. */
+export const FIXTURE_NOTE = { id: 1, segmentId: 2, words: "lamps", body: "The quay's lamps were lit by gas until 1912." }
+
+/** The fixture book at `path`, migrated like any book: one chapter, five paragraphs, the first two translated, a
+ *  glossary of one term (in ¶5) whose agreed form is not the one a translator would think of first, and an author's
+ *  note on ¶2. */
 export const fixtureBook = (path: string) =>
   newBook(path, (db: DatabaseSync) => {
     db.exec("UPDATE book SET title = 'The Ledger', author = 'A. Writer'")
@@ -23,4 +27,9 @@ export const fixtureBook = (path: string) =>
     db.exec("INSERT INTO glossary(book_id, term, translation, kind) VALUES (1, 'inspector', '감찰관', 'other')")
     const insert = db.prepare("INSERT INTO segment(id, chapter_id, idx, kind, page_start, page_end, source_doc, source_text, ocr_text, target_doc, target_text, status) VALUES (?, 1, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)")
     FIXTURE_PARAGRAPHS.forEach((p, i) => insert.run(i + 1, i, p.kind, paragraph(p.source), p.source, p.source, p.target ? paragraph(p.target) : null, p.target ?? null, p.target ? "draft" : "untranslated"))
+    const { id, segmentId, words, body } = FIXTURE_NOTE
+    const source = FIXTURE_PARAGRAPHS[segmentId - 1]!.source
+    const at = source.indexOf(words)
+    db.prepare("INSERT INTO note(id, segment_id, kind, src_exact, src_prefix, src_suffix, src_start, src_end, body_source, anchored, created_at) VALUES (?, ?, 'author', ?, ?, ?, ?, ?, ?, 1, '2026-01-01 00:00:00')")
+      .run(id, segmentId, words, source.slice(Math.max(0, at - 32), at), source.slice(at + words.length, at + words.length + 32), at, at + words.length, body)
   })

@@ -52,16 +52,23 @@ export function readParagraphs(book: BookReader, { ids, chapterId, around, from 
       rows = book.listSegments(centre.chapterId).filter((s) => Math.abs(s.idx - centre.idx) <= around)
     }
   }
+  // their notes, where they have some: an author's in English with its translation, a translator's; and where each is
+  // placed in the translation
+  const notes = new Map<number, { id: number; kind: string; source: string | null; body: string | null; placedAt: string | null }[]>()
+  for (const chapter of new Set(rows.map((s) => s.chapterId)))
+    for (const n of book.listNotes(chapter))
+      notes.set(n.segmentId, [...(notes.get(n.segmentId) ?? []), { id: n.id, kind: n.kind, source: n.kind === "author" ? n.bodySource : null, body: n.body, placedAt: n.targetAnchor?.exact ?? null }])
   const segments = []
   let used = 0
   for (const [i, s] of rows.entries()) {
-    const size = s.sourceText.length + (s.targetText?.length ?? 0)
+    const its = notes.get(s.id) ?? []
+    const size = s.sourceText.length + (s.targetText?.length ?? 0) + its.reduce((n, note) => n + (note.source?.length ?? 0) + (note.body?.length ?? 0), 0)
     if (segments.length && used + size > READ_BUDGET) {
       const rest = rows.slice(i)
       return { segments, next: chapterId !== undefined ? { chapterId, from: rest[0]!.idx } : { ids: rest.map((r) => r.id) } }
     }
     // the text and what a write must know of it; "" for no translation yet
-    segments.push({ id: s.id, chapterId: s.chapterId, idx: s.idx, kind: s.kind, pageStart: s.pageStart, pageEnd: s.pageEnd, status: s.status, version: s.version, sourceText: s.sourceText, targetText: s.targetText ?? "" })
+    segments.push({ id: s.id, chapterId: s.chapterId, idx: s.idx, kind: s.kind, pageStart: s.pageStart, pageEnd: s.pageEnd, status: s.status, version: s.version, sourceText: s.sourceText, targetText: s.targetText ?? "", ...(its.length && { notes: its }) })
     used += size
   }
   return { segments }
@@ -133,6 +140,21 @@ const SET_GLOSSARY_TERM = {
 }
 const SetGlossaryTerm = z.strictObject(SET_GLOSSARY_TERM)
 
+const ADD_TRANSLATOR_NOTE = {
+  id: z.number().int().describe("The paragraph's id"),
+  quote: z.string().min(1).max(500).describe("The exact words of the translation the note is on: found once in it, within one block"),
+  body: z.string().trim().min(1).max(10_000).describe("The note, in Korean"),
+  expectVersion: z.number().int().describe("The paragraph's `version` as read gave it"),
+}
+const AddTranslatorNote = z.strictObject(ADD_TRANSLATOR_NOTE)
+
+const SET_NOTE = {
+  noteId: z.number().int().describe("The note's id, as read gave it"),
+  body: z.string().trim().min(1).max(10_000).describe("Its text: an author's note's Korean translation, or a translator's note as it becomes"),
+  expectBody: z.string().nullable().describe("Its text as read gave it (`body`), null for none"),
+}
+const SetNote = z.strictObject(SET_NOTE)
+
 /** A write as it would be made, worked out from what Claude sent before the translator is asked: what they are shown,
  *  and the making of it once allowed — as Claude's, under the tool call's id, so that its turn can find it again and
  *  take it back. Every tool that writes gives one; asking, the card and Undo from here know nothing else of it. */
@@ -176,6 +198,46 @@ function translation(current: Segment, targetDoc: Doc): Planned {
 
 /** What each tool would write, from what Claude sent — or the reason it cannot (a RequestError, said to Claude). */
 const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Planned> = {
+  /** A translator's note at words of a paragraph's translation, over the version Claude read: the server places it. */
+  add_translator_note(book, input) {
+    const { id, quote, body, expectVersion } = sent(AddTranslatorNote, "add_translator_note", input)
+    const current = asRead(book, id, expectVersion)
+    if (!current.targetDoc || !current.targetText?.trim()) throw new RequestError(400, `¶${id} has no translation yet to place a note in`)
+    if (/[\r\n]/.test(quote)) throw new RequestError(400, "a note is placed at words within one block of the translation")
+    const text = docText(current.targetDoc)
+    const at = text.indexOf(quote)
+    if (at === -1) throw new RequestError(400, `“${quote}” is not in ¶${id}'s translation`)
+    if (text.indexOf(quote, at + 1) !== -1) throw new RequestError(400, `“${quote}” is in ¶${id}'s translation more than once; quote more of it`)
+    return {
+      preview: { kind: "note", segmentId: id, noteId: null, noteKind: "translator", quote, source: null, before: null, after: body },
+      make({ writer }, toolUseId) {
+        try {
+          return writer.execute("addNote", { segmentId: id, at: { start: at, end: at + quote.length, expectVersion }, body }, { actor: "agent", toolUseId }) as Record<string, unknown>
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? changedSince(id) : e
+        }
+      },
+    }
+  },
+  /** A note's text — an author's translated, a translator's rewritten — over the text Claude read. */
+  set_note(book, input) {
+    const { noteId, body, expectBody } = sent(SetNote, "set_note", input)
+    const note = book.getNote(noteId)
+    if (!note) throw new RequestError(404, `there is no note ${noteId}`)
+    const read = new RequestError(409, `note ${noteId} changed since you read it; read its paragraph again`)
+    if ((note.body ?? null) !== (expectBody || null)) throw read
+    if (body === note.body) throw new RequestError(400, `note ${noteId} is already this text`)
+    return {
+      preview: { kind: "note", segmentId: note.segmentId, noteId, noteKind: note.kind, quote: note.targetAnchor?.exact ?? null, source: note.kind === "author" ? note.bodySource : null, before: note.body, after: body },
+      make({ writer }, toolUseId) {
+        try {
+          return writer.execute("setNote", { id: noteId, body, was: { body: note.body } }, { actor: "agent", toolUseId }) as Record<string, unknown>
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? read : e
+        }
+      },
+    }
+  },
   /** A term's agreed form, and what was named of the rest, over the form Claude read — as the translator could set it. */
   set_glossary_term(book, input) {
     const { term, translation, aliases, kind, expectTranslation } = sent(SetGlossaryTerm, "set_glossary_term", input)
@@ -342,6 +404,22 @@ export function fitzTools(library: AgentLibrary) {
         "if the glossary changed since, nothing is set and you must read it again.",
       SET_GLOSSARY_TERM,
       (args, extra) => answer(() => makeWrite(library, "set_glossary_term", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+    tool(
+      "add_translator_note",
+      "Add a translator's note at some words of a paragraph's Korean translation. `quote` is the exact words it is on, found once in the translation, within one block. " +
+        "The translator is shown the note and decides whether it is made. Give `expectVersion`, the paragraph's `version` as read gave it; if the paragraph changed since, nothing is made and you must read it again.",
+      ADD_TRANSLATOR_NOTE,
+      (args, extra) => answer(() => makeWrite(library, "add_translator_note", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+    tool(
+      "set_note",
+      "Write a note's text: an author's note's Korean translation (read gives the note in English as `source`), or a translator's note as it becomes. " +
+        "The translator is shown the change and decides whether it is made. Give `expectBody`, its text as read gave it (`body`), null for none; if it changed since, nothing is written and you must read it again.",
+      SET_NOTE,
+      (args, extra) => answer(() => makeWrite(library, "set_note", args, toolUseIdOf(extra)))(),
       WRITES,
     ),
   ]

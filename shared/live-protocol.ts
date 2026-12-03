@@ -44,7 +44,7 @@ void _back
 
 /** The tools Claude writes to the book with: every use is put to the translator first. Named here once, for the server
  *  that asks and the page that shows what was written. */
-export const WRITE_TOOL_NAMES = ["set_translation", "edit_translation", "set_glossary_term"] as const
+export const WRITE_TOOL_NAMES = ["set_translation", "edit_translation", "set_glossary_term", "add_translator_note", "set_note"] as const
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number]
 /** The names as Claude Code knows them. */
 export const WRITE_TOOLS: string[] = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
@@ -68,6 +68,20 @@ export const WritePreview = z.discriminatedUnion("kind", [
   }),
   /** A glossary term's forms: as they are (null, for a term not in the glossary) and as they would be. */
   z.strictObject({ kind: z.literal("term"), term: z.string(), before: TermForms.nullable(), after: TermForms }),
+  /** A note's text: a translator's new one (noteId null), or one there — an author's translation, a translator's text. */
+  z.strictObject({
+    kind: z.literal("note"),
+    segmentId: z.int(),
+    noteId: z.int().nullable(),
+    noteKind: z.enum(["author", "translator"]),
+    /** The words of the translation it is placed at; null where it is not placed. */
+    quote: z.string().nullable(),
+    /** An author's note as the book has it, in English. */
+    source: z.string().nullable(),
+    /** Its text as it is (null for none) and as it would be. */
+    before: z.string().nullable(),
+    after: z.string(),
+  }),
 ])
 export type WritePreview = z.infer<typeof WritePreview>
 

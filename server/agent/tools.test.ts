@@ -10,7 +10,7 @@ import { WRITE_TOOL_NAMES } from "../../shared/live-protocol.ts"
 import { RequestError, openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { bookCopy } from "../testing.ts"
-import { fixtureBook } from "./fixture-book.ts"
+import { FIXTURE_NOTE, fixtureBook } from "./fixture-book.ts"
 import { READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, readParagraphs, searchBook } from "./tools.ts"
 
 describe("what Claude reads of the book", () => {
@@ -160,7 +160,9 @@ describe("what Claude reads of the book", () => {
       if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) { keys.add(k); walk(v) }
     }
     walk(everything)
-    assert.deepEqual([...keys].sort(), ["aliases", "author", "chapterId", "chapterTitle", "chapters", "count", "entries", "from", "id", "idx", "kind", "matches", "next", "pageEnd", "pageStart", "paragraphs", "segments", "snippet", "sourceText", "startPage", "status", "targetText", "term", "title", "total", "translated", "translation", "version"])
+    // (a paragraph's notes are text too: an author's in English and its translation, a translator's, and the words of
+    // the translation each is placed at)
+    assert.deepEqual([...keys].sort(), ["aliases", "author", "body", "chapterId", "chapterTitle", "chapters", "count", "entries", "from", "id", "idx", "kind", "matches", "next", "notes", "pageEnd", "pageStart", "paragraphs", "placedAt", "segments", "snippet", "source", "sourceText", "startPage", "status", "targetText", "term", "title", "total", "translated", "translation", "version"])
     // and no value is a path to the scan or the PDF
     const text = JSON.stringify(everything)
     const pdf = String(sql.prepare("SELECT source_pdf FROM book").get()?.source_pdf)
@@ -387,5 +389,46 @@ describe("what Claude writes to the book", () => {
     // changed by the translator between the card and the answer: the write is refused, not made over it
     writer.execute("setGlossaryTerm", { bookId: 1, term: "inspector", translation: "조사관", kind: "other" })
     assert.throws(() => makeWrite({ book, writer }, "set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }, "toolu_9"), refused(409))
+  })
+
+  // ── notes ──
+  const noteRow = (sql: DatabaseSync, id: number) => ({ ...sql.prepare("SELECT id, segment_id, kind, tgt_exact, body_target FROM note WHERE id = ?").get(id) })
+
+  test("read gives a paragraph's notes, where it has some: an author's in English, with its translation; where each is placed", async () => {
+    const { book } = await library()
+    const { segments } = readParagraphs(book, { ids: [1, 2] })
+    assert.equal("notes" in segments[0]!, false, "none, and nothing said of them")
+    assert.deepEqual((segments[1] as { notes?: unknown }).notes, [{ id: FIXTURE_NOTE.id, kind: "author", source: FIXTURE_NOTE.body, body: null, placedAt: null }])
+  })
+
+  test("a translator's note at words of the translation is shown, then made as Claude's — placed at them, under the tool call", async () => {
+    const { book, writer, sql, row, ops } = await library()
+    const input = { id: 2, quote: "등불", body: "가스등이었다.", expectVersion: Number(row(2).version) }
+    assert.deepEqual(previewWrite(book, "add_translator_note", input), { kind: "note", segmentId: 2, noteId: null, noteKind: "translator", quote: "등불", source: null, before: null, after: "가스등이었다." })
+    const made = makeWrite({ book, writer }, "add_translator_note", input, "toolu_n1") as { id: number }
+    assert.deepEqual(noteRow(sql, made.id), { id: made.id, segment_id: 2, kind: "translator", tgt_exact: "등불", body_target: "가스등이었다." })
+    assert.deepEqual(ops().at(-1), { name: "addNote", actor: "agent", tool_use_id: "toolu_n1", segment_ids: "[2]" })
+  })
+
+  test("a translator's note that cannot be placed is refused, saying why", async () => {
+    const { book, row } = await library()
+    const v = (id: number) => Number(row(id).version)
+    assert.throws(() => previewWrite(book, "add_translator_note", { id: 2, quote: "가로등", body: "x", expectVersion: v(2) }), refused(400, /not in ¶2's translation/))
+    assert.throws(() => previewWrite(book, "add_translator_note", { id: 3, quote: "장부", body: "x", expectVersion: v(3) }), refused(400, /no translation/))
+    assert.throws(() => previewWrite(book, "add_translator_note", { id: 2, quote: "등불", body: "x", expectVersion: v(2) - 1 }), refused(409, /changed since/))
+    assert.throws(() => previewWrite(book, "add_translator_note", { id: 2, quote: "등불", body: "  ", expectVersion: v(2) }), refused(400))
+  })
+
+  test("an author's note is translated over its text as Claude read it: shown, then set as Claude's", async () => {
+    const { book, writer, sql, ops } = await library()
+    const input = { noteId: FIXTURE_NOTE.id, body: "부두의 등불은 1912년까지 가스로 켰다.", expectBody: null }
+    assert.deepEqual(previewWrite(book, "set_note", input), { kind: "note", segmentId: 2, noteId: FIXTURE_NOTE.id, noteKind: "author", quote: null, source: FIXTURE_NOTE.body, before: null, after: input.body })
+    makeWrite({ book, writer }, "set_note", input, "toolu_n2")
+    assert.equal(noteRow(sql, FIXTURE_NOTE.id).body_target, input.body)
+    assert.deepEqual(ops().at(-1), { name: "setNote", actor: "agent", tool_use_id: "toolu_n2", segment_ids: "[2]" })
+    // read again it says so; set over what was read before, it is refused
+    assert.throws(() => previewWrite(book, "set_note", { ...input, body: "다른 번역" }), refused(409, /changed since you read it/))
+    assert.throws(() => previewWrite(book, "set_note", { noteId: 99, body: "x", expectBody: null }), refused(404))
+    assert.throws(() => previewWrite(book, "set_note", { noteId: FIXTURE_NOTE.id, body: input.body, expectBody: input.body }), refused(400, /already/))
   })
 })
