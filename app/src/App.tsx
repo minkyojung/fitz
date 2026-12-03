@@ -1,0 +1,197 @@
+import { SidebarRightIcon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { usePanelRef } from "react-resizable-panels"
+import { toast } from "sonner"
+
+import { AppSidebar, type Stage } from "@/components/app-sidebar"
+import { Boundary } from "@/components/boundary"
+import { ChapterView } from "@/components/chapter-view"
+import { ClaudePanel } from "@/components/claude-panel"
+import { GlossaryView } from "@/components/glossary-view"
+import { LoadError } from "@/components/load-error"
+import { ReviewView } from "@/components/review-view"
+import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
+import { Separator } from "@/components/ui/separator"
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
+import { hello, request } from "@/data/api"
+import { useBookUndo } from "@/hooks/use-book-undo"
+import { useLive } from "@/hooks/use-live"
+import { useLoad } from "@/hooks/use-load"
+import { useScrollKeys } from "@/hooks/use-scroll-keys"
+
+const CLAUDE_OPEN = "fitz:claude-open"
+/** How wide Claude's panel is until it is dragged. */
+const CLAUDE_WIDTH = 384
+
+export function App() {
+  // The book changed (a save, an undo): everything on screen is asked for again. The server holds the book; the page
+  // holds only what it was last told.
+  const [changes, setChanges] = useState(0)
+  const bookChanged = useCallback(() => setChanges((n) => n + 1), [])
+  useBookUndo(bookChanged)
+  // another window, or Claude, changed it: the server says so
+  useLive(bookChanged)
+  // hello first: a server of another protocol is asked nothing else
+  const loaded = useLoad("book", async (signal) => {
+    await hello(signal)
+    const [book, chapters, pages, glossary, settings] = await Promise.all([request("getBook", {}, signal), request("listChapters", {}, signal), request("listPages", {}, signal), request("listGlossary", {}, signal), request("getSettings", {}, signal)])
+    return { book, chapters, pages, glossary, settings }
+  }, changes)
+  const [stage, setStage] = useState<Stage>("translate")
+  const [pickedId, setPickedId] = useState<number | null>(null)
+  // the glossary, in place of the chapter
+  const [glossaryOpen, setGlossaryOpen] = useState(false)
+  // the paragraph the chapter is opened at, when it was come to from elsewhere; a new object goes there again
+  const [goTo, setGoTo] = useState<{ segmentId: number } | null>(null)
+  // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
+  const [arrivalPage, setArrivalPage] = useState<number | null>(null)
+  // where the chapter scrolls; the window itself never does
+  const body = useRef<HTMLDivElement>(null)
+  useScrollKeys(body)
+  // the conversation with Claude, beside the book: open or not is the window's own, kept through a reload
+  const [claudeOpen, setClaudeOpen] = useState(() => sessionStorage.getItem(CLAUDE_OPEN) === "1")
+  const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
+  useEffect(() => sessionStorage.setItem(CLAUDE_OPEN, claudeOpen ? "1" : "0"), [claudeOpen])
+  // how wide it was dragged, in pixels: closed and opened again, it is as wide
+  // The server keeps it for the next launch: a browser's own storage is lost with the server's port.
+  const claude = usePanelRef()
+  const [dragged, setDragged] = useState<number | null>(null)
+  // ⌘L from anywhere, an editor included
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "l") return
+      event.preventDefault()
+      toggleClaude()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [toggleClaude])
+
+  if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
+  if (loaded.status === "error") return <div className="flex min-h-svh items-center justify-center p-6"><LoadError what="The book could not be opened" error={loaded.error} retry={loaded.retry} /></div>
+
+  const { book, chapters, pages, glossary, settings } = loaded.data
+  const claudeWidth = dragged ?? settings.claudeWidth ?? CLAUDE_WIDTH
+  const chapter = chapters.find((c) => c.id === pickedId) ?? chapters[0]
+
+  return (
+    <SidebarProvider className="h-svh">
+      <title>{book.title}</title>
+      <Boundary name="sidebar" what="The sidebar could not be shown">
+        <AppSidebar
+          book={book}
+          stage={stage}
+          onStage={(next) => {
+            setStage(next)
+            setGlossaryOpen(false)
+            setGoTo(null)
+          }}
+          chapters={chapters}
+          selectedId={chapter?.id ?? null}
+          onPick={(id) => {
+            setPickedId(id)
+            setArrivalPage(null)
+            setGlossaryOpen(false)
+            setGoTo(null)
+            body.current?.scrollTo({ top: 0 })
+          }}
+          glossary={{ open: glossaryOpen, undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setGlossaryOpen(true) }}
+        />
+      </Boundary>
+      {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
+      <SidebarInset className="min-w-0 overflow-hidden">
+        <ResizablePanelGroup
+          orientation="horizontal"
+          onLayoutChanged={(_, { isUserInteraction }) => {
+            if (!isUserInteraction || !claude.current) return
+            const width = Math.round(claude.current.getSize().inPixels)
+            setDragged(width)
+            request("saveSettings", { claudeWidth: width }).catch((e: unknown) => toast.error("The panel's width was not kept", { description: e instanceof Error ? e.message : String(e) }))
+          }}
+        >
+          <ResizablePanel id="book" minSize="40%" className="flex flex-col">
+            <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
+              {/* One line, whatever the width: the titles are cut short and said in full on hover. The book's title shows
+                  only where the header itself has room — its width is the book panel's, not the window's. */}
+              <div className="flex min-w-0 items-center gap-2 px-4">
+                <SidebarTrigger className="app-no-drag -ml-1 shrink-0" />
+                <Separator orientation="vertical" className="mr-2 shrink-0 data-vertical:h-4 data-vertical:self-auto" />
+                <Breadcrumb className="min-w-0">
+                  <BreadcrumbList className="flex-nowrap">
+                    <BreadcrumbItem className="hidden min-w-0 shrink-[2] truncate @xl:block" title={book.title}>{book.title}</BreadcrumbItem>
+                    {(glossaryOpen || chapter) && (
+                      <>
+                        <BreadcrumbSeparator className="hidden shrink-0 @xl:block" />
+                        <BreadcrumbItem className="min-w-0">
+                          <BreadcrumbPage className="block truncate" title={glossaryOpen ? "Glossary" : chapter!.title}>{glossaryOpen ? "Glossary" : chapter!.title}</BreadcrumbPage>
+                        </BreadcrumbItem>
+                      </>
+                    )}
+                  </BreadcrumbList>
+                </Breadcrumb>
+              </div>
+              {/* the left trigger's mirror image */}
+              <Button variant="ghost" size="icon-sm" className="app-no-drag mr-3 ml-auto shrink-0" aria-label="Claude" title="Claude" aria-pressed={claudeOpen} onClick={toggleClaude}>
+                <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
+              </Button>
+            </header>
+            {/* another place in the book is drawn afresh, past whatever broke where the reader was */}
+            <Boundary key={glossaryOpen ? "glossary" : `${stage}:${chapter?.id}`} name="body" what="This part of the book could not be shown">
+              {glossaryOpen ? (
+                <div key="glossary" ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                  <GlossaryView
+                    terms={glossary}
+                    onChanged={bookChanged}
+                    onGo={({ segmentId, chapterId }) => {
+                      setGlossaryOpen(false)
+                      setStage("translate")
+                      setPickedId(chapterId)
+                      setArrivalPage(null)
+                      setGoTo({ segmentId })
+                    }}
+                  />
+                </div>
+              ) : chapter && stage === "review" ? (
+                <ReviewView
+                  key={chapter.id}
+                  chapter={chapter}
+                  chapters={chapters}
+                  pages={pages}
+                  arrivalPage={arrivalPage}
+                  changes={changes}
+                  onChanged={bookChanged}
+                  onChapter={(id, pageNo) => {
+                    setPickedId(id)
+                    setArrivalPage(pageNo)
+                  }}
+                />
+              ) : chapter ? (
+                <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                  <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} />
+                </div>
+              ) : (
+                <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
+              )}
+            </Boundary>
+          </ResizablePanel>
+          {claudeOpen && (
+            <>
+              {/* its top is where the window is moved by: there too it is dragged, not the window */}
+              <ResizableHandle className="app-no-drag" />
+              <ResizablePanel id="claude" panelRef={claude} defaultSize={`${claudeWidth}px`} minSize="320px" maxSize="50%" groupResizeBehavior="preserve-pixel-size">
+                <Boundary name="claude" what="Claude's panel could not be shown">
+                  <ClaudePanel changes={changes} />
+                </Boundary>
+              </ResizablePanel>
+            </>
+          )}
+        </ResizablePanelGroup>
+      </SidebarInset>
+    </SidebarProvider>
+  )
+}
+
+export default App

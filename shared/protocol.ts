@@ -1,0 +1,264 @@
+// What the page asks of the server and what it gets back: one closed list, used by both ends.
+// The server checks every params it receives; the page checks every result. The shapes follow the existing
+// database (docs/data-contract.md) and keep the prototype's field names.
+import { z } from "zod"
+
+/** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
+export const PROTOCOL_VERSION = 17
+
+// A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
+// A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
+const Mark = z.looseObject({ type: z.string() })
+const TextNode = z.strictObject({ type: z.literal("text"), text: z.string(), marks: z.array(Mark).optional() })
+const ParagraphNode = z.strictObject({ type: z.literal("paragraph"), content: z.array(TextNode).optional() })
+export const Doc = z.strictObject({ type: z.literal("doc"), content: z.array(ParagraphNode).min(1) })
+export type Doc = z.infer<typeof Doc>
+
+/** Where a paragraph is on a scanned page, as fractions (0–1) of the page's width and height. One per page it is on. */
+export const Box = z.strictObject({ pageNo: z.int(), x0: z.number(), y0: z.number(), x1: z.number(), y1: z.number() })
+export type Box = z.infer<typeof Box>
+
+/** A scanned page. `pageNo` is the number printed on it (0 or below for front matter); `pdfIndex` is its place in the PDF. */
+export const Page = z.strictObject({ pageNo: z.int(), pdfIndex: z.int(), image: z.string() })
+export type Page = z.infer<typeof Page>
+
+export const Book = z.strictObject({
+  id: z.int(),
+  title: z.string(),
+  author: z.string().nullable(),
+})
+export type Book = z.infer<typeof Book>
+
+export const Chapter = z.strictObject({
+  id: z.int(),
+  /** Order in the book, from 0. */
+  idx: z.int(),
+  title: z.string(),
+  startPage: z.int().nullable(),
+  segmentCount: z.int(),
+  /** Paragraphs that have a translation (target_doc is not NULL). */
+  translatedCount: z.int(),
+  /** Paragraphs whose status is reviewed or final. */
+  confirmedCount: z.int(),
+  /** Paragraphs checked against the original page. */
+  verifiedCount: z.int(),
+  /** Translated paragraphs whose source changed when the book moved to another edition, not looked at yet. */
+  sourceChangedCount: z.int(),
+})
+export type Chapter = z.infer<typeof Chapter>
+
+export const SEGMENT_KINDS = ["paragraph", "heading", "blockquote", "caption", "verse"] as const
+export const SEGMENT_STATUSES = ["untranslated", "draft", "reviewed", "final"] as const
+
+export const SIDES = ["source", "target"] as const
+export type Side = (typeof SIDES)[number]
+
+/** Text typed but not saved — the source in review, the translation in translate — kept by the server while an edit is
+ *  open, so a crash or a refused save loses nothing. Not part of the book's history. */
+export const Draft = z.strictObject({
+  doc: Doc,
+  /** The paragraph's version when the edit began; another version now means the paragraph changed since. */
+  baseVersion: z.int(),
+  savedAt: z.string(),
+})
+export type Draft = z.infer<typeof Draft>
+
+export const Segment = z.strictObject({
+  id: z.int(),
+  chapterId: z.int(),
+  /** Order in the chapter, from 0. */
+  idx: z.int(),
+  kind: z.enum(SEGMENT_KINDS),
+  pageStart: z.int(),
+  pageEnd: z.int(),
+  sourceText: z.string(),
+  sourceDoc: Doc,
+  /** The source as the import extracted it, never changed since; null where there is none (inserted, split off). */
+  ocrText: z.string().nullable(),
+  /** Where it is on the scan. */
+  boxes: z.array(Box),
+  /** null = not translated (the prototype said ""). */
+  targetText: z.string().nullable(),
+  targetDoc: Doc.nullable(),
+  status: z.enum(SEGMENT_STATUSES),
+  verified: z.boolean(),
+  version: z.int(),
+  /** What is being typed into either side and not saved. */
+  drafts: z.strictObject({ source: Draft.nullable(), target: Draft.nullable() }),
+  /** The source this paragraph was translated from, where the book has since moved to another edition that words it
+   *  differently and the translator has not looked at the change yet. null otherwise. */
+  sourceBefore: z.string().nullable(),
+})
+export type Segment = z.infer<typeof Segment>
+
+/** What a save may change of a paragraph. Left out = left as it is. */
+export const SegmentPatch = z.strictObject({
+  /** The source as plain text; `sourceDoc` wins when both are sent. */
+  sourceText: z.string().optional(),
+  /** One paragraph. */
+  sourceDoc: Doc.optional(),
+  kind: z.enum(SEGMENT_KINDS).optional(),
+  verified: z.boolean().optional(),
+  /** One or more paragraphs; null takes the translation away. */
+  targetDoc: Doc.nullable().optional(),
+  status: z.enum(SEGMENT_STATUSES).optional(),
+})
+export type SegmentPatch = z.infer<typeof SegmentPatch>
+
+export const GLOSSARY_KINDS = ["person", "place", "org", "work", "other"] as const
+/** What a glossary term is agreed to be in Korean. */
+const agreed = {
+  /** The agreed form; empty while it is not decided. */
+  translation: z.string(),
+  /** Other accepted forms, separated by commas. */
+  aliases: z.string(),
+  kind: z.enum(GLOSSARY_KINDS),
+}
+export const GlossaryTerm = z.strictObject({ term: z.string(), ...agreed })
+export type GlossaryTerm = z.infer<typeof GlossaryTerm>
+/** A term, and where it is in the book: in how many paragraphs of the source, and the first of them. */
+export const GlossaryTermInBook = GlossaryTerm.extend({ mentions: z.int(), first: z.strictObject({ segmentId: z.int(), chapterId: z.int() }).nullable() })
+export type GlossaryTermInBook = z.infer<typeof GlossaryTermInBook>
+/** What a page last saw of a term: a change that names something else than what is there is refused (409). */
+const GlossarySeen = z.strictObject(agreed)
+
+/** Some words of a text, and what is around them (shared/anchor.ts): where they are now is looked for. */
+const StoredAnchor = z.strictObject({ exact: z.string(), prefix: z.string(), suffix: z.string(), start: z.int(), end: z.int() })
+/** A note: the author's, from the book, or the translator's. */
+export const Note = z.strictObject({
+  id: z.int(),
+  segmentId: z.int(),
+  kind: z.enum(["author", "translator"]),
+  /** An author's note: where the book has it, in the source. */
+  sourceAnchor: StoredAnchor.nullable(),
+  /** The words of the translation it is placed at; null while it is not placed. */
+  targetAnchor: StoredAnchor.nullable(),
+  /** An author's note as the book has it. */
+  bodySource: z.string().nullable(),
+  /** A translator's note, or the translation of an author's; null while it has none. */
+  body: z.string().nullable(),
+  /** The note is tied to its paragraph. The import could not tie every author's note: one that is not is at a guess. */
+  linked: z.boolean(),
+  /** An author's note: the page it is on in the book's own notes, and the words it is on, where the import found them. */
+  page: z.int().nullable(),
+  quote: z.string().nullable(),
+})
+export type Note = z.infer<typeof Note>
+/** Some words of a paragraph's translation, as the page sees it: offsets into its text at that version. The server
+ *  makes the anchor; another version now is refused (409). */
+const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.int() })
+const NoteId = z.strictObject({ id: z.int() })
+
+/** How Claude Code is signed in: whether it is, and how — "claude.ai" (a subscription), "apiKey" (billed by use), "none". */
+export const ClaudeAuth = z.strictObject({ loggedIn: z.boolean(), method: z.string() })
+export type ClaudeAuth = z.infer<typeof ClaudeAuth>
+
+/** How the window is laid out, as the app keeps it between launches: the app's own, not the book's (server/settings.ts). */
+export const Settings = z.strictObject({
+  /** How wide Claude's panel was dragged, in pixels; null while it never was. */
+  claudeWidth: z.int().min(1).max(10_000).nullable(),
+})
+export type Settings = z.infer<typeof Settings>
+
+/** A logged change, as undo and redo name it. */
+export const Change = z.strictObject({
+  id: z.int(),
+  name: z.string(),
+  /** The paragraphs it touched. */
+  segmentIds: z.array(z.int()),
+  actor: z.enum(["translator", "agent"]),
+})
+export type Change = z.infer<typeof Change>
+
+const none = z.strictObject({})
+
+/** Every request there is: its name, what is sent with it, what comes back. */
+/** Tool calls of Claude's, by the ids Claude Code gave them. */
+const ToolUseIds = z.array(z.string().regex(/^[\w-]{1,100}$/)).max(1000)
+/** The change a tool call of Claude's made, and whether it still stands. */
+export const AgentChange = z.strictObject({ toolUseId: z.string(), opId: z.int(), segmentIds: z.array(z.int()), undone: z.boolean() })
+export type AgentChange = z.infer<typeof AgentChange>
+
+export const REQUESTS = {
+  getBook: { params: none, result: Book },
+  listChapters: { params: none, result: z.array(Chapter) },
+  listSegments: { params: z.strictObject({ chapterId: z.int() }), result: z.array(Segment) },
+  /** The scanned pages in the order of the PDF; `image` is the address of the page's picture on this server. */
+  listPages: { params: none, result: z.array(Page) },
+  /** Save a paragraph. `expectVersion` is the version the page last saw: if the paragraph changed since, nothing is
+   *  written (409) — the translator and Claude both write, and neither overwrites what the other wrote unseen. */
+  updateSegment: { params: z.strictObject({ id: z.int(), patch: SegmentPatch, expectVersion: z.int() }), result: Segment },
+  /** Keep what is being typed into one side of a paragraph. Saving that side drops it. */
+  saveDraft: { params: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES), doc: Doc, baseVersion: z.int() }), result: z.null() },
+  dropDraft: { params: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES) }), result: z.null() },
+  /** The translator has looked at how a paragraph's source changed under its translation. Not a change to the book. */
+  seenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
+  /** Cut a paragraph at an offset of its source text: it and the new paragraph after it. */
+  splitSegment: { params: z.strictObject({ id: z.int(), offset: z.int(), expectVersion: z.int() }), result: z.tuple([Segment, Segment]) },
+  /** Join the chapter's next paragraph to this one: the merged paragraph. */
+  mergeWithNext: { params: z.strictObject({ id: z.int(), expectVersion: z.int() }), result: Segment },
+  /** Put a new paragraph after the one at `afterIdx` (-1: first) — a caption the import left out of a page. */
+  insertSegment: { params: z.strictObject({ chapterId: z.int(), afterIdx: z.int(), kind: z.enum(SEGMENT_KINDS), text: z.string(), pageNo: z.int() }), result: Segment },
+  /** The book's glossary, by term. */
+  listGlossary: { params: none, result: z.array(GlossaryTermInBook) },
+  /** Add a term (`was` null) or change one. `was` is what the page last saw of it: if it is not what is there, nothing
+   *  is written (409). */
+  setGlossaryTerm: { params: z.strictObject({ term: z.string(), ...agreed, was: GlossarySeen.nullable() }), result: GlossaryTerm },
+  /** Take a term out of the glossary. Refused (409) when a relation uses it. */
+  removeGlossaryTerm: { params: z.strictObject({ term: z.string(), was: GlossarySeen }), result: z.null() },
+  /** A chapter's notes, in the order of the text. */
+  listNotes: { params: z.strictObject({ chapterId: z.int() }), result: z.array(Note) },
+  /** The book's author's notes that are not tied to a paragraph. */
+  listUnlinkedNotes: { params: none, result: z.array(Note) },
+  /** A translator's note on some words of a translation. */
+  addNote: { params: z.strictObject({ segmentId: z.int(), at: Place, body: z.string() }), result: NoteId },
+  /** Write a note's words: an author's note's translation (blank: none), or a translator's note, which cannot be blank.
+   *  `was` is what the page last saw of them (409 if they are something else now). */
+  setNoteBody: { params: z.strictObject({ id: z.int(), body: z.string(), was: z.string().nullable() }), result: NoteId },
+  /** Place a note at some words of its paragraph's translation, or (null) nowhere. `was` is the words the page last saw
+   *  it placed at. */
+  placeNote: { params: z.strictObject({ id: z.int(), at: Place.nullable(), was: z.string().nullable() }), result: NoteId },
+  /** Take a translator's note away. */
+  deleteNote: { params: z.strictObject({ id: z.int(), was: z.string() }), result: z.null() },
+  /** Tie an author's note to its paragraph. Refused (409) when it is tied already. */
+  linkNote: { params: z.strictObject({ id: z.int(), segmentId: z.int() }), result: NoteId },
+  /** Whether Claude Code is signed in, as it says itself; null when it cannot be told (nothing is held back then). */
+  claudeAuth: { params: none, result: ClaudeAuth.nullable() },
+  /** Open Claude Code's own sign-in, in Terminal, for the translator to go through. The app sees no credential. */
+  signInToClaude: { params: none, result: z.null() },
+  /** The app's settings. */
+  getSettings: { params: none, result: Settings },
+  /** Keep some of the settings: what is not named stays as it was. Not a change of the book: ⌘Z does not take it back. */
+  saveSettings: { params: Settings.partial(), result: Settings },
+  /** Take back the translator's last change still standing; null when there is none. Refused (409) when a later change touched the same thing. */
+  undo: { params: none, result: Change.nullable() },
+  /** Do again the translator's change taken back last; null when there is none. */
+  redo: { params: none, result: Change.nullable() },
+  /** The changes these tool calls of Claude's made, oldest first. A call that changed nothing has none. */
+  agentChanges: { params: z.strictObject({ toolUseIds: ToolUseIds }), result: z.array(AgentChange) },
+  /** Take back the changes these tool calls of Claude's made — a conversation's, from a chosen turn on — newest first,
+   *  as one step: the changes taken back. Refused (409), none taken back, when a later change that is not among them
+   *  touched the same thing. */
+  undoAgent: { params: z.strictObject({ toolUseIds: ToolUseIds }), result: z.array(Change) },
+} as const
+
+export type RequestName = keyof typeof REQUESTS
+export type Params<N extends RequestName> = z.infer<(typeof REQUESTS)[N]["params"]>
+export type Result<N extends RequestName> = z.infer<(typeof REQUESTS)[N]["result"]>
+
+export const isRequestName = (name: string): name is RequestName => Object.hasOwn(REQUESTS, name)
+
+/** The first thing the page says to the server, and what it hears back. A page of another protocol is refused (409). */
+export const HelloParams = z.strictObject({ protocol: z.int() })
+export const Hello = z.strictObject({
+  protocol: z.int(),
+  /** New each time the server starts: what the page holds from another boot is thrown away. */
+  bootId: z.string().min(1),
+  /** Counts the book's changes within a boot. Nothing writes yet, so it stays 0. */
+  revision: z.int(),
+})
+export type Hello = z.infer<typeof Hello>
+
+/** What a request that failed gets back. */
+export const ErrorBody = z.strictObject({ error: z.string() })
+export type ErrorBody = z.infer<typeof ErrorBody>

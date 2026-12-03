@@ -1,0 +1,250 @@
+// Migrating a book's database, on throwaway copies of the development copy: the copy in dev-data/ is never changed here.
+import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { after, before, describe, test } from "node:test"
+
+import { LATEST, MIGRATIONS, migrate, type Migration } from "./migrate.ts"
+import { bookCopy } from "./testing.ts"
+
+const ROOT = resolve(import.meta.dirname, "..")
+const SCHEMA = readFileSync(join(ROOT, "db/schema.sql"), "utf8")
+
+const one = (db: DatabaseSync, sql: string) => Object.values(db.prepare(sql).get() ?? {})[0]
+/** Everything a book database holds, as text: each table's rows in order, with the schema. Two databases with the same dump hold the same book. */
+function dump(path: string): string {
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all()
+    const rows = tables.filter((t) => String(t.sql).startsWith("CREATE TABLE")).map((t) => [t.name, db.prepare(`SELECT * FROM "${t.name}" ORDER BY rowid`).all()])
+    return JSON.stringify({ tables, rows })
+  } finally {
+    db.close()
+  }
+}
+const state = (path: string) => {
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    return { version: one(db, "PRAGMA user_version"), journal: one(db, "PRAGMA journal_mode"), integrity: one(db, "PRAGMA integrity_check") }
+  } finally {
+    db.close()
+  }
+}
+
+describe("migrating a book", () => {
+  let dir: string
+  let n = 0
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "fitz-migrate-"))
+  })
+  after(() => rmSync(dir, { recursive: true, force: true }))
+
+  /** A fresh copy of the book as the prototype left it (version 0), in a folder of its own. */
+  const fresh = () => bookCopy(join(dir, String(n++)), "prototype")
+  const backups = (backupDir: string) => (existsSync(backupDir) ? readdirSync(backupDir) : [])
+
+  test("the book becomes version 1: WAL, with the undo floor at its last change, and nothing else touched", async () => {
+    const { path, backupDir } = await fresh()
+    assert.deepEqual(state(path), { version: 0, journal: "delete", integrity: "ok" })
+    const before = dump(path)
+    const sql0 = new DatabaseSync(path, { readOnly: true })
+    const lastOp = Number(one(sql0, "SELECT coalesce(max(id), 0) FROM ops"))
+    const counts0 = sql0.prepare("SELECT (SELECT count(*) FROM segment) s, (SELECT count(*) FROM ops) o, (SELECT count(*) FROM meta) m, (SELECT max(version) FROM segment) v").get()
+    sql0.close()
+    assert.ok(lastOp > 0, "the copy has a history of changes")
+
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 1) })
+
+    assert.equal(done.from, 0)
+    assert.equal(done.to, 1)
+    assert.deepEqual(state(path), { version: 1, journal: "wal", integrity: "ok" })
+    const db = new DatabaseSync(path, { readOnly: true })
+    try {
+      assert.equal(one(db, "SELECT value FROM meta WHERE key = 'undo_floor'"), String(lastOp))
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), [])
+      const counts1 = db.prepare("SELECT (SELECT count(*) FROM segment) s, (SELECT count(*) FROM ops) o, (SELECT count(*) FROM meta) m, (SELECT max(version) FROM segment) v").get()
+      assert.deepEqual({ ...counts1 }, { ...counts0, m: Number(counts0?.m) + 1 }, "only meta gained a row; no paragraph version moved")
+      assert.equal(one(db, "SELECT count(*) FROM ops WHERE undone <> 0"), 0, "no old change was marked undone")
+    } finally {
+      db.close()
+    }
+    // the same book, but for the one new meta row
+    const parsed = (text: string) => JSON.parse(text) as { tables: unknown; rows: [string, Record<string, unknown>[]][] }
+    const was = parsed(before)
+    const is = parsed(dump(path))
+    assert.deepEqual(is.tables, was.tables, "the schema is as it was")
+    for (const [name, rows] of is.rows) {
+      const old = was.rows.find(([t]) => t === name)?.[1]
+      assert.deepEqual(name === "meta" ? rows.filter((r) => r.key !== "undo_floor") : rows, old, `table ${name}`)
+    }
+
+    // a backup of what was there before, itself a sound database
+    assert.ok(done.backup && existsSync(done.backup))
+    assert.deepEqual(backups(backupDir).length, 1)
+    assert.deepEqual(state(done.backup), { version: 0, journal: "delete", integrity: "ok" })
+    assert.equal(dump(done.backup), before)
+  })
+
+  test("version 2 adds a table for drafts and touches nothing else; each step up keeps a backup of what was", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 1) })
+    const parsed = (text: string) => JSON.parse(text) as { tables: { name: string }[]; rows: [string, unknown[]][] }
+    const was = parsed(dump(path))
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 2) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 1, to: 2 })
+    assert.deepEqual(state(path), { version: 2, journal: "wal", integrity: "ok" })
+    const is = parsed(dump(path))
+    assert.deepEqual(is.tables.map((t) => t.name).filter((name) => !was.tables.some((t) => t.name === name)), ["draft"])
+    assert.deepEqual(is.rows.find(([name]) => name === "draft")?.[1], [])
+    assert.deepEqual(is.rows.filter(([name]) => name !== "draft"), was.rows)
+    // each backup is one file: nothing of it is left in a -wal beside it, so putting it back is a plain copy
+    assert.ok(backups(backupDir).every((name) => name.endsWith(".db")), backups(backupDir).join(", "))
+    assert.deepEqual(backups(backupDir).map((name) => name.split(".")[1]).sort(), ["v0", "v1"])
+    assert.deepEqual(state(done.backup!), { version: 1, journal: "delete", integrity: "ok" })
+    assert.deepEqual(parsed(dump(done.backup!)), was, "the backup holds the book as it was at version 1")
+    assert.ok(backups(backupDir).every((name) => name.endsWith(".db")), "looking at a backup leaves nothing beside it")
+  })
+
+  test("version 3 gives drafts a side; the translation drafts there are kept as the translation's", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 2) })
+    const db = new DatabaseSync(path)
+    const segment = Number(one(db, "SELECT min(id) FROM segment"))
+    db.prepare("INSERT INTO draft(segment_id, target_doc, base_version, saved_at) VALUES (?, ?, 7, '2026-11-28 01:02:03')").run(segment, '{"type":"doc","content":[{"type":"paragraph"}]}')
+    db.close()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 3) })
+    const after = new DatabaseSync(path, { readOnly: true })
+    try {
+      assert.equal(one(after, "PRAGMA user_version"), 3)
+      assert.deepEqual(after.prepare("SELECT * FROM draft").all().map((r) => ({ ...r })), [{ segment_id: segment, side: "target", doc: '{"type":"doc","content":[{"type":"paragraph"}]}', base_version: 7, saved_at: "2026-11-28 01:02:03" }])
+      assert.deepEqual(after.prepare("PRAGMA table_info(draft)").all().map((c) => c.name), ["segment_id", "side", "doc", "base_version", "saved_at"])
+      assert.deepEqual(after.prepare("PRAGMA foreign_key_list(draft)").all().map((f) => [f.table, f.on_delete]), [["segment", "CASCADE"]])
+      assert.equal(one(after, "SELECT count(*) FROM sqlite_master WHERE name = 'draft_new'"), 0)
+    } finally {
+      after.close()
+    }
+  })
+
+  test("version 4 adds a table for the source a paragraph had before another edition's took its place, and touches nothing else", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 3) })
+    const parsed = (text: string) => JSON.parse(text) as { tables: { name: string }[]; rows: [string, unknown[]][] }
+    const was = parsed(dump(path))
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 4) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 3, to: 4 })
+    const is = parsed(dump(path))
+    assert.deepEqual(is.tables.map((t) => t.name).filter((name) => !was.tables.some((t) => t.name === name)), ["source_before"])
+    assert.deepEqual(is.rows.filter(([name]) => name !== "source_before"), was.rows)
+    const after = new DatabaseSync(path)
+    try {
+      assert.deepEqual(after.prepare("PRAGMA table_info(source_before)").all().map((c) => c.name), ["segment_id", "source_text", "flagged", "seen_at"])
+      assert.deepEqual(after.prepare("PRAGMA foreign_key_list(source_before)").all().map((f) => [f.table, f.on_delete]), [["segment", "CASCADE"]])
+      // one row a paragraph; flagged is yes or no
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      after.prepare("INSERT INTO source_before(segment_id, source_text, flagged) VALUES (?, 'as it was', 1)").run(segment)
+      assert.throws(() => after.prepare("INSERT INTO source_before(segment_id, source_text, flagged) VALUES (?, 'again', 0)").run(segment), /UNIQUE|PRIMARY/)
+      assert.throws(() => after.prepare("INSERT INTO source_before(segment_id, source_text, flagged) VALUES (?, 'x', 2)").run(segment + 1), /CHECK/)
+    } finally {
+      after.close()
+    }
+  })
+
+  test("a book already migrated is left alone, and no backup is made", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir })
+    const once = dump(path)
+    const again = await migrate(path, { backupDir })
+    assert.deepEqual({ from: again.from, to: again.to, backup: again.backup }, { from: LATEST, to: LATEST, backup: null })
+    assert.equal(dump(path), once)
+    assert.equal(backups(backupDir).length, 1)
+  })
+
+  test("a step that fails leaves the book as it was", async () => {
+    const { path, backupDir } = await fresh()
+    const before = dump(path)
+    const failing: Migration[] = [{ to: 1, name: "fails half way", up(db) { db.exec("INSERT INTO meta(key, value) VALUES ('half', 'done')"); throw new Error("the step broke") } }]
+    await assert.rejects(migrate(path, { backupDir, migrations: failing }), /the step broke/)
+    assert.deepEqual(state(path), { version: 0, journal: "delete", integrity: "ok" })
+    assert.equal(dump(path), before)
+    assert.ok(!existsSync(`${path}-wal`) && !existsSync(`${path}-shm`))
+  })
+
+  test("a book already in WAL is put back whole when a later step leaves it unsound", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 1) })
+    const before = dump(path)
+    const losing: Migration[] = [MIGRATIONS[0]!, { to: 2, name: "loses a comment", up(db) { db.exec("DELETE FROM comment WHERE id = (SELECT min(id) FROM comment)") } }]
+    await assert.rejects(migrate(path, { backupDir, migrations: losing }), /comment/)
+    assert.equal(dump(path), before)
+    assert.equal(state(path).version, 1)
+    assert.equal(state(path).integrity, "ok")
+  })
+
+  test("a step that loses rows is caught, and the book is put back from the backup", async () => {
+    const { path, backupDir } = await fresh()
+    const before = dump(path)
+    const losing: Migration[] = [{ to: 1, name: "loses a comment", up(db) { db.exec("DELETE FROM comment WHERE id = (SELECT min(id) FROM comment)") } }]
+    await assert.rejects(migrate(path, { backupDir, migrations: losing }), /comment/)
+    assert.deepEqual(state(path), { version: 0, journal: "delete", integrity: "ok" })
+    assert.equal(dump(path), before)
+    assert.equal(backups(backupDir).length, 1, "the backup it was put back from is kept")
+  })
+
+  test("a step may say which tables it changes, and only those may change", async () => {
+    const { path, backupDir } = await fresh()
+    const adding: Migration[] = [{ to: 1, name: "adds a meta row", changes: { meta: 1 }, up(db) { db.exec("INSERT INTO meta(key, value) VALUES ('k', 'v')") } }]
+    assert.equal((await migrate(path, { backupDir, migrations: adding })).to, 1)
+    const { path: other, backupDir: otherBackups } = await fresh()
+    const undeclared: Migration[] = [{ to: 1, name: "adds a meta row unsaid", up(db) { db.exec("INSERT INTO meta(key, value) VALUES ('k', 'v')") } }]
+    await assert.rejects(migrate(other, { backupDir: otherBackups, migrations: undeclared }), /meta/)
+    assert.equal(state(other).version, 0)
+  })
+
+  test("a book from a newer fitz is refused and not touched", async () => {
+    const { path, backupDir } = await fresh()
+    const db = new DatabaseSync(path)
+    db.exec(`PRAGMA user_version = ${LATEST + 1}`)
+    db.close()
+    const before = dump(path)
+    await assert.rejects(migrate(path, { backupDir }), /newer/)
+    assert.equal(dump(path), before)
+    assert.equal(state(path).version, LATEST + 1)
+    assert.equal(backups(backupDir).length, 0)
+  })
+
+  test("a database from before paragraph versions is refused and not touched", async () => {
+    const path = join(dir, "old.db")
+    const db = new DatabaseSync(path)
+    db.exec("CREATE TABLE segment (id INTEGER PRIMARY KEY, chapter_id INTEGER, idx INTEGER); CREATE TABLE ops (id INTEGER PRIMARY KEY); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    db.close()
+    const before = dump(path)
+    await assert.rejects(migrate(path, { backupDir: join(dir, "old-backups") }), /version/)
+    assert.equal(dump(path), before)
+    assert.equal(state(path).version, 0)
+  })
+
+  test("a missing file is said plainly and not created", async () => {
+    const path = join(dir, "missing.db")
+    await assert.rejects(migrate(path, { backupDir: join(dir, "missing-backups") }), (e) => e instanceof Error && e.message.includes(path))
+    assert.ok(!existsSync(path))
+  })
+
+  test("a new, empty book gets a floor of 0", async () => {
+    const path = join(dir, "new.db")
+    const db = new DatabaseSync(path)
+    db.exec(SCHEMA)
+    db.exec("INSERT INTO book(id, title, source_pdf) VALUES (1, 'A Book', '/nowhere.pdf')")
+    db.close()
+    await migrate(path, { backupDir: join(dir, "new-backups") })
+    const after = new DatabaseSync(path, { readOnly: true })
+    assert.equal(one(after, "SELECT value FROM meta WHERE key = 'undo_floor'"), "0")
+    after.close()
+  })
+
+  test("the steps go from 1 to the latest without a gap", () => {
+    assert.deepEqual(MIGRATIONS.map((m) => m.to), MIGRATIONS.map((_, i) => i + 1))
+    assert.equal(LATEST, MIGRATIONS.length)
+  })
+})

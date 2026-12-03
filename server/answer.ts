@@ -1,0 +1,130 @@
+// A request from the page, by its name: what was sent is checked against the protocol first, then it goes to the
+// reader or — for a change — to the writer, as the translator's.
+import { z } from "zod"
+
+import { REQUESTS, isRequestName, type Params, type RequestName, type Result, type Segment } from "../shared/protocol.ts"
+import type { ClaudeAccount } from "./agent/auth.ts"
+import { RequestError, type BookReader } from "./book.ts"
+import type { Writer } from "./commands.ts"
+import type { SettingsStore } from "./settings.ts"
+
+export interface Library {
+  /** Reads; its connection cannot write. */
+  book: BookReader
+  /** Every change goes through here. */
+  writer: Writer
+}
+/** What the page's requests are answered from: the book, the app's own settings, which are not the book's, and Claude
+ *  Code's sign-in. */
+export interface Desk extends Library {
+  settings: SettingsStore
+  claude: ClaudeAccount
+}
+
+/** The requests answered later: they ask Claude Code, which takes a moment. Every other is answered at once. */
+type Later = "claudeAuth" | "signInToClaude"
+export type Answer<N extends RequestName> = N extends Later ? Promise<Result<N>> : Result<N>
+
+export function answer<N extends RequestName>(desk: Desk, name: N, params: unknown): Answer<N>
+export function answer(desk: Desk, name: string, params: unknown): unknown
+export function answer({ book, writer, settings, claude }: Desk, name: string, params: unknown): unknown {
+  if (!isRequestName(name)) throw new RequestError(404, `unknown request ${name}`)
+  const parsed = REQUESTS[name].params.safeParse(params)
+  if (!parsed.success) throw new RequestError(400, `${name}: ${z.prettifyError(parsed.error)}`)
+  const sent = <N extends RequestName>(_: N) => parsed.data as Params<N>
+  switch (name) {
+    case "getBook":
+      return book.getBook()
+    case "listChapters":
+      return book.listChapters()
+    case "listSegments":
+      return book.listSegments(sent(name).chapterId)
+    case "listPages":
+      return book.listPages()
+    case "updateSegment": {
+      const { id, patch, expectVersion } = sent(name)
+      const saved = writer.execute("updateSegment", { id, text: patch.sourceText, doc: patch.sourceDoc, kind: patch.kind, verified: patch.verified, targetDoc: patch.targetDoc, status: patch.status, expectVersion }) as Segment
+      // a side the translator saved stands in place of what was being typed into it
+      const drafts = { ...saved.drafts }
+      if (patch.sourceDoc !== undefined || patch.sourceText !== undefined) {
+        writer.dropDraft(id, "source")
+        drafts.source = null
+      }
+      if (patch.targetDoc !== undefined) {
+        writer.dropDraft(id, "target")
+        drafts.target = null
+      }
+      return { ...saved, drafts }
+    }
+    case "splitSegment": {
+      const { id, offset, expectVersion } = sent(name)
+      return writer.execute("splitSegment", { id, offset, expectVersion })
+    }
+    case "mergeWithNext": {
+      const { id, expectVersion } = sent(name)
+      return writer.execute("mergeWithNext", { id, expectVersion })
+    }
+    case "insertSegment":
+      return writer.execute("insertSegment", sent(name))
+    case "saveDraft": {
+      const { segmentId, side, doc, baseVersion } = sent(name)
+      writer.saveDraft(segmentId, side, doc, baseVersion)
+      return null
+    }
+    case "dropDraft": {
+      const { segmentId, side } = sent(name)
+      writer.dropDraft(segmentId, side)
+      return null
+    }
+    case "seenSourceChange":
+      writer.seeSourceChange(sent(name).id)
+      return null
+    case "listGlossary":
+      return book.glossaryInBook()
+    case "setGlossaryTerm":
+      return writer.execute("setGlossaryTerm", { bookId: book.getBook().id, ...sent(name) })
+    case "removeGlossaryTerm":
+      return writer.execute("removeGlossaryWord", { bookId: book.getBook().id, ...sent(name) })
+    case "listNotes":
+      return book.listNotes(sent(name).chapterId)
+    case "listUnlinkedNotes":
+      return book.listUnlinkedNotes()
+    case "addNote":
+      return writer.execute("addNote", sent(name))
+    case "setNoteBody": {
+      const { id, body, was } = sent(name)
+      return writer.execute("setNote", { id, body, was: { body: was } })
+    }
+    case "placeNote": {
+      const { id, at, was } = sent(name)
+      return writer.execute("setNote", { id, at, was: { quote: was } })
+    }
+    case "deleteNote":
+      return writer.execute("deleteNote", sent(name))
+    case "linkNote": {
+      const { id, segmentId } = sent(name)
+      return writer.execute("setNoteAnchor", { noteId: id, segmentId, anchored: true })
+    }
+    case "getSettings":
+      return settings.get()
+    case "saveSettings":
+      return settings.save(sent(name))
+    case "claudeAuth":
+      return claude.auth()
+    case "signInToClaude":
+      return claude.signIn().then(() => null)
+    case "undo":
+      return writer.undo()
+    case "redo":
+      return writer.redo()
+    case "agentChanges":
+      return writer.agentChanges(sent(name).toolUseIds)
+    case "undoAgent":
+      return writer.undoAgent(sent(name).toolUseIds)
+    default: {
+      // every request in the protocol is answered here: a new one that is not fails to compile
+      const unanswered: never = name
+      throw new RequestError(404, `unknown request ${String(unanswered)}`)
+    }
+  }
+}

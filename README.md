@@ -1,1 +1,39 @@
 # fitz
+
+영어 책을 한국어로 번역하는 맥 전용 1인용 데스크톱 앱. Claude가 조수로 붙는다. 두 단계로 일한다: Review(스캔한 쪽과 추출된 원문을 대조해 고침)와 Translate(번역). 이 브랜치는 프로토타입의 번역 데이터를 그대로 이어받는 제품판이다.
+
+## 시작하기
+
+```sh
+pnpm install          # 루트와 app/ 을 함께 설치한다
+scripts/dev-data.sh   # 개발용 사본을 dev-data/ 에 만든다 (원본은 읽기만 한다)
+pnpm exec playwright install chromium   # 브라우저 테스트용 Chromium (한 번만)
+pnpm check            # 타입 검사, 린트, 화면 빌드, 테스트 (일반 Node, Electron의 Node, 브라우저). 창은 뜨지 않는다
+pnpm test:app         # 진짜 Electron 앱 테스트. 창이 여러 번 뜨므로 PR 전에만 돌린다 (Octave의 browser 검사에 들어 있다). 화면이 빌드돼 있어야 한다
+pnpm dev              # 앱을 띄운다 (화면을 빌드하고 Electron 창을 연다). 처음 켜면 dev-data/ 의 사본을 마이그레이션한다
+                      # 사본을 프로토타입 상태로 되돌리려면: scripts/dev-data.sh --force
+pnpm run server       # 서버만 띄운다. 출력된 주소를 브라우저로 연다 (화면은 app/ 에서 pnpm build 한 것)
+                      # `run`을 빼면 안 된다: `pnpm server`는 이름이 같은 pnpm 자체 명령이라 아무것도 띄우지 않는다
+```
+
+## 폴더
+
+| 폴더 | 내용 |
+|---|---|
+| `electron/` | 셸. 창을 열고 서버를 띄우고 끈다 |
+| `server/` | 앱 로직. 책 DB를 읽는다 |
+| `shared/` | 화면과 서버가 함께 쓰는 메시지 규약 |
+| `app/` | 화면 (React + Vite, shadcn 디자인 시스템, TipTap 편집기) |
+| `e2e/` | 진짜 서버와 화면을 브라우저로, 그리고 진짜 Electron 앱을 띄워 확인하는 테스트 (Playwright) |
+| `scripts/` | 개발 도구 |
+| `db/schema.sql` | 기존 책 DB의 스키마 |
+| `dev-data/` | 개발용 사본 (git 밖) |
+
+## 문서
+
+- `docs/stack.md` — 무엇으로 짓는지와 이유
+- `docs/data-contract.md` — 기존 책 DB를 읽고 쓸 때 지킬 것
+- `docs/review.md` — 검수 화면
+- `docs/resync.md` — 책을 다른 판(출판사의 최종 PDF)으로 옮기기
+- `docs/assistant.md` — 번역 조수(Claude): 원칙, 구조, SDK 설정, 순서
+- `docs/architecture.md` — 방향과 근거

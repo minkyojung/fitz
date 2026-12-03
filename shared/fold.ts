@@ -1,0 +1,168 @@
+// What a conversation with Claude is, made from what Claude Code says: a pure fold over the SDK's messages. The server
+// folds them as they come; the page is given the server's state and folds the same messages on from there, so a window
+// opened in the middle of a turn ends where the server is. A conversation read back from Claude Code's file is folded
+// by the same function (those messages have the same shape, without the stream and without the turns' ends).
+//
+// Messages are taken as they come off the wire — unknown shapes — and anything this does not know is skipped: a newer
+// Claude Code may say more. The shapes relied on were recorded from SDK 0.3.332 (server/agent/fixtures).
+
+import type { Checks } from "./checks.ts"
+
+export type Item =
+  /** What the translator said. `uuid` is the message's own: a turn's record is kept under it. */
+  | { type: "user"; uuid: string; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "text"; text: string }
+  /** A tool Claude used. `result` is what the tool answered, as data where it was data. */
+  | { type: "tool"; id: string; name: string; input: unknown; status: "running" | "done" | "error"; result: unknown }
+  /** A turn's end: the message that began it, how it ended ("completed", "stopped", or Claude Code's own word), how
+   *  long it took and what it cost. Not in Claude Code's file: kept by the app. `checks` is the app's own verdict on
+   *  what was written in it — nothing Claude Code says, so the fold leaves it empty and the host puts it in. */
+  | { type: "turn"; userUuid: string | null; reason: string; isError: boolean; ms: number | null; cost: number | null; checks: Checks | null }
+
+export interface Conversation {
+  /** Claude Code's id for the conversation; null before its first word. */
+  sessionId: string | null
+  model: string | null
+  status: "idle" | "running"
+  items: Item[]
+  /** What is being written right now, as far as it has come. */
+  live: { kind: "text" | "thinking"; text: string } | null
+  /** What the conversation's turns have cost so far, in dollars (an estimate; Claude Code reports a running total). */
+  spent: number
+  /** Claude Code's own error in the turn under way ("authentication_failed", "rate_limit"…), said in place of an
+   *  answer; the turn's end is named by it. */
+  error: string | null
+}
+
+export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", items: [], live: null, spent: 0, error: null }
+
+type Json = Record<string, unknown>
+const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value)
+const text = (value: unknown) => (typeof value === "string" ? value : "")
+
+/** What a tool answered: its text, read as JSON where it is JSON. The same from the stream and from the file — the
+ *  stream's structured copy is not used, since the file has none. */
+function toolResult(block: Json): unknown {
+  const content = block.content
+  const said = typeof content === "string" ? content : Array.isArray(content) ? content.map((part) => (isObject(part) ? text(part.text) : "")).join("") : ""
+  try {
+    return JSON.parse(said)
+  } catch {
+    return said
+  }
+}
+
+export function applyMessage(state: Conversation, message: unknown): Conversation {
+  if (!isObject(message)) return state
+  switch (message.type) {
+    case "system": {
+      if (message.subtype === "init") return { ...state, sessionId: text(message.session_id) || state.sessionId, model: text(message.model) || state.model }
+      if (message.subtype === "session_state_changed" && (message.state === "running" || message.state === "idle")) return { ...state, status: message.state }
+      return state
+    }
+
+    case "stream_event": {
+      const event = message.event
+      if (!isObject(event)) return state
+      if (event.type === "content_block_start" && isObject(event.content_block)) {
+        const kind = event.content_block.type
+        return kind === "text" || kind === "thinking" ? { ...state, live: { kind, text: "" } } : state
+      }
+      if (event.type === "content_block_delta" && isObject(event.delta) && state.live) {
+        const piece = event.delta.type === "text_delta" ? text(event.delta.text) : event.delta.type === "thinking_delta" ? text(event.delta.thinking) : ""
+        return piece ? { ...state, live: { ...state.live, text: state.live.text + piece } } : state
+      }
+      return state
+    }
+
+    // a finished block of Claude's: it takes the place of what was being written
+    case "assistant": {
+      if (!isObject(message.message) || !Array.isArray(message.message.content)) return state
+      // Claude Code's words in Claude's place ("Not logged in · Please run /login"): not Claude's, and not shown as its.
+      // The stream gives the error's code; the file keeps the words alone, and the model they are put under.
+      if (message.message.model === "<synthetic>") return { ...state, live: null, error: text(message.error) || state.error }
+      const added: Item[] = []
+      for (const block of message.message.content) {
+        if (!isObject(block)) continue
+        if (block.type === "text") added.push({ type: "text", text: text(block.text) })
+        else if (block.type === "thinking") added.push({ type: "thinking", text: text(block.thinking) })
+        else if (block.type === "tool_use") added.push({ type: "tool", id: text(block.id), name: text(block.name), input: block.input ?? {}, status: "running", result: null })
+      }
+      return added.length ? { ...state, items: [...state.items, ...added], live: null } : state
+    }
+
+    case "user": {
+      if (!isObject(message.message)) return state
+      const content = message.message.content
+      // what the translator said: a string. (Claude Code's own notes to itself — "[Request interrupted by user]" — come
+      // as blocks of text, and are not the translator's words.)
+      if (typeof content === "string") return { ...state, items: [...state.items, { type: "user", uuid: text(message.uuid), text: content }] }
+      if (!Array.isArray(content)) return state
+      let items = state.items
+      for (const block of content) {
+        if (!isObject(block) || block.type !== "tool_result") continue
+        const at = items.findIndex((i) => i.type === "tool" && i.id === block.tool_use_id)
+        const tool = items[at]
+        if (tool?.type !== "tool") continue
+        items = items.with(at, { ...tool, status: block.is_error === true ? "error" : "done", result: toolResult(block) })
+      }
+      return items === state.items ? state : { ...state, items }
+    }
+
+    case "result": {
+      // a turn the translator stopped is not an error, whatever Claude Code calls it
+      const stopped = text(message.terminal_reason).startsWith("aborted")
+      const total = typeof message.total_cost_usd === "number" ? message.total_cost_usd : null
+      const turn: Item = {
+        type: "turn",
+        userUuid: text(message.user_message_uuid) || null,
+        reason: stopped ? "stopped" : state.error ?? (text(message.terminal_reason) || text(message.subtype) || "ended"),
+        isError: !stopped && message.is_error === true,
+        ms: typeof message.duration_ms === "number" ? message.duration_ms : null,
+        // Claude Code reports the running total of its process; the turn's own cost is what it added
+        cost: total === null ? null : Math.max(0, total - state.spent),
+        checks: null,
+      }
+      return { ...state, status: "idle", live: null, items: [...state.items, turn], spent: total ?? state.spent, error: null }
+    }
+
+    default:
+      return state
+  }
+}
+
+export const foldAll = (messages: unknown[], from: Conversation = emptyConversation): Conversation => messages.reduce(applyMessage, from)
+
+/** A turn's end as the app kept it (the book's `agent_turn`), under the message that began the turn. */
+export interface KeptTurn {
+  userUuid: string
+  reason: string
+  isError: boolean
+  ms: number | null
+  cost: number | null
+  checks: Checks | null
+}
+
+/** A conversation read back from Claude Code's file, with the turns' ends the app kept put back where they were: each
+ *  after the last thing said in the turn its message began. The file holds no turn's end, and nothing of the stream. */
+export function foldStored(messages: unknown[], turns: KeptTurn[]): Conversation {
+  const read = foldAll(messages)
+  const kept = new Map(turns.map((turn) => [turn.userUuid, turn]))
+  const items: Item[] = []
+  let open: KeptTurn | undefined
+  const end = () => {
+    if (open) items.push({ type: "turn", userUuid: open.userUuid, reason: open.reason, isError: open.isError, ms: open.ms, cost: open.cost, checks: open.checks })
+    open = undefined
+  }
+  for (const item of read.items) {
+    // the next thing the translator said ends the turn before it
+    if (item.type === "user") {
+      end()
+      open = kept.get(item.uuid)
+    }
+    items.push(item)
+  }
+  end()
+  return { ...read, status: "idle", live: null, items, spent: turns.reduce((sum, turn) => sum + (turn.cost ?? 0), 0) }
+}

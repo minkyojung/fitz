@@ -1,0 +1,98 @@
+import { useEffect, useState } from "react"
+
+import { applyMessage, type Conversation } from "@shared/fold.ts"
+import type { Ask, ServerMessage } from "@shared/live-protocol.ts"
+
+import { live } from "@/lib/live"
+
+const KEY = "fitz:conversation"
+/** This window's conversation: an id the page makes, kept for the window's life so that loading the page again opens
+ *  the same one. Another window is another conversation. */
+export function windowConversation(): string {
+  return sessionStorage.getItem(KEY) ?? chooseConversation(crypto.randomUUID())
+}
+/** Make another conversation this window's: one from the list, or a new id for a new one. */
+export function chooseConversation(convId: string): string {
+  sessionStorage.setItem(KEY, convId)
+  return convId
+}
+
+/** One of the conversations there are. */
+export type Listed = Extract<ServerMessage, { type: "conversations" }>["conversations"][number]
+
+/** The conversations something was said in, asked for whenever `wanted` becomes true (the list is opened). null
+ *  until the server has answered. */
+export function useConversations(wanted: boolean): Listed[] | null {
+  const [listed, setListed] = useState<Listed[] | null>(null)
+  useEffect(() => {
+    if (!wanted) return
+    const stop = live().listen({
+      onOpen: () => live().send({ type: "list" }),
+      onMessage: (message) => {
+        if (message.type === "conversations") setListed(message.conversations)
+      },
+    })
+    return () => {
+      stop()
+      setListed(null)
+    }
+  }, [wanted])
+  return listed
+}
+
+/** The conversation with Claude, followed over the live channel: the server's snapshot, then each message folded onto
+ *  it as the server folds it. Whenever the channel opens — the first time, or again after a drop — the conversation is
+ *  asked for anew, so what was missed is in the snapshot. */
+export function useClaude(convId: string) {
+  const [conversation, setConversation] = useState<Conversation | null>(null)
+  // the writes Claude is waiting to be allowed
+  const [asks, setAsks] = useState<Ask[]>([])
+  const [error, setError] = useState<string | null>(null)
+  // said, and not yet heard back from the server
+  const [pending, setPending] = useState(false)
+
+  useEffect(
+    () =>
+      live().listen({
+        onOpen: () => live().send({ type: "start", convId }),
+        onMessage: (message) => {
+          if (message.type === "snapshot" && message.convId === convId) {
+            setConversation(message.state)
+            setAsks(message.asks)
+            setPending(false)
+          } else if (message.type === "message" && message.convId === convId) {
+            // before the snapshot there is nothing to fold onto: the snapshot will hold what these said
+            setConversation((state) => (state ? applyMessage(state, message.message) : state))
+            setPending(false)
+          } else if (message.type === "ask" && message.convId === convId) {
+            setAsks((asks) => [...asks.filter((ask) => ask.toolUseId !== message.ask.toolUseId), message.ask])
+          } else if (message.type === "asked" && message.convId === convId) {
+            setAsks((asks) => asks.filter((ask) => ask.toolUseId !== message.toolUseId))
+          } else if (message.type === "error" && message.convId === convId) {
+            setError(message.message)
+            setPending(false)
+          }
+        },
+      }),
+    [convId],
+  )
+
+  return {
+    conversation,
+    asks,
+    error,
+    working: pending || conversation?.status === "running",
+    send(text: string) {
+      setError(null)
+      setPending(true)
+      live().send({ type: "send", convId, text })
+    },
+    stop() {
+      live().send({ type: "stop", convId })
+    },
+    /** Answer a write Claude asked to make. The question goes when the server says it is answered. */
+    answer(toolUseId: string, decision: "allow" | "always" | "deny") {
+      live().send({ type: "answer", convId, toolUseId, decision })
+    },
+  }
+}

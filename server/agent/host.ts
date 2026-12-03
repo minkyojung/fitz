@@ -1,0 +1,395 @@
+// The conversations with Claude, as the server holds them: one Claude Code per conversation, started when something
+// is first said and kept between turns. The host folds what Claude Code says into the conversation's state, keeps
+// what the app must keep itself (the session id, each turn's end, a copy of the conversation's file), and passes every
+// message on to whoever watches. A conversation from before this run of the server is read back from Claude Code's
+// file, with the turns' ends put back, and gone on with under the same session.
+import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk"
+
+import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
+import type { Checks, Failure } from "../../shared/checks.ts"
+import { WRITE_TOOL_NAMES, type Ask } from "../../shared/live-protocol.ts"
+import { RequestError, type BookReader } from "../book.ts"
+import type { Writer } from "../commands.ts"
+import { checkTranslations, reasonFor } from "./checks.ts"
+import type { SessionStore } from "./keep.ts"
+import type { Records } from "./records.ts"
+import { DEFAULTS, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
+import { previewWrite } from "./tools.ts"
+
+/** A conversation as it stands. */
+export interface Snapshot {
+  convId: string
+  state: Conversation
+  /** A turn is under way. */
+  working: boolean
+  /** The writes Claude is waiting to be allowed. */
+  asks: Ask[]
+}
+
+export type HostEvent =
+  | ({ type: "snapshot" } & Snapshot)
+  /** One message from Claude Code, as it came: the page folds it as the host did. */
+  | { type: "message"; convId: string; message: unknown }
+  /** Claude asks to make a write, and waits. */
+  | { type: "ask"; convId: string; ask: Ask }
+  /** A write asked about no longer is: answered, or withdrawn. */
+  | { type: "asked"; convId: string; toolUseId: string; decision: Decision }
+  | { type: "error"; convId: string; message: string }
+
+/** How many times what Claude wrote in a turn is sent back to it; then what is left wrong is the translator's. */
+const TRIES = 3
+
+/** What the app knows of the turn under way: what Claude wrote in it, and what the checks found. It begins when the one
+ *  before has ended — not when something is said, which may be in the middle of one. */
+interface Turn {
+  /** The paragraphs written: each as it was when the turn began, and the version Claude's last write left it at. */
+  wrote: Map<number, { before: string; version: number }>
+  /** Claude wrote since it was last sent back. One that did not has left what is wrong as it is. */
+  rewrote: boolean
+  /** The paragraphs looked at by the last check, and what each check found. */
+  checked: number[]
+  rounds: Failure[][]
+  /** The last check let the turn end, and nothing was written since: what it found is the verdict. */
+  judged: boolean
+  error: string | null
+}
+const newTurn = (): Turn => ({ wrote: new Map(), rewrote: false, checked: [], rounds: [], judged: false, error: null })
+
+/** The verdict on a turn that has ended: null when there was nothing to judge — nothing of Claude's written, or the
+ *  translator stopped it. One that could not be checked says so; it is not a pass. */
+function verdictOf(turn: Turn, reason: string): Checks | null {
+  if (!turn.wrote.size || reason === "stopped") return null
+  const byId = (ids: Iterable<number>) => [...ids].sort((a, b) => a - b)
+  const error = turn.error ?? (turn.judged ? null : "the turn ended before it could be checked")
+  if (error) return { checked: byId(turn.wrote.keys()), rounds: turn.rounds, error }
+  return turn.checked.length ? { checked: byId(turn.checked), rounds: turn.rounds } : null
+}
+
+/** What the translator said to a write Claude asked to make — or that the turn stopped before they said anything. */
+export type Decision = "allow" | "always" | "deny" | "cancelled"
+
+/** Claude Code's answer for each decision. "always" is kept by the host, for the conversation: the rule Claude Code
+ *  would suggest is written to a settings file and outlives it. */
+export const permission = (decision: Decision, input: Record<string, unknown>): PermissionResult =>
+  decision === "allow" || decision === "always"
+    ? { behavior: "allow", updatedInput: input }
+    : { behavior: "deny", message: decision === "deny" ? "The translator declined this. Do not try it another way; ask, or carry on without it." : "The turn was stopped before the translator answered." }
+
+export type AgentHost = ReturnType<typeof createAgentHost>
+
+/** A conversation's name, until someone gives it a better one: how the first thing said in it begins. */
+const titleOf = (text: string) => {
+  const line = text.trim().split("\n")[0]!.trim()
+  return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line
+}
+
+/** How long a Claude Code is left idle before it is ended. Each is some 225 MB, and nothing ends one of its own (the
+ *  SDK's hosting guide); started again on the next message, it goes on with the same session in about 0.2 s, its cost
+ *  going on from where it was (docs/assistant.md §8). */
+const IDLE_MS = 10 * 60_000
+/** Claude Code's errors of a sign-in (docs/assistant.md §8): signed in to nothing, or to an organization that may not. */
+const SIGN_IN_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed"])
+
+export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, idleMs = IDLE_MS }: {
+  book: BookReader
+  writer: Writer
+  records: Records
+  /** Claude Code's files of the conversations: read back, kept, put back. */
+  store: SessionStore
+  /** Claude's working folder. */
+  agentDir: string
+  /** How a Claude Code is started: the real one, or a stand-in that replays a recording. */
+  openSession?: (config: SessionConfig) => Session
+  /** How long one is left idle before it is ended. */
+  idleMs?: number
+}) {
+  interface Held {
+    state: Conversation
+    session: Session | null
+    /** The writes waiting for the translator, by tool call; `settle` gives Claude Code its answer. */
+    asks: Map<string, { ask: Ask; settle: (decision: Decision) => void }>
+    /** The tools the translator allowed for the rest of this conversation, as this run of the server knows it. */
+    always: Set<string>
+    /** The turn under way, or the one to come. */
+    turn: Turn
+    /** What was said before this run of the server has been read back (or there was nothing to read). */
+    read: boolean
+    /** The reading under way, so that two who ask wait for the same one. */
+    reading: Promise<void> | null
+    /** The following of its Claude Code: done once that has gone and been seen to. */
+    following: Promise<void> | null
+    /** Its Claude Code is left idle: this ends it when its time is up. */
+    idle: ReturnType<typeof setTimeout> | null
+    /** Its idle Claude Code is being ended: done once it has gone and been seen to. A message waits for it. */
+    ending: Promise<void> | null
+  }
+  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null })
+  const restless = (held: Held) => {
+    if (held.idle) clearTimeout(held.idle)
+    held.idle = null
+  }
+  /** End its Claude Code now, to be started again on the next message, which waits for it to have gone. Ended as on
+   *  the app's quitting — let go, not killed: on its way out it writes the conversation's file. */
+  const end = (convId: string, held: Held, session: Session, why: string) => {
+    if (held.session !== session || held.ending) return
+    restless(held)
+    console.log(`the Claude Code of conversation ${convId} ${why}: ended, to be started again on the next message`)
+    held.ending = session.close().then(() => held.following ?? undefined).finally(() => { held.ending = null })
+  }
+  /** Its Claude Code idle, and asking nothing: ended once the idle time is up, unless something is said meanwhile. */
+  const rest = (convId: string, held: Held, session: Session) => {
+    restless(held)
+    if (held.state.status !== "idle" || held.asks.size) return
+    held.idle = setTimeout(() => {
+      held.idle = null
+      end(convId, held, session, `was idle for ${Math.round(idleMs / 1000)} s`)
+    }, idleMs)
+    held.idle.unref?.()
+  }
+  const conversations = new Map<string, Held>()
+  const watchers = new Set<(event: HostEvent) => void>()
+  const say = (event: HostEvent) => {
+    for (const heard of watchers) {
+      try {
+        heard(event)
+      } catch (e) {
+        console.error("a watcher of the conversations failed:", e)
+      }
+    }
+  }
+  const snapshot = (convId: string, held: Held): Snapshot => ({ convId, state: held.state, working: held.state.status === "running", asks: [...held.asks.values()].map((a) => a.ask) })
+  /** Nobody is left to answer: the turn stopped, or its Claude Code has gone. */
+  const withdrawAsks = (held: Held) => {
+    for (const { settle } of [...held.asks.values()]) settle("cancelled")
+  }
+
+  /** A use of a tool that is not a read, put to the translator: Claude Code waits for what this resolves to. What the
+   *  write would do is worked out first — one that cannot be made is refused here, with the reason, and nobody is asked. */
+  const asking = (convId: string, held: Held): CanUseTool => async (toolName, input, { signal, toolUseID }) => {
+    const tool = WRITE_TOOL_NAMES.find((name) => toolName === `mcp__fitz__${name}`)
+    if (!tool) return { behavior: "deny", message: `${toolName} is not available in this conversation.` }
+    let preview
+    try {
+      preview = previewWrite(book, tool, input)
+    } catch (e) {
+      if (e instanceof RequestError) return { behavior: "deny", message: e.message }
+      throw e
+    }
+    if (held.always.has(tool)) return permission("always", input)
+    return new Promise((resolve) => {
+      const ask: Ask = { toolUseId: toolUseID, tool, preview }
+      const settle = (decision: Decision) => {
+        if (!held.asks.delete(toolUseID)) return
+        if (decision === "always") held.always.add(tool)
+        say({ type: "asked", convId, toolUseId: toolUseID, decision })
+        resolve(permission(decision, input))
+      }
+      held.asks.set(toolUseID, { ask, settle })
+      say({ type: "ask", convId, ask })
+      signal.addEventListener("abort", () => settle("cancelled"), { once: true })
+      if (signal.aborted) settle("cancelled")
+    })
+  }
+
+  const wrote = (held: Held, segmentId: number, before: string, version: number) => {
+    const { turn } = held
+    turn.wrote.set(segmentId, { before: turn.wrote.get(segmentId)?.before ?? before, version })
+    turn.rewrote = true
+    turn.judged = false
+  }
+  /** Claude would end its turn: check what it wrote in it (docs/assistant.md §7). What to send back, the same turn going
+   *  on; or null, and the turn ends. Never throws: a hook that does lets the turn end with no trace of it. */
+  const checkTurn = (held: Held, signal: AbortSignal): string | null => {
+    const { turn } = held
+    if (!turn.wrote.size || signal.aborted) return null
+    try {
+      // a paragraph someone else has changed since is not Claude's any more
+      const still = [...turn.wrote].filter(([id, { version }]) => book.getSegments([id])[0]!.version === version)
+      const failures = checkTranslations(book, new Map(still.map(([id, { before }]) => [id, before])))
+      const back = failures.length > 0 && turn.rounds.length < TRIES && turn.rewrote
+      turn.checked = still.map(([id]) => id)
+      turn.rounds.push(failures)
+      turn.rewrote = false
+      turn.judged = !back
+      return back ? reasonFor(failures) : null
+    } catch (e) {
+      turn.error = `could not check: ${e instanceof Error ? e.message : String(e)}`
+      console.error("the translations of a turn could not be checked:", e)
+      return null
+    }
+  }
+
+  /** The conversation, if this run of the server knows it or the book's records do. */
+  const find = (convId: string) => {
+    const known = conversations.get(convId)
+    if (known) return known
+    const record = records.conversation(convId)
+    if (!record) return null
+    // one from before this run: its session id is what the next message goes on with
+    const conversation = hold({ ...emptyConversation, sessionId: record.sessionId, model: record.model }, record.sessionId === null)
+    conversations.set(convId, conversation)
+    return conversation
+  }
+
+  /** Read back what was said in a conversation before this run: Claude Code's file (put back first, if it was swept
+   *  away), with the turns' ends the app kept. One that cannot be read is said so, and stays to be tried again. */
+  const readBack = (convId: string, held: Held): Promise<void> => {
+    if (held.read) return Promise.resolve()
+    return (held.reading ??= (async () => {
+      const { sessionId, model } = held.state
+      try {
+        if (!sessionId) return
+        store.restore(sessionId)
+        const messages = await store.read(sessionId)
+        // a conversation has a session id only once something was said in it, and then its file holds that: nothing
+        // read means the file is not there (the SDK gives an empty list for one, not an error — measured, 0.3.332)
+        if (!messages.length) throw new Error("Claude Code has no file for it")
+        const read = foldStored(messages, records.turns(sessionId))
+        held.state = { ...read, sessionId, model }
+        held.read = true
+      } catch (e) {
+        say({ type: "error", convId, message: `What was said in this conversation could not be read back: ${e instanceof Error ? e.message : String(e)}` })
+      } finally {
+        held.reading = null
+      }
+    })())
+  }
+  /** A copy of the conversation's file, against Claude Code's sweep. One that fails is reported; the conversation goes on. */
+  const keep = (sessionId: string | null) => {
+    try {
+      if (sessionId) store.save(sessionId)
+    } catch (e) {
+      console.error(`the file of conversation ${sessionId} could not be kept:`, e)
+    }
+  }
+
+  /** Keep something in the book's records. One that cannot be kept is told; the conversation goes on without it. */
+  const record = (convId: string, what: string, write: () => void) => {
+    try {
+      write()
+    } catch (e) {
+      console.error(`${what} of conversation ${convId} could not be kept:`, e)
+      say({ type: "error", convId, message: `${what} could not be kept: ${e instanceof Error ? e.message : String(e)}` })
+    }
+  }
+
+  /** Read one Claude Code until it ends: fold, keep, pass on. */
+  async function follow(convId: string, session: Session) {
+    const conversation = conversations.get(convId)!
+    try {
+      for await (const message of session.messages) {
+        const before = conversation.state
+        let state = (conversation.state = applyMessage(before, message))
+        const { sessionId } = state
+        if (sessionId && sessionId !== before.sessionId) record(convId, "The conversation's session", () => records.setSession(convId, sessionId))
+        const ended = state.items.length > before.items.length ? state.items.at(-1) : undefined
+        let checks: Checks | null = null
+        if (ended?.type === "turn") {
+          checks = verdictOf(conversation.turn, ended.reason)
+          conversation.turn = newTurn()
+          if (checks) state = conversation.state = { ...state, items: state.items.with(-1, { ...ended, checks }) }
+          if (sessionId && ended.userUuid) {
+            const turn = { sessionId, userUuid: ended.userUuid, reason: ended.reason, isError: ended.isError, ms: ended.ms, cost: ended.cost, checks }
+            record(convId, "The turn's end", () => records.addTurn(turn))
+            keep(sessionId)
+          }
+        }
+        say({ type: "message", convId, message })
+        // the verdict is the app's own: a page folds no message into it, and is given the conversation as it stands
+        if (checks) say({ type: "snapshot", ...snapshot(convId, conversation) })
+        rest(convId, conversation, session)
+        // without a sign-in it can do nothing: the next one starts with the sign-in as it is by then
+        if (ended?.type === "turn" && SIGN_IN_ERRORS.has(ended.reason)) end(convId, conversation, session, "could not go on without a sign-in")
+      }
+    } catch (e) {
+      say({ type: "error", convId, message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      // once more now that it has gone: on its way out Claude Code still wrote to the file
+      keep(conversation.state.sessionId)
+      // Claude Code has gone. What was said stays; the next message starts another, going on with the same session —
+      // unless one has been started already, whose conversation this one's going leaves as it is
+      if (conversation.session === session) {
+        conversation.session = null
+        restless(conversation)
+        withdrawAsks(conversation)
+        conversation.turn = newTurn()
+        conversation.state = { ...conversation.state, status: "idle", live: null }
+        say({ type: "snapshot", ...snapshot(convId, conversation) })
+      }
+    }
+  }
+
+  return {
+    /** Begin a conversation under the page's id for it — or open it, if there is one already. */
+    async start(convId: string): Promise<Snapshot> {
+      if (!find(convId)) {
+        records.create(convId, DEFAULTS.model, DEFAULTS.effort)
+        conversations.set(convId, hold(emptyConversation, true))
+      }
+      const conversation = find(convId)!
+      await readBack(convId, conversation)
+      return snapshot(convId, conversation)
+    },
+    /** A conversation as it stands; one from before this run is read back first. null when there is none. */
+    async open(convId: string): Promise<Snapshot | null> {
+      const conversation = find(convId)
+      if (!conversation) return null
+      await readBack(convId, conversation)
+      return snapshot(convId, conversation)
+    },
+    /** The conversations something was said in, the one used last first. */
+    list: () => records.list(),
+    /** Say something to Claude. Claude Code is started if it is not running — going on with the conversation's
+     *  session, if it had one. */
+    async send(convId: string, text: string): Promise<void> {
+      const conversation = find(convId)
+      if (!conversation) throw new Error(`no conversation ${convId}`)
+      restless(conversation)
+      // its idle Claude Code being ended: said to the next one, not lost in the one going
+      if (conversation.ending) await conversation.ending
+      // what was said before comes first: what Claude Code says now is folded onto it
+      await readBack(convId, conversation)
+      if (!conversation.session) {
+        const kept = records.conversation(convId)
+        if (kept && kept.title === null) record(convId, "The conversation's name", () => records.setTitle(convId, titleOf(text)))
+        const session = openSession({
+          cwd: agentDir, book, writer, model: kept?.model ?? DEFAULTS.model, effort: (kept?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined,
+          ask: asking(convId, conversation),
+          wrote: (segmentId, before, version) => wrote(conversation, segmentId, before, version),
+          stop: (signal) => checkTurn(conversation, signal),
+        })
+        conversation.session = session
+        conversation.following = follow(convId, session)
+      }
+      conversation.session.send(text)
+    },
+    /** The translator's answer to a write Claude asked to make. False when no such write is waiting (answered
+     *  already, or withdrawn). */
+    answer(convId: string, toolUseId: string, decision: "allow" | "always" | "deny"): boolean {
+      const waiting = conversations.get(convId)?.asks.get(toolUseId)
+      if (!waiting) return false
+      waiting.settle(decision)
+      return true
+    },
+    /** Stop the turn under way. The conversation stays; a write still waiting to be allowed is withdrawn. */
+    async stop(convId: string): Promise<void> {
+      const conversation = conversations.get(convId)
+      if (!conversation) return
+      withdrawAsks(conversation)
+      await conversation.session?.interrupt()
+    },
+    /** Hear of everything from now on. Returns what stops the hearing. */
+    watch(heard: (event: HostEvent) => void): () => void {
+      watchers.add(heard)
+      return () => watchers.delete(heard)
+    },
+    /** End every Claude Code, and wait for each to have gone: on its way out it still writes to its file. */
+    async close(): Promise<void> {
+      for (const conversation of conversations.values()) {
+        restless(conversation)
+        withdrawAsks(conversation)
+      }
+      await Promise.all([...conversations.values()].map((c) => c.ending ?? c.session?.close()))
+    },
+  }
+}

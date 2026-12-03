@@ -1,0 +1,30 @@
+{
+  "name": "fitz",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "main": "electron/main.ts",
+  "packageManager": "pnpm@10.17.1",
+  "scripts": {
+    "dev": "pnpm --dir app build && electron .",
+    "check": "pnpm typecheck && pnpm --dir app lint && pnpm --dir app build && pnpm test && pnpm test:electron && pnpm test:e2e",
+    "server": "node server/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"server/**/*.test.ts\" \"electron/**/*.test.ts\"",
+    "test:electron": "ELECTRON_RUN_AS_NODE=1 electron --test \"server/**/*.test.ts\" \"electron/**/*.test.ts\"",
+    "test:e2e": "playwright test",
+    "test:app": "playwright test --config playwright.app.config.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.332",
+    "ws": "8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24",
+    "@types/ws": "^8.18.2",
+    "electron": "^45.5.0",
+    "typescript": "~6.0.2"
+  }
+}

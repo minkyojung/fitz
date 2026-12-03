@@ -1,0 +1,60 @@
+[
+ {
+  "type": "user",
+  "uuid": "e095daac-1ea3-4c17-bc96-f0dcf6581186",
+  "session_id": "b12d58ba-f9e7-4324-b7af-d825b92aa355",
+  "message": {
+   "role": "user",
+   "content": "이 책의 제목이 뭐야?"
+  },
+  "parent_tool_use_id": null,
+  "parent_agent_id": null,
+  "timestamp": "2026-12-03T06:03:37.510Z"
+ },
+ {
+  "type": "assistant",
+  "uuid": "775b5d80-bc2c-4ca2-897a-f38abc254b6d",
+  "session_id": "b12d58ba-f9e7-4324-b7af-d825b92aa355",
+  "message": {
+   "diagnostics": null,
+   "id": "b7ea6e92-fd47-4395-b195-e81d9acf55c3",
+   "container": null,
+   "model": "<synthetic>",
+   "role": "assistant",
+   "stop_details": null,
+   "stop_reason": "stop_sequence",
+   "stop_sequence": "",
+   "type": "message",
+   "usage": {
+    "output_tokens_details": null,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": null,
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 0,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": null,
+    "iterations": null,
+    "speed": null,
+    "fallback_credit": null
+   },
+   "content": [
+    {
+     "type": "text",
+     "text": "Not logged in · Please run /login"
+    }
+   ],
+   "context_management": null
+  },
+  "parent_tool_use_id": null,
+  "parent_agent_id": null,
+  "timestamp": "2026-12-03T06:03:37.548Z"
+ }
+]

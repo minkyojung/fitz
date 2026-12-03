@@ -1,0 +1,426 @@
+// What Claude can do with the book: the fitz tools, served to Claude Code from inside this process (an SDK MCP server).
+// Reads go through the reader, writes through the command layer — there is no other way in (docs/assistant.md §1).
+// Only text leaves: nothing here returns a page image, the PDF's path, or where a paragraph lies on the scan.
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk"
+import { z } from "zod"
+
+import { acceptedForms } from "../../shared/glossary-rule.ts"
+import type { WritePreview, WriteToolName } from "../../shared/live-protocol.ts"
+import { GLOSSARY_KINDS, type Doc, type Segment } from "../../shared/protocol.ts"
+import type { Library } from "../answer.ts"
+import { RequestError, type BookReader } from "../book.ts"
+import { docText } from "../../shared/doc.ts"
+import { replaceRange } from "../command-kit.ts"
+
+/** Characters of source and translation one read may return. A tool result past Claude Code's own limit (25k tokens)
+ *  is moved to a file Claude cannot open here, so a long read stops and says how to go on. */
+export const READ_BUDGET = 20_000
+
+export const READ_TOOL_NAMES = ["book", "read", "glossary", "search"] as const
+/** The names as Claude Code knows them. */
+export const READ_TOOLS = READ_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
+
+export function bookOverview(book: BookReader) {
+  const { title, author } = book.getBook()
+  return {
+    title,
+    author,
+    chapters: book.listChapters().map((c) => ({ id: c.id, idx: c.idx, title: c.title, startPage: c.startPage, paragraphs: c.segmentCount, translated: c.translatedCount })),
+  }
+}
+
+export interface ReadArgs {
+  ids?: number[]
+  chapterId?: number
+  around?: number
+  from?: number
+}
+
+/** Paragraphs: exactly one of `ids` / `chapterId`. `around` widens a single id to its neighbours in the chapter;
+ *  `from` continues a chapter at that idx. Stops at READ_BUDGET and returns `next`, the arguments that go on. */
+export function readParagraphs(book: BookReader, { ids, chapterId, around, from }: ReadArgs) {
+  if ((ids === undefined) === (chapterId === undefined)) throw new RequestError(400, "give either ids or chapterId")
+  if (around !== undefined && ids?.length !== 1) throw new RequestError(400, "around needs exactly one id")
+  if (from !== undefined && chapterId === undefined) throw new RequestError(400, "from goes with chapterId")
+  let rows
+  if (chapterId !== undefined) {
+    rows = book.listSegments(chapterId).filter((s) => s.idx >= (from ?? 0))
+  } else {
+    rows = book.getSegments(ids!)
+    if (around !== undefined) {
+      const centre = rows[0]!
+      rows = book.listSegments(centre.chapterId).filter((s) => Math.abs(s.idx - centre.idx) <= around)
+    }
+  }
+  // their notes, where they have some: an author's in English with its translation, a translator's; and where each is
+  // placed in the translation
+  const notes = new Map<number, { id: number; kind: string; source: string | null; body: string | null; placedAt: string | null }[]>()
+  for (const chapter of new Set(rows.map((s) => s.chapterId)))
+    for (const n of book.listNotes(chapter))
+      notes.set(n.segmentId, [...(notes.get(n.segmentId) ?? []), { id: n.id, kind: n.kind, source: n.kind === "author" ? n.bodySource : null, body: n.body, placedAt: n.targetAnchor?.exact ?? null }])
+  const segments = []
+  let used = 0
+  for (const [i, s] of rows.entries()) {
+    const its = notes.get(s.id) ?? []
+    const size = s.sourceText.length + (s.targetText?.length ?? 0) + its.reduce((n, note) => n + (note.source?.length ?? 0) + (note.body?.length ?? 0), 0)
+    if (segments.length && used + size > READ_BUDGET) {
+      const rest = rows.slice(i)
+      return { segments, next: chapterId !== undefined ? { chapterId, from: rest[0]!.idx } : { ids: rest.map((r) => r.id) } }
+    }
+    // the text and what a write must know of it; "" for no translation yet
+    segments.push({ id: s.id, chapterId: s.chapterId, idx: s.idx, kind: s.kind, pageStart: s.pageStart, pageEnd: s.pageEnd, status: s.status, version: s.version, sourceText: s.sourceText, targetText: s.targetText ?? "", ...(its.length && { notes: its }) })
+    used += size
+  }
+  return { segments }
+}
+
+/** The glossary: each term with its agreed Korean form ("" when not decided yet) and the other accepted forms. */
+export function glossaryEntries(book: BookReader) {
+  return {
+    entries: book.listGlossary().map((entry) => ({
+      term: entry.term,
+      translation: entry.translation.trim(),
+      // the accepted forms but the agreed one: the aliases, read as the checks read them
+      aliases: acceptedForms({ ...entry, translation: "" }),
+      kind: entry.kind,
+    })),
+  }
+}
+
+/** The most paragraphs one search gives: a common word is in most of the book, and a result past Claude Code's limit
+ *  is moved where Claude cannot read it. The total says how many there were. */
+export const SEARCH_LIMIT = 50
+/** Characters of the paragraph on each side of what was found. */
+const AROUND = 40
+
+const SearchArgs = z.strictObject({
+  query: z.string().max(500).refine((query) => query.trim() !== "", "give some text to look for"),
+  side: z.enum(["source", "target"]).optional(),
+})
+
+/** Where the exact text is: in the English source, or with side "target" in the translation. Book order. */
+export function searchBook(book: BookReader, args: { query: string; side?: "source" | "target" }) {
+  const parsed = SearchArgs.safeParse(args)
+  if (!parsed.success) throw new RequestError(400, `search: ${z.prettifyError(parsed.error)}`)
+  const { query, side = "source" } = parsed.data
+  const found = book.searchText(query, side)
+  return {
+    matches: found.slice(0, SEARCH_LIMIT).map((f) => {
+      const at = f.text.indexOf(query)
+      return { id: f.id, chapterId: f.chapterId, chapterTitle: f.chapterTitle, count: f.text.split(query).length - 1, snippet: f.text.slice(Math.max(0, at - AROUND), at + query.length + AROUND) }
+    }),
+    total: found.length,
+  }
+}
+
+// --- writes: Claude's door. Each is the agent's change, under the id of the tool call that made it, and each is put
+// to the translator first (host.ts) with what it would do.
+
+const SET_TRANSLATION = {
+  id: z.number().int().describe("The paragraph's id"),
+  text: z.string().max(50_000).describe("The whole Korean translation. Each line is one block; blank lines are dropped"),
+  expectVersion: z.number().int().describe("The paragraph's `version` as read gave it"),
+}
+const SetTranslation = z.strictObject(SET_TRANSLATION)
+
+const EDIT_TRANSLATION = {
+  id: z.number().int().describe("The paragraph's id"),
+  quote: z.string().min(1).max(5_000).describe("The exact words of the translation to change: found once in it, within one block"),
+  replacement: z.string().max(50_000).describe("What they become; empty to take them out"),
+  expectVersion: z.number().int().describe("The paragraph's `version` as read gave it"),
+}
+const EditTranslation = z.strictObject(EDIT_TRANSLATION)
+
+const SET_GLOSSARY_TERM = {
+  term: z.string().trim().min(1).max(200).describe("The term as the source writes it; as the glossary has it, for one that is there"),
+  translation: z.string().trim().min(1).max(200).describe("Its agreed Korean form"),
+  aliases: z.array(z.string().trim().min(1).max(200)).max(20).optional().describe("The other Korean forms to accept; left out, those there stay"),
+  kind: z.enum(GLOSSARY_KINDS).optional().describe("What it names; left out, what it was (other, for a new term)"),
+  expectTranslation: z.string().nullable().describe("Its agreed form as glossary gave it (\"\" when not decided), or null for a term not in the glossary"),
+}
+const SetGlossaryTerm = z.strictObject(SET_GLOSSARY_TERM)
+
+const ADD_TRANSLATOR_NOTE = {
+  id: z.number().int().describe("The paragraph's id"),
+  quote: z.string().min(1).max(500).describe("The exact words of the translation the note is on: found once in it, within one block"),
+  body: z.string().trim().min(1).max(10_000).describe("The note, in Korean"),
+  expectVersion: z.number().int().describe("The paragraph's `version` as read gave it"),
+}
+const AddTranslatorNote = z.strictObject(ADD_TRANSLATOR_NOTE)
+
+const SET_NOTE = {
+  noteId: z.number().int().describe("The note's id, as read gave it"),
+  body: z.string().trim().min(1).max(10_000).describe("Its text: an author's note's Korean translation, or a translator's note as it becomes"),
+  expectBody: z.string().nullable().describe("Its text as read gave it (`body`), null for none"),
+}
+const SetNote = z.strictObject(SET_NOTE)
+
+/** A write as it would be made, worked out from what Claude sent before the translator is asked: what they are shown,
+ *  and the making of it once allowed — as Claude's, under the tool call's id, so that its turn can find it again and
+ *  take it back. Every tool that writes gives one; asking, the card and Undo from here know nothing else of it. */
+interface Planned {
+  preview: WritePreview
+  make: (library: AgentLibrary, toolUseId: string) => Record<string, unknown>
+}
+
+/** What was sent, as the tool expects it, or a 400 saying what is wrong with it. */
+const sent = <S extends z.ZodType>(schema: S, name: WriteToolName, input: unknown): z.infer<S> => {
+  const parsed = schema.safeParse(input)
+  if (!parsed.success) throw new RequestError(400, `${name}: ${z.prettifyError(parsed.error)}`)
+  return parsed.data
+}
+const changedSince = (id: number) => new RequestError(409, `¶${id} changed since you read it; read it again before writing`)
+/** The paragraph, if it is still at the version Claude read. */
+const asRead = (book: BookReader, id: number, expectVersion: number): Segment => {
+  const current = book.getSegments([id])[0]!
+  if (current.version !== expectVersion) throw changedSince(id)
+  return current
+}
+
+/** A paragraph's translation, written always as a draft: confirming is the translator's. Over the version read gave:
+ *  checked here, and again by the command inside its transaction, the same check the editor's saves get. */
+function translation(current: Segment, targetDoc: Doc): Planned {
+  if (docText(targetDoc) === (current.targetText ?? "")) throw new RequestError(400, `¶${current.id}'s translation is already this text`)
+  return {
+    preview: { kind: "translation", segmentId: current.id, before: current.targetText ?? "", after: docText(targetDoc), status: current.status, demoted: current.status === "reviewed" || current.status === "final" },
+    make({ writer, wrote }, toolUseId) {
+      let saved
+      try {
+        saved = writer.execute("updateSegment", { id: current.id, targetDoc, status: "draft", expectVersion: current.version }, { actor: "agent", toolUseId }) as Segment
+      } catch (e) {
+        throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
+      }
+      wrote?.(saved.id, current.targetText ?? "", saved.version)
+      return { id: saved.id, status: saved.status, version: saved.version, targetText: saved.targetText }
+    },
+  }
+}
+
+/** What each tool would write, from what Claude sent — or the reason it cannot (a RequestError, said to Claude). */
+const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Planned> = {
+  /** A translator's note at words of a paragraph's translation, over the version Claude read: the server places it. */
+  add_translator_note(book, input) {
+    const { id, quote, body, expectVersion } = sent(AddTranslatorNote, "add_translator_note", input)
+    const current = asRead(book, id, expectVersion)
+    if (!current.targetDoc || !current.targetText?.trim()) throw new RequestError(400, `¶${id} has no translation yet to place a note in`)
+    if (/[\r\n]/.test(quote)) throw new RequestError(400, "a note is placed at words within one block of the translation")
+    const text = docText(current.targetDoc)
+    const at = text.indexOf(quote)
+    if (at === -1) throw new RequestError(400, `“${quote}” is not in ¶${id}'s translation`)
+    if (text.indexOf(quote, at + 1) !== -1) throw new RequestError(400, `“${quote}” is in ¶${id}'s translation more than once; quote more of it`)
+    return {
+      preview: { kind: "note", segmentId: id, noteId: null, noteKind: "translator", quote, source: null, before: null, after: body },
+      make({ writer }, toolUseId) {
+        try {
+          return writer.execute("addNote", { segmentId: id, at: { start: at, end: at + quote.length, expectVersion }, body }, { actor: "agent", toolUseId }) as Record<string, unknown>
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? changedSince(id) : e
+        }
+      },
+    }
+  },
+  /** A note's text — an author's translated, a translator's rewritten — over the text Claude read. */
+  set_note(book, input) {
+    const { noteId, body, expectBody } = sent(SetNote, "set_note", input)
+    const note = book.getNote(noteId)
+    if (!note) throw new RequestError(404, `there is no note ${noteId}`)
+    const read = new RequestError(409, `note ${noteId} changed since you read it; read its paragraph again`)
+    if ((note.body ?? null) !== (expectBody || null)) throw read
+    if (body === note.body) throw new RequestError(400, `note ${noteId} is already this text`)
+    return {
+      preview: { kind: "note", segmentId: note.segmentId, noteId, noteKind: note.kind, quote: note.targetAnchor?.exact ?? null, source: note.kind === "author" ? note.bodySource : null, before: note.body, after: body },
+      make({ writer }, toolUseId) {
+        try {
+          return writer.execute("setNote", { id: noteId, body, was: { body: note.body } }, { actor: "agent", toolUseId }) as Record<string, unknown>
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? read : e
+        }
+      },
+    }
+  },
+  /** A term's agreed form, and what was named of the rest, over the form Claude read — as the translator could set it. */
+  set_glossary_term(book, input) {
+    const { term, translation, aliases, kind, expectTranslation } = sent(SetGlossaryTerm, "set_glossary_term", input)
+    const glossary = book.listGlossary()
+    const other = glossary.find((entry) => entry.term !== term && entry.term.toLowerCase() === term.toLowerCase())
+    if (other) throw new RequestError(400, `the glossary has this term as “${other.term}”; use that`)
+    const cur = glossary.find((entry) => entry.term === term) ?? null
+    const read = new RequestError(409, `“${term}” changed since you read it; read the glossary again`)
+    if (!cur && expectTranslation !== null) throw new RequestError(409, `“${term}” is not in the glossary any more; read it again`)
+    if (cur && (expectTranslation === null || expectTranslation.trim() !== cur.translation.trim())) throw read
+    const before = cur && { translation: cur.translation, aliases: cur.aliases, kind: cur.kind }
+    const after = { translation, aliases: aliases ? aliases.join(", ") : (cur?.aliases ?? ""), kind: kind ?? cur?.kind ?? "other" }
+    if (before && before.translation === after.translation && before.aliases === after.aliases && before.kind === after.kind) throw new RequestError(400, `“${term}” is already so in the glossary`)
+    return {
+      preview: { kind: "term", term, before, after },
+      make({ writer }, toolUseId) {
+        try {
+          return writer.execute("setGlossaryTerm", { bookId: book.getBook().id, term, ...after, was: before }, { actor: "agent", toolUseId }) as Record<string, unknown>
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? read : e
+        }
+      },
+    }
+  },
+  set_translation(book, input) {
+    const { id, text, expectVersion } = sent(SetTranslation, "set_translation", input)
+    const current = asRead(book, id, expectVersion)
+    // one block a line: blank lines and the space around a line are not part of the translation
+    const blocks = text.split("\n").map((line) => line.trim()).filter(Boolean)
+    if (!blocks.length) throw new RequestError(400, "set_translation: the translation is empty")
+    return translation(current, { type: "doc", content: blocks.map((block) => ({ type: "paragraph", content: [{ type: "text", text: block }] })) })
+  },
+  edit_translation(book, input) {
+    const { id, quote, replacement, expectVersion } = sent(EditTranslation, "edit_translation", input)
+    // the version first: words that went with a change are not reported as missing
+    const current = asRead(book, id, expectVersion)
+    if (!current.targetDoc || !current.targetText?.trim()) throw new RequestError(400, `¶${id} has no translation yet; write it with set_translation`)
+    if (/[\r\n]/.test(quote + replacement)) throw new RequestError(400, "edit_translation changes words within one block; to change the blocks, use set_translation")
+    const text = docText(current.targetDoc)
+    const at = text.indexOf(quote)
+    if (at === -1) throw new RequestError(400, `“${quote}” is not in ¶${id}'s translation`)
+    if (text.indexOf(quote, at + 1) !== -1) throw new RequestError(400, `“${quote}” is in ¶${id}'s translation more than once; quote more of it`)
+    const targetDoc = replaceRange(current.targetDoc, at, at + quote.length, replacement)
+    // a blank line already there is the translator's; this edit may not make another
+    const blanks = (doc: Doc) => docText(doc).split("\n").filter((block) => !block.trim()).length
+    if (blanks(targetDoc) > blanks(current.targetDoc)) throw new RequestError(400, "the edit would empty a block; to take a block out, use set_translation")
+    return translation(current, targetDoc)
+  },
+}
+
+function planned(book: BookReader, name: string, input: unknown): Planned {
+  if (!Object.hasOwn(WRITERS, name)) throw new RequestError(404, `${name} is not something Claude can write with`)
+  return WRITERS[name as WriteToolName](book, input)
+}
+
+/** What Claude's write would do. Nothing is written. */
+export function previewWrite(book: BookReader, name: string, input: unknown): WritePreview {
+  return planned(book, name, input).preview
+}
+
+/** What Claude's tools work on. `wrote` hears of each write of a translation once it is made: the paragraph, the
+ *  translation it had before ("" for none), and the version it has now. It is told in the tool's own call, so it never
+ *  waits on what Claude Code streams. */
+export interface AgentLibrary extends Library {
+  wrote?: (segmentId: number, before: string, version: number) => void
+}
+
+/** Make Claude's write, as it was shown. */
+export function makeWrite(library: AgentLibrary, name: string, input: unknown, toolUseId: string) {
+  const plan = planned(library.book, name, input)
+  // without the tool call's id the change could not be found again by its turn, to be taken back
+  if (!toolUseId) throw new Error(`${name}: the tool call has no id`)
+  return plan.make(library, toolUseId)
+}
+
+/** A tool's answer: as text for the model, and as it is for whoever reads the stream. */
+const result = (data: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data })
+/** What went wrong, said to Claude as the tool's error: it can read again, or say so. */
+const failed = (e: unknown) => ({ content: [{ type: "text" as const, text: e instanceof Error ? e.message : String(e) }], isError: true })
+const answer = (make: () => Record<string, unknown>) => async () => {
+  try {
+    return result(make())
+  } catch (e) {
+    if (e instanceof RequestError) return failed(e)
+    throw e
+  }
+}
+// read tools never change anything; alwaysLoad keeps them in the prompt, so Claude does not have to look them up first
+const READ_ONLY = { annotations: { readOnlyHint: true }, alwaysLoad: true }
+
+const WRITES = { annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true }, alwaysLoad: true }
+
+/** The id Claude Code gives a tool call, as it hands it to the tool (measured, 2.1.332): the same as the stream's
+ *  tool_use.id. "" when it is not there. */
+const toolUseIdOf = (extra: unknown): string => {
+  const meta = typeof extra === "object" && extra !== null ? (extra as { _meta?: unknown })._meta : undefined
+  const id = typeof meta === "object" && meta !== null ? (meta as Record<string, unknown>)["claudecode/toolUseId"] : undefined
+  return typeof id === "string" ? id : ""
+}
+
+export function fitzServer(library: AgentLibrary) {
+  return createSdkMcpServer({ name: "fitz", version: "1", tools: fitzTools(library) })
+}
+
+export function fitzTools(library: AgentLibrary) {
+  const { book } = library
+  return [
+    tool("book", "The book being translated: its title and author, and its chapters in order with how many paragraphs each has and how many are translated.", {}, answer(() => bookOverview(book)), READ_ONLY),
+    tool(
+      "read",
+      "Read paragraphs: the English source, the Korean translation so far (empty if none), its status, and its version. " +
+        "Give `ids`, or `chapterId` for a whole chapter. With one id, `around: n` adds n paragraphs before and after it in the same chapter. " +
+        "Long reads stop part way and return `next`: call read again with exactly those arguments to continue.",
+      {
+        ids: z.array(z.number().int()).min(1).max(200).optional().describe("Paragraph ids, returned in book order"),
+        chapterId: z.number().int().optional().describe("Read a chapter's paragraphs in order"),
+        around: z.number().int().min(1).max(10).optional().describe("With exactly one id: paragraphs on each side to include"),
+        from: z.number().int().min(0).optional().describe("With chapterId: start at this paragraph idx (as given in `next`)"),
+      },
+      (args) => answer(() => readParagraphs(book, args))(),
+      READ_ONLY,
+    ),
+    tool(
+      "glossary",
+      "The book's glossary: each English term with its agreed Korean form (`translation`), the other accepted forms (`aliases`), and its kind. " +
+        "Write a term in its agreed form; an empty translation means the form is not decided yet.",
+      {},
+      answer(() => glossaryEntries(book)),
+      READ_ONLY,
+    ),
+    tool(
+      "search",
+      "Find the paragraphs whose English source — or, with side \"target\", whose Korean translation — holds the exact text (case counts). " +
+        `Gives each paragraph's id and chapter, how many times the text is in it, and the words around the first. At most ${SEARCH_LIMIT} paragraphs, in book order; \`total\` says how many there are.`,
+      {
+        query: z.string().min(1).max(500).describe("The exact text to find"),
+        side: z.enum(["source", "target"]).optional().describe("source (the default): the English; target: the translation so far"),
+      },
+      (args) => answer(() => searchBook(book, args))(),
+      READ_ONLY,
+    ),
+    tool(
+      "set_translation",
+      "Write a paragraph's Korean translation, replacing all of what is there. The translator is shown the change and decides whether it is made. " +
+        "It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
+        "if the paragraph changed since, nothing is written and you must read it again.",
+      SET_TRANSLATION,
+      (args, extra) => answer(() => makeWrite(library, "set_translation", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+    tool(
+      "edit_translation",
+      "Change some words of a paragraph's Korean translation and keep the rest as it is. `quote` is the exact words to change, found once in the translation; `replacement` is what they become. " +
+        "The translator is shown the change and decides whether it is made. It is saved as a draft (a confirmed paragraph goes back to draft). Give `expectVersion`, the paragraph's `version` as read gave it; " +
+        "if the paragraph changed since, nothing is written and you must read it again. For a first translation, or to change most of one, use set_translation.",
+      EDIT_TRANSLATION,
+      (args, extra) => answer(() => makeWrite(library, "edit_translation", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+    tool(
+      "set_glossary_term",
+      "Set a glossary term's agreed Korean form — and, if you name them, its other accepted forms and what it names — or add a term the glossary does not have. " +
+        "The translator is shown the change and decides whether it is made. Give `expectTranslation`, the agreed form as glossary gave it (\"\" when not decided), or null for a new term; " +
+        "if the glossary changed since, nothing is set and you must read it again.",
+      SET_GLOSSARY_TERM,
+      (args, extra) => answer(() => makeWrite(library, "set_glossary_term", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+    tool(
+      "add_translator_note",
+      "Add a translator's note at some words of a paragraph's Korean translation. `quote` is the exact words it is on, found once in the translation, within one block. " +
+        "The translator is shown the note and decides whether it is made. Give `expectVersion`, the paragraph's `version` as read gave it; if the paragraph changed since, nothing is made and you must read it again.",
+      ADD_TRANSLATOR_NOTE,
+      (args, extra) => answer(() => makeWrite(library, "add_translator_note", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+    tool(
+      "set_note",
+      "Write a note's text: an author's note's Korean translation (read gives the note in English as `source`), or a translator's note as it becomes. " +
+        "The translator is shown the change and decides whether it is made. Give `expectBody`, its text as read gave it (`body`), null for none; if it changed since, nothing is written and you must read it again.",
+      SET_NOTE,
+      (args, extra) => answer(() => makeWrite(library, "set_note", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+  ]
+}

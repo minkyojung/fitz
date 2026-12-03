@@ -1,0 +1,245 @@
+// Reading a book's database. Nothing here writes: the file is opened read-only, and every row is checked against
+// the protocol before it leaves — a row that is not as docs/data-contract.md says is an error, never a guess.
+import { existsSync } from "node:fs"
+import { basename } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+
+import { z } from "zod"
+
+import { termPattern } from "../shared/glossary-rule.ts"
+import { Book, Chapter, GlossaryTerm, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { LATEST } from "./migrate.ts"
+
+/** A request that cannot be answered as asked: 400 for what was sent, 404 for what is not there. */
+export class RequestError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = "RequestError"
+    this.status = status
+  }
+}
+
+/** The database file, opened so that it cannot be written. A file that is not there is not created. */
+export function openReadOnly(path: string): DatabaseSync {
+  if (!existsSync(path)) throw new Error(`no book database at ${path}`)
+  // others have the book open too: while one of them rebuilds what WAL shares, wait for it rather than fail
+  return new DatabaseSync(path, { readOnly: true, timeout: 5000 })
+}
+
+/** `what` as the protocol has it, or an error naming it: the database holds something the contract does not allow. */
+const checked = <S extends z.ZodType>(schema: S, what: string, make: () => unknown): z.infer<S> => {
+  try {
+    return schema.parse(make())
+  } catch (e) {
+    const why = e instanceof z.ZodError ? z.prettifyError(e) : e instanceof Error ? e.message : String(e)
+    throw new Error(`${what} is not as the data contract says: ${why}`, { cause: e })
+  }
+}
+
+/** Paragraphs with their draft, if one is kept. Followed by a WHERE on `s`. */
+const SEGMENT_ROWS = `
+  SELECT s.id, s.chapter_id, s.idx, s.kind, s.page_start, s.page_end, s.source_text, s.source_doc, s.ocr_text, s.target_text,
+         s.target_doc, s.status, s.verified, s.version,
+         ds.doc AS source_draft_doc, ds.base_version AS source_draft_base, ds.saved_at AS source_draft_saved,
+         dt.doc AS target_draft_doc, dt.base_version AS target_draft_base, dt.saved_at AS target_draft_saved,
+         sb.source_text AS source_before
+  FROM segment s
+  LEFT JOIN draft ds ON ds.segment_id = s.id AND ds.side = 'source'
+  LEFT JOIN draft dt ON dt.segment_id = s.id AND dt.side = 'target'
+  LEFT JOIN source_before sb ON sb.segment_id = s.id AND sb.flagged = 1 AND sb.seen_at IS NULL`
+
+/** A row of SEGMENT_ROWS, with its boxes, as the protocol has a paragraph. */
+const toSegment = (r: Record<string, unknown>, boxes: Record<string, unknown>[]): Segment =>
+  checked(Segment, `paragraph ${r.id}`, () => ({
+    id: r.id, chapterId: r.chapter_id, idx: r.idx, kind: r.kind, pageStart: r.page_start, pageEnd: r.page_end,
+    sourceText: r.source_text, sourceDoc: JSON.parse(String(r.source_doc)), ocrText: r.ocr_text,
+    boxes: boxes.map((b) => ({ pageNo: b.page_no, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 })),
+    targetText: r.target_text, targetDoc: r.target_doc === null ? null : JSON.parse(String(r.target_doc)),
+    status: r.status, verified: r.verified === 1, version: r.version,
+    drafts: { source: draftOf(r, "source"), target: draftOf(r, "target") },
+    sourceBefore: r.source_before,
+  }))
+const draftOf = (r: Record<string, unknown>, side: "source" | "target") =>
+  r[`${side}_draft_doc`] === null ? null : { doc: JSON.parse(String(r[`${side}_draft_doc`])), baseVersion: r[`${side}_draft_base`], savedAt: r[`${side}_draft_saved`] }
+
+const queries = new WeakMap<DatabaseSync, ReturnType<typeof prepareSegments>>()
+function prepareSegments(db: DatabaseSync) {
+  const rows = { chapter: db.prepare(`${SEGMENT_ROWS} WHERE s.chapter_id = ? ORDER BY s.idx`), one: db.prepare(`${SEGMENT_ROWS} WHERE s.id = ?`) }
+  const boxes = {
+    chapter: db.prepare("SELECT b.* FROM segment_box b JOIN segment s ON s.id = b.segment_id WHERE s.chapter_id = ? ORDER BY b.page_no"),
+    one: db.prepare("SELECT * FROM segment_box WHERE segment_id = ? ORDER BY page_no"),
+  }
+  return { rows, boxes }
+}
+
+/** Paragraphs as the page is given them — each with its boxes on the scan and its draft — by chapter (in order) or by id. */
+export function readSegments(db: DatabaseSync, by: "chapter" | "one", key: number): Segment[] {
+  let q = queries.get(db)
+  if (!q) queries.set(db, (q = prepareSegments(db)))
+  const boxes = new Map<unknown, Record<string, unknown>[]>()
+  for (const b of q.boxes[by].all(key)) boxes.set(b.segment_id, [...(boxes.get(b.segment_id) ?? []), b])
+  return q.rows[by].all(key).map((r) => toSegment(r, boxes.get(r.id) ?? []))
+}
+
+/** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
+const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
+export type PlacedNote = z.infer<typeof PlacedNote>
+
+const toNote = (r: Record<string, unknown>): Note =>
+  checked(Note, `note ${String(r.id)}`, () => {
+    const anchor = (side: "src" | "tgt") =>
+      r[`${side}_exact`] === null ? null : { exact: r[`${side}_exact`], prefix: r[`${side}_prefix`] ?? "", suffix: r[`${side}_suffix`] ?? "", start: r[`${side}_start`], end: r[`${side}_end`] }
+    return {
+      id: r.id, segmentId: r.segment_id, kind: r.kind, sourceAnchor: anchor("src"), targetAnchor: anchor("tgt"),
+      // a page 0 is none: the import found no number
+      bodySource: r.body_source, body: r.body_target, linked: r.anchored === 1, page: r.orig_page || null, quote: r.orig_quote,
+    }
+  })
+
+/** A paragraph a search found: where it is, and the text it was found in. */
+export interface Found {
+  id: number
+  chapterId: number
+  chapterTitle: string
+  text: string
+}
+
+export type BookReader = ReturnType<typeof openBook>
+
+export function openBook(path: string) {
+  const db = openReadOnly(path)
+  try {
+    // per connection, not kept in the file (data contract §1)
+    db.exec("PRAGMA foreign_keys = ON")
+    // a database from before paragraph versions has no guard against one writer overwriting another: refuse it
+    if (!db.prepare("PRAGMA table_info(segment)").all().some((c) => c.name === "version"))
+      throw new Error(`${path} has no paragraph versions (segment.version)`)
+    // the book is brought to this app's version before it is opened (migrate.ts); anything else is not read
+    const version = Number(Object.values(db.prepare("PRAGMA user_version").get() ?? {})[0])
+    if (version !== LATEST) throw new Error(`${path} is at book version ${version}, and this app reads version ${LATEST}`)
+    const bookRow = db.prepare("SELECT id, title, author FROM book ORDER BY id LIMIT 1")
+    const first = bookRow.get()
+    if (!first) throw new Error(`${path} has no book in it`)
+    const bookId = Number(first.id)
+
+    const chapterRows = db.prepare(
+      `SELECT c.id, c.idx, c.title, c.start_page,
+              count(s.id) AS segments,
+              coalesce(sum(s.target_doc IS NOT NULL), 0) AS translated,
+              coalesce(sum(s.status IN ('reviewed', 'final')), 0) AS confirmed,
+              coalesce(sum(s.verified = 1), 0) AS verified,
+              (SELECT count(*) FROM source_before b JOIN segment t ON t.id = b.segment_id WHERE t.chapter_id = c.id AND b.flagged = 1 AND b.seen_at IS NULL) AS source_changed
+       FROM chapter c LEFT JOIN segment s ON s.chapter_id = c.id
+       WHERE c.book_id = ? GROUP BY c.id ORDER BY c.idx`,
+    )
+    const chapterExists = db.prepare("SELECT 1 FROM chapter WHERE id = ? AND book_id = ?")
+    const pageRows = db.prepare("SELECT page_no, pdf_index, image_path FROM page WHERE book_id = ? ORDER BY pdf_index")
+    const glossaryRows = db.prepare("SELECT term, translation, aliases, kind FROM glossary WHERE book_id = ? ORDER BY term COLLATE NOCASE")
+    const sourceTexts = db.prepare("SELECT s.id, s.chapter_id, s.source_text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY c.idx, s.idx")
+    const notes = (where: string) => db.prepare(`SELECT n.* FROM note n JOIN segment s ON s.id = n.segment_id JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND ${where} ORDER BY c.idx, s.idx, n.src_start IS NULL, n.src_start, n.id`)
+    const chapterNotes = notes("c.id = ?")
+    const oneNote = notes("n.id = ?")
+    const unlinkedNotes = notes("n.kind = 'author' AND n.anchored = 0")
+    const noteRows = db.prepare("SELECT id, kind, tgt_exact AS quote FROM note WHERE segment_id = ? AND tgt_exact <> '' ORDER BY id")
+    const glossary = () => glossaryRows.all(bookId).map((r) => checked(GlossaryTerm, `glossary entry ${String(r.term)}`, () => ({ ...r, aliases: r.aliases ?? "" })))
+    // instr: the exact text, case and all. The column is chosen here, never from what was asked.
+    const search = {
+      source: db.prepare("SELECT s.id, s.chapter_id, c.title, s.source_text AS text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND instr(s.source_text, ?) > 0 ORDER BY c.idx, s.idx"),
+      target: db.prepare("SELECT s.id, s.chapter_id, c.title, s.target_text AS text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND instr(s.target_text, ?) > 0 ORDER BY c.idx, s.idx"),
+    }
+
+    return {
+      getBook(): Book {
+        return checked(Book, "the book", () => {
+          const r = bookRow.get()
+          return { id: r?.id, title: r?.title, author: r?.author }
+        })
+      },
+
+      /** Chapters in book order with their counts. */
+      listChapters(): Chapter[] {
+        return chapterRows.all(bookId).map((r) =>
+          checked(Chapter, `chapter ${r.id}`, () => ({
+            id: r.id, idx: r.idx, title: r.title, startPage: r.start_page,
+            segmentCount: r.segments, translatedCount: r.translated, confirmedCount: r.confirmed, verifiedCount: r.verified, sourceChangedCount: r.source_changed,
+          })),
+        )
+      },
+
+      /** A chapter's paragraphs in order. */
+      listSegments(chapterId: number): Segment[] {
+        if (!chapterExists.get(chapterId, bookId)) throw new RequestError(404, `chapter ${chapterId} not found`)
+        return readSegments(db, "chapter", chapterId)
+      },
+
+      /** The paragraphs with these ids, in book order. One that is not there is a 404 naming it. */
+      getSegments(ids: number[]): Segment[] {
+        const found = ids.map((id) => {
+          const [segment] = readSegments(db, "one", id)
+          if (!segment) throw new RequestError(404, `paragraph ${id} not found`)
+          return segment
+        })
+        const order = new Map(chapterRows.all(bookId).map((c, i) => [c.id, i]))
+        return found.sort((a, b) => (order.get(a.chapterId) ?? 0) - (order.get(b.chapterId) ?? 0) || a.idx - b.idx)
+      },
+
+      /** The scanned pages in the order of the PDF. Only the file's name is kept of where the import put the picture:
+       *  the server gives it from the book's pages folder (data contract §6). */
+      listPages(): Page[] {
+        return pageRows.all(bookId).map((r) =>
+          checked(Page, `page ${r.page_no}`, () => ({ pageNo: r.page_no, pdfIndex: r.pdf_index, image: `/pages/${encodeURIComponent(basename(String(r.image_path)))}` })),
+        )
+      },
+
+      /** The book's glossary, by term. */
+      listGlossary(): GlossaryTerm[] {
+        return glossary()
+      },
+
+      /** The glossary, and where each term is in the source, found as the checks find it (shared/glossary-rule.ts). */
+      glossaryInBook(): GlossaryTermInBook[] {
+        const paragraphs = sourceTexts.all(bookId)
+        return glossary().map((entry) => {
+          const pattern = termPattern(entry.term)
+          const found = paragraphs.filter((p) => pattern.test(String(p.source_text)))
+          return { ...entry, mentions: found.length, first: found[0] ? { segmentId: Number(found[0].id), chapterId: Number(found[0].chapter_id) } : null }
+        })
+      },
+
+      /** A chapter's notes, in the order of the text. */
+      /** A note of the book, by its id; null when there is none. */
+      getNote(id: number): Note | null {
+        const row = oneNote.get(bookId, id)
+        return row ? toNote(row) : null
+      },
+
+      listNotes(chapterId: number): Note[] {
+        if (!chapterExists.get(chapterId, bookId)) throw new RequestError(404, `chapter ${chapterId} not found`)
+        return chapterNotes.all(bookId, chapterId).map(toNote)
+      },
+
+      /** The author's notes the import could not tie to a paragraph. */
+      listUnlinkedNotes(): Note[] {
+        return unlinkedNotes.all(bookId).map(toNote)
+      },
+
+      /** The notes placed in a paragraph's translation, with the words each is placed at. */
+      placedNotes(segmentId: number): PlacedNote[] {
+        return noteRows.all(segmentId).map((r) => checked(PlacedNote, `note ${String(r.id)}`, () => ({ ...r })))
+      },
+
+      /** The paragraphs whose source (or translation) holds `text` exactly, in book order. */
+      searchText(text: string, side: "source" | "target"): Found[] {
+        return search[side].all(bookId, text).map((r) => ({ id: Number(r.id), chapterId: Number(r.chapter_id), chapterTitle: String(r.title), text: String(r.text) }))
+      },
+
+      close(): void {
+        db.close()
+      },
+    }
+  } catch (e) {
+    db.close()
+    throw e
+  }
+}
