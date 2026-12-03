@@ -18,7 +18,8 @@ export async function bookCopy(dir: string, as: "prototype" | "migrated"): Promi
   mkdirSync(dir, { recursive: true })
   const path = join(dir, "book.db")
   const backupDir = join(dir, "backups")
-  const source = new DatabaseSync(COPY, { readOnly: true })
+  // every test file copies the same book, at the same time: while one rebuilds what WAL shares, the others wait
+  const source = new DatabaseSync(COPY, { readOnly: true, timeout: 5000 })
   try {
     await backup(source, path)
   } finally {

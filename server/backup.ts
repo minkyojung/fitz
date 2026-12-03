@@ -86,7 +86,8 @@ const dayOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padSta
 export function dailyBackups(path: string, dir: string, { days = DAYS, now = () => new Date() }: { days?: number; now?: () => Date } = {}) {
   const name = basename(path, ".db")
   const isCopy = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.\\d{4}-\\d{2}-\\d{2}\\.db$`)
-  const db = new DatabaseSync(path, { readOnly: true })
+  // the book is open in the writer too: while it rebuilds what WAL shares, wait for it rather than miss the day's copy
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
   /** The book's data_version when its last copy was taken. */
   let taken: unknown = null
   let queue: Promise<unknown> = Promise.resolve()

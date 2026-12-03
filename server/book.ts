@@ -23,7 +23,8 @@ export class RequestError extends Error {
 /** The database file, opened so that it cannot be written. A file that is not there is not created. */
 export function openReadOnly(path: string): DatabaseSync {
   if (!existsSync(path)) throw new Error(`no book database at ${path}`)
-  return new DatabaseSync(path, { readOnly: true })
+  // others have the book open too: while one of them rebuilds what WAL shares, wait for it rather than fail
+  return new DatabaseSync(path, { readOnly: true, timeout: 5000 })
 }
 
 /** `what` as the protocol has it, or an error naming it: the database holds something the contract does not allow. */
