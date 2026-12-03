@@ -7,6 +7,7 @@ import { findTerms, missingForms } from "@shared/glossary-rule.ts"
 import type { Doc, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { DocText } from "@/components/doc-text"
+import { NoteList } from "@/components/note-list"
 import { NoteMarks } from "@/components/note-mark"
 import { SegmentEditor } from "@/components/segment-editor"
 import { SourceChangedMark } from "@/components/source-changed-mark"
@@ -30,7 +31,7 @@ const STATUS_DOT: Record<Segment["status"], string> = { untranslated: "bg-border
 const EMPTY: Doc = { type: "doc", content: [{ type: "paragraph" }] }
 
 /** One paragraph: its source, its status, its translation — which a click opens for editing. */
-export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourceSeen }: {
+export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourceSeen, onNotesChanged }: {
   segment: Segment
   target: SideEdit
   /** The paragraph's notes, and their marks in the translation shown (shared/note-marks.ts). */
@@ -40,6 +41,8 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
   terms: TermHandles
   /** Called once the translator has looked at how the paragraph's source changed under its translation. */
   onSourceSeen: () => void
+  /** Called once a note of the paragraph was changed, or taken away. */
+  onNotesChanged: () => void
 }) {
   const target = t.shown
   const { draft, editing, onEdit, onLeave, onCancel, onDraft, onDiscard } = t
@@ -66,34 +69,36 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
         {segment.sourceBefore !== null && <SourceChangedMark segmentId={segment.id} before={segment.sourceBefore} after={segment.sourceText} onSeen={onSourceSeen} />}
       </div>
       <span role="img" aria-label={STATUS_LABEL[segment.status]} title={STATUS_LABEL[segment.status]} className={cn("mt-2 size-1.5 rounded-full", STATUS_DOT[segment.status])} />
-      {editing ? (
-        <div data-side="target" data-translated={target !== null}>
-          <SegmentEditor lang="ko" doc={editing.doc ?? EMPTY} caret={editing.caret} className={cn(words, "outline-none")} onLeave={onLeave} onCancel={onCancel} onDraft={onDraft} />
-        </div>
-      ) : (
-        <div className="flex min-w-0 flex-col gap-2">
-        <div
-          data-side="target"
-          data-translated={target !== null}
-          lang="ko"
-          className={cn(words, "cursor-text", target === null && "text-muted-foreground")}
-          onClick={(event) => {
-            // words dragged over to copy are a selection, not a wish to edit
-            if (!window.getSelection()?.isCollapsed) return
-            onEdit(target ? caretAt(event) : "end")
-          }}
-        >
-          {target ? <DocText doc={target} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
-        </div>
-        {draft && (
+      {/* the translation, read or edited, and under it the paragraph's notes, whichever it is */}
+      <div className="flex min-w-0 flex-col gap-2">
+        {editing ? (
+          <div data-side="target" data-translated={target !== null}>
+            <SegmentEditor lang="ko" doc={editing.doc ?? EMPTY} caret={editing.caret} className={cn(words, "outline-none")} onLeave={onLeave} onCancel={onCancel} onDraft={onDraft} />
+          </div>
+        ) : (
+          <div
+            data-side="target"
+            data-translated={target !== null}
+            lang="ko"
+            className={cn(words, "cursor-text", target === null && "text-muted-foreground")}
+            onClick={(event) => {
+              // words dragged over to copy are a selection, not a wish to edit
+              if (!window.getSelection()?.isCollapsed) return
+              onEdit(target ? caretAt(event) : "end")
+            }}
+          >
+            {target ? <DocText doc={target} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
+          </div>
+        )}
+        {!editing && draft && (
           <div data-draft className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>Unsaved draft{draft.changedSince && " — the paragraph changed since"}</span>
             <Button variant="outline" size="xs" onClick={() => onEdit("end")}>Resume</Button>
             <Button variant="ghost" size="xs" onClick={onDiscard}>Discard</Button>
           </div>
         )}
-        </div>
-      )}
+        <NoteList notes={notes.notes} onChanged={onNotesChanged} />
+      </div>
     </article>
   )
 }

@@ -69,7 +69,7 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
   return (
     <div ref={rows} className="flex flex-1 flex-col px-4 pb-8">
       {segments.map((segment) => (
-        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} notes={notes.get(segment.id)!} glossary={glossary} terms={terms} onSourceSeen={onChanged} />
+        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} notes={notes.get(segment.id)!} glossary={glossary} terms={terms} onSourceSeen={onChanged} onNotesChanged={onChanged} />
       ))}
       <SelectionBar root={rows} offer={(chosen, done) => (chosen.side === "source" ? <AddToGlossary words={chosen.words} glossary={glossary} done={done} onChanged={onChanged} /> : null)} />
       <TermPopover handle={terms.form} terms={glossary} onChanged={onChanged} />
