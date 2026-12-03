@@ -32,6 +32,27 @@ test("one save asks for the book again once", async ({ page, door, sql }) => {
   // the sidebar's count comes from a read made after the save: by then every read the save set off has been asked for
   await expect(badge).toHaveText(`${done! + 1}/${total}`)
   await expect(target).toHaveText("한 번만 다시 묻는 번역")
-  // the save's own word of it and the server's are one change
-  expect(asked).toEqual({ hello: 1, getBook: 1, listChapters: 1, listPages: 1, listGlossary: 1, getSettings: 1, listSegments: 1, listNotes: 1 })
+  // the save's own word of it and the server's are one change; what no change touches is not asked for again
+  expect(asked).toEqual({ listChapters: 1, listGlossary: 1, listSegments: 1, listNotes: 1 })
+})
+
+test("a connection that drops asks for everything again", async ({ page, door }) => {
+  const connections: { close: () => Promise<void> }[] = []
+  await page.routeWebSocket(/\/live$/, (ws) => {
+    ws.connectToServer()
+    connections.push({ close: () => ws.close() })
+  })
+  await page.goto(door)
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  await expect.poll(() => connections.length).toBe(1)
+  const asked: Record<string, number> = {}
+  page.on("request", (r) => {
+    const name = new URL(r.url()).pathname.match(/^\/api\/(\w+)$/)?.[1]
+    if (name) asked[name] = (asked[name] ?? 0) + 1
+  })
+
+  // something may have been missed while the page was deaf: the server may even be another one
+  await connections[0]!.close()
+  await expect.poll(() => connections.length, { timeout: 10_000 }).toBeGreaterThan(1)
+  await expect.poll(() => asked).toMatchObject({ hello: 1, getBook: 1, listPages: 1, getSettings: 1, listChapters: 1, listGlossary: 1 })
 })

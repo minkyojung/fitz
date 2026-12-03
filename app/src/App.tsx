@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
 
+import type { Book, Page, Settings } from "@shared/protocol.ts"
+
 import { AppSidebar, type Stage } from "@/components/app-sidebar"
 import { Boundary } from "@/components/boundary"
 import { ChapterView } from "@/components/chapter-view"
@@ -43,12 +45,24 @@ export function App() {
     }, CHANGES_MS)
   }, [])
   useBookUndo(bookChanged)
+  // What no change to the book touches — its title, its scanned pages, the settings — is asked for once, and again only
+  // when the page may have missed something: the connection dropped, or the server is another boot (its protocol too).
+  const fixed = useRef<{ book: Book; pages: Page[]; settings: Settings } | null>(null)
   // another window, or Claude, changed it: the server says so
-  useLive(bookChanged)
+  useLive((missed) => {
+    if (missed) fixed.current = null
+    bookChanged()
+  })
   // hello first: a server of another protocol is asked nothing else
   const loaded = useLoad("book", async (signal) => {
-    await hello(signal)
-    const [book, chapters, pages, glossary, settings] = await Promise.all([request("getBook", {}, signal), request("listChapters", {}, signal), request("listPages", {}, signal), request("listGlossary", {}, signal), request("getSettings", {}, signal)])
+    const known = fixed.current
+    if (!known) await hello(signal)
+    const [{ book, pages, settings }, chapters, glossary] = await Promise.all([
+      known ?? Promise.all([request("getBook", {}, signal), request("listPages", {}, signal), request("getSettings", {}, signal)]).then(([book, pages, settings]) => ({ book, pages, settings })),
+      request("listChapters", {}, signal),
+      request("listGlossary", {}, signal),
+    ])
+    fixed.current = { book, pages, settings }
     return { book, chapters, pages, glossary, settings }
   }, changes)
   const [stage, setStage] = useState<Stage>("translate")
