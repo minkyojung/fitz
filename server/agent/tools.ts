@@ -5,7 +5,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 
 import { acceptedForms } from "../../shared/glossary-rule.ts"
-import type { WriteToolName } from "../../shared/live-protocol.ts"
+import type { WritePreview, WriteToolName } from "../../shared/live-protocol.ts"
 import type { Doc, Segment } from "../../shared/protocol.ts"
 import type { Library } from "../answer.ts"
 import { RequestError, type BookReader } from "../book.ts"
@@ -124,10 +124,12 @@ const EDIT_TRANSLATION = {
 }
 const EditTranslation = z.strictObject(EDIT_TRANSLATION)
 
-/** A write as it would be made: the paragraph as it is, and the translation it would have. */
-interface Plan {
-  current: Segment
-  targetDoc: Doc
+/** A write as it would be made, worked out from what Claude sent before the translator is asked: what they are shown,
+ *  and the making of it once allowed — as Claude's, under the tool call's id, so that its turn can find it again and
+ *  take it back. Every tool that writes gives one; asking, the card and Undo from here know nothing else of it. */
+interface Planned {
+  preview: WritePreview
+  make: (library: AgentLibrary, toolUseId: string) => Record<string, unknown>
 }
 
 /** What was sent, as the tool expects it, or a 400 saying what is wrong with it. */
@@ -144,15 +146,34 @@ const asRead = (book: BookReader, id: number, expectVersion: number): Segment =>
   return current
 }
 
+/** A paragraph's translation, written always as a draft: confirming is the translator's. Over the version read gave:
+ *  checked here, and again by the command inside its transaction, the same check the editor's saves get. */
+function translation(current: Segment, targetDoc: Doc): Planned {
+  if (docText(targetDoc) === (current.targetText ?? "")) throw new RequestError(400, `¶${current.id}'s translation is already this text`)
+  return {
+    preview: { kind: "translation", segmentId: current.id, before: current.targetText ?? "", after: docText(targetDoc), status: current.status, demoted: current.status === "reviewed" || current.status === "final" },
+    make({ writer, wrote }, toolUseId) {
+      let saved
+      try {
+        saved = writer.execute("updateSegment", { id: current.id, targetDoc, status: "draft", expectVersion: current.version }, { actor: "agent", toolUseId }) as Segment
+      } catch (e) {
+        throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
+      }
+      wrote?.(saved.id, current.targetText ?? "", saved.version)
+      return { id: saved.id, status: saved.status, version: saved.version, targetText: saved.targetText }
+    },
+  }
+}
+
 /** What each tool would write, from what Claude sent — or the reason it cannot (a RequestError, said to Claude). */
-const PLANS: Record<WriteToolName, (book: BookReader, input: unknown) => Plan> = {
+const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Planned> = {
   set_translation(book, input) {
     const { id, text, expectVersion } = sent(SetTranslation, "set_translation", input)
     const current = asRead(book, id, expectVersion)
     // one block a line: blank lines and the space around a line are not part of the translation
     const blocks = text.split("\n").map((line) => line.trim()).filter(Boolean)
     if (!blocks.length) throw new RequestError(400, "set_translation: the translation is empty")
-    return { current, targetDoc: { type: "doc", content: blocks.map((block) => ({ type: "paragraph", content: [{ type: "text", text: block }] })) } }
+    return translation(current, { type: "doc", content: blocks.map((block) => ({ type: "paragraph", content: [{ type: "text", text: block }] })) })
   },
   edit_translation(book, input) {
     const { id, quote, replacement, expectVersion } = sent(EditTranslation, "edit_translation", input)
@@ -168,55 +189,33 @@ const PLANS: Record<WriteToolName, (book: BookReader, input: unknown) => Plan> =
     // a blank line already there is the translator's; this edit may not make another
     const blanks = (doc: Doc) => docText(doc).split("\n").filter((block) => !block.trim()).length
     if (blanks(targetDoc) > blanks(current.targetDoc)) throw new RequestError(400, "the edit would empty a block; to take a block out, use set_translation")
-    return { current, targetDoc }
+    return translation(current, targetDoc)
   },
 }
 
-function planned(book: BookReader, name: string, input: unknown): Plan {
-  if (!Object.hasOwn(PLANS, name)) throw new RequestError(404, `${name} is not something Claude can write with`)
-  const plan = PLANS[name as WriteToolName](book, input)
-  if (docText(plan.targetDoc) === (plan.current.targetText ?? "")) throw new RequestError(400, `¶${plan.current.id}'s translation is already this text`)
-  return plan
-}
-
-/** What a write would do, worked out before the translator is asked: the translation as it is and as it would be. */
-export interface WritePreview {
-  segmentId: number
-  /** "" for no translation yet. */
-  before: string
-  after: string
-  /** The paragraph's status now. */
-  status: string
-  /** It was confirmed (reviewed or final) and would go back to draft. */
-  demoted: boolean
+function planned(book: BookReader, name: string, input: unknown): Planned {
+  if (!Object.hasOwn(WRITERS, name)) throw new RequestError(404, `${name} is not something Claude can write with`)
+  return WRITERS[name as WriteToolName](book, input)
 }
 
 /** What Claude's write would do. Nothing is written. */
 export function previewWrite(book: BookReader, name: string, input: unknown): WritePreview {
-  const { current, targetDoc } = planned(book, name, input)
-  return { segmentId: current.id, before: current.targetText ?? "", after: docText(targetDoc), status: current.status, demoted: current.status === "reviewed" || current.status === "final" }
+  return planned(book, name, input).preview
 }
 
-/** What Claude's tools work on. `wrote` hears of each write once it is made: the paragraph, the translation it had
- *  before ("" for none), and the version it has now. It is told in the tool's own call, so it never waits on what Claude Code streams. */
+/** What Claude's tools work on. `wrote` hears of each write of a translation once it is made: the paragraph, the
+ *  translation it had before ("" for none), and the version it has now. It is told in the tool's own call, so it never
+ *  waits on what Claude Code streams. */
 export interface AgentLibrary extends Library {
   wrote?: (segmentId: number, before: string, version: number) => void
 }
 
-/** Make Claude's write — always as a draft: confirming is the translator's. Over the version read gave: checked when it
- *  is planned, and again by the command inside its transaction, the same check the editor's saves get. */
-export function makeWrite({ book, writer, wrote }: AgentLibrary, name: string, input: unknown, toolUseId: string) {
-  const { current, targetDoc } = planned(book, name, input)
+/** Make Claude's write, as it was shown. */
+export function makeWrite(library: AgentLibrary, name: string, input: unknown, toolUseId: string) {
+  const plan = planned(library.book, name, input)
   // without the tool call's id the change could not be found again by its turn, to be taken back
   if (!toolUseId) throw new Error(`${name}: the tool call has no id`)
-  let saved
-  try {
-    saved = writer.execute("updateSegment", { id: current.id, targetDoc, status: "draft", expectVersion: current.version }, { actor: "agent", toolUseId }) as Segment
-  } catch (e) {
-    throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
-  }
-  wrote?.(saved.id, current.targetText ?? "", saved.version)
-  return { id: saved.id, status: saved.status, version: saved.version, targetText: saved.targetText }
+  return plan.make(library, toolUseId)
 }
 
 /** A tool's answer: as text for the model, and as it is for whoever reads the stream. */

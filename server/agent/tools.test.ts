@@ -217,14 +217,14 @@ describe("what Claude writes to the book", () => {
     const { book, writer, row } = await library()
     writer.execute("updateSegment", { id: 2, status: "final" })
     const preview = previewWrite(book, "set_translation", { id: 2, text: "항구가 먼저 깼다.", expectVersion: Number(row(2).version) })
-    assert.deepEqual(preview, { segmentId: 2, before: String(row(2).target_text), after: "항구가 먼저 깼다.", status: "final", demoted: true })
+    assert.deepEqual(preview, { kind: "translation", segmentId: 2, before: String(row(2).target_text), after: "항구가 먼저 깼다.", status: "final", demoted: true })
     assert.equal(makeWrite({ book, writer }, "set_translation", { id: 2, text: "항구가 먼저 깼다.", expectVersion: Number(row(2).version) }, "toolu_1").status, "draft")
   })
 
   test("what a write would do is worked out before anyone is asked, and changes nothing", async () => {
     const { book, row, ops } = await library()
     const before = row(3)
-    assert.deepEqual(previewWrite(book, "set_translation", { id: 3, text: "마라가 장부를 맡았다.\n\n", expectVersion: Number(before.version) }), { segmentId: 3, before: "", after: "마라가 장부를 맡았다.", status: "untranslated", demoted: false })
+    assert.deepEqual(previewWrite(book, "set_translation", { id: 3, text: "마라가 장부를 맡았다.\n\n", expectVersion: Number(before.version) }), { kind: "translation", segmentId: 3, before: "", after: "마라가 장부를 맡았다.", status: "untranslated", demoted: false })
     assert.deepEqual(row(3), before)
     assert.deepEqual(ops(), [])
   })
@@ -269,7 +269,7 @@ describe("what Claude writes to the book", () => {
     writer.execute("updateSegment", { id: 3, targetDoc: docOf(first, second), status: "reviewed" })
     const was = row(3)
     const input = { id: 3, quote: "노란", replacement: "초록", expectVersion: Number(was.version) }
-    assert.deepEqual(previewWrite(book, "edit_translation", input), { segmentId: 3, before: "노란 바나나를 샀다.\n두 번째 블록.", after: "초록 바나나를 샀다.\n두 번째 블록.", status: "reviewed", demoted: true })
+    assert.deepEqual(previewWrite(book, "edit_translation", input), { kind: "translation", segmentId: 3, before: "노란 바나나를 샀다.\n두 번째 블록.", after: "초록 바나나를 샀다.\n두 번째 블록.", status: "reviewed", demoted: true })
     assert.deepEqual(row(3), was, "the preview changes nothing")
     const wrote = makeWrite({ book, writer }, "edit_translation", input, "toolu_e1")
     assert.deepEqual(wrote, { id: 3, status: "draft", version: row(3).version, targetText: "초록 바나나를 샀다.\n두 번째 블록." })

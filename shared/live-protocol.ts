@@ -49,13 +49,11 @@ export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number]
 /** The names as Claude Code knows them. */
 export const WRITE_TOOLS: string[] = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
 
-/** A write Claude asks to make, put to the translator before it is made: which tool call, and what it would do. */
-export const Ask = z.strictObject({
-  /** The tool call's id: the same as the tool item's in the conversation. */
-  toolUseId: z.string().min(1),
-  /** The tool, by its own name. */
-  tool: z.enum(WRITE_TOOL_NAMES),
-  preview: z.strictObject({
+/** What a write would do, worked out before the translator is asked — by what it writes. */
+export const WritePreview = z.discriminatedUnion("kind", [
+  /** A paragraph's translation. */
+  z.strictObject({
+    kind: z.literal("translation"),
     segmentId: z.int(),
     /** The translation as it is ("" for none) and as it would be. */
     before: z.string(),
@@ -65,6 +63,16 @@ export const Ask = z.strictObject({
     /** It was confirmed, and would go back to draft. */
     demoted: z.boolean(),
   }),
+])
+export type WritePreview = z.infer<typeof WritePreview>
+
+/** A write Claude asks to make, put to the translator before it is made: which tool call, and what it would do. */
+export const Ask = z.strictObject({
+  /** The tool call's id: the same as the tool item's in the conversation. */
+  toolUseId: z.string().min(1),
+  /** The tool, by its own name. */
+  tool: z.enum(WRITE_TOOL_NAMES),
+  preview: WritePreview,
 })
 export type Ask = z.infer<typeof Ask>
 

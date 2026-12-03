@@ -41,18 +41,34 @@ const ERRORS: Record<string, string> = {
 /** What Claude asks to do with each tool that writes. */
 const ASKS: Record<Ask["tool"], string> = { set_translation: "Write the translation of", edit_translation: "Change words in the translation of" }
 
+/** What a write would do, as the card shows it: by what it writes. */
+function WriteShown({ tool, preview }: Pick<Ask, "tool" | "preview">) {
+  switch (preview.kind) {
+    case "translation": {
+      const { segmentId, before, after, status, demoted } = preview
+      return (
+        <>
+          <div className="text-xs font-medium">
+            {ASKS[tool]} ¶{segmentId}?{demoted && <span className="font-normal text-muted-foreground"> It is {status}, and becomes a draft.</span>}
+          </div>
+          <p data-diff lang="ko" className="reading text-sm/relaxed">
+            {/* a first translation is all new: shown as it is, not as one long insertion */}
+            {before ? <DiffWords before={before} after={after} /> : after}
+          </p>
+        </>
+      )
+    }
+  }
+}
+
+/** What the card is said to be, to a screen reader. */
+const askLabel = (preview: Ask["preview"]) => `Claude asks to write ¶${preview.segmentId}`
+
 /** A write Claude asks to make: what it would do, and the translator's answer. */
 function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (decision: "allow" | "always" | "deny") => void }) {
-  const { segmentId, before, after, status, demoted } = ask.preview
   return (
-    <div data-ask role="group" aria-label={`Claude asks to write ¶${segmentId}`} className="flex flex-col gap-2 rounded-2xl border p-3">
-      <div className="text-xs font-medium">
-        {ASKS[ask.tool]} ¶{segmentId}?{demoted && <span className="font-normal text-muted-foreground"> It is {status}, and becomes a draft.</span>}
-      </div>
-      <p data-diff lang="ko" className="reading text-sm/relaxed">
-        {/* a first translation is all new: shown as it is, not as one long insertion */}
-        {before ? <DiffWords before={before} after={after} /> : after}
-      </p>
+    <div data-ask role="group" aria-label={askLabel(ask.preview)} className="flex flex-col gap-2 rounded-2xl border p-3">
+      <WriteShown tool={ask.tool} preview={ask.preview} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => onAnswer("allow")}>Allow</Button>
         <Button size="sm" variant="outline" onClick={() => onAnswer("always")}>Always allow</Button>

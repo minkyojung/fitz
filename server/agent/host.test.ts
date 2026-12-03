@@ -427,7 +427,7 @@ describe("the writes Claude asks to make", () => {
     assert.equal(asks().length, 1)
     const ask = asks()[0]!
     assert.equal(ask.tool, "set_translation")
-    assert.deepEqual({ ...ask.preview, after: "" }, { segmentId: 3, before: "", after: "", status: "untranslated", demoted: false })
+    assert.deepEqual({ ...ask.preview, after: "" }, { kind: "translation", segmentId: 3, before: "", after: "", status: "untranslated", demoted: false })
     assert.ok(ask.preview.after.length > 10)
     // the question is about the tool call the conversation shows, still running
     assert.deepEqual((await tools("c")).map((t) => [t.id, t.status]), [[ask.toolUseId, "running"]])
@@ -456,7 +456,7 @@ describe("the writes Claude asks to make", () => {
     await host.send("c", "¶2에서 '등불'을 '가로등'으로만 바꿔 줘.")
     await settle()
     const ask = asks()[0]!
-    assert.deepEqual(ask, { toolUseId: ask.toolUseId, tool: "edit_translation", preview: { segmentId: 2, before, after: before.replace("등불", "가로등"), status: "draft", demoted: false } })
+    assert.deepEqual(ask, { toolUseId: ask.toolUseId, tool: "edit_translation", preview: { kind: "translation", segmentId: 2, before, after: before.replace("등불", "가로등"), status: "draft", demoted: false } })
     assert.equal(target(2), before, "not yet written")
     host.answer("c", ask.toolUseId, "allow")
     await settle()
