@@ -16,6 +16,11 @@ setup = "pnpm install --frozen-lockfile && scripts/dev-data.sh && ELECTRON_RUN_A
 [scripts.run.app]
 command = "FITZ_PORT=$OCTAVE_PORT pnpm dev"
 
+# The app on the translator's own book (moved from the prototype by scripts/move-book.ts; docs/resync.md), with the
+# conversations the prototype kept: ~/.fitz/agent and ~/.fitz/sessions stay where they are, or they cannot be opened.
+[scripts.run.book]
+command = "FITZ_DB=$HOME/.fitz/book/book.db FITZ_AGENT_DIR=$HOME/.fitz/agent FITZ_SESSIONS_DIR=$HOME/.fitz/sessions FITZ_PORT=$OCTAVE_PORT pnpm dev"
+
 # The server alone, giving the built page: open the address it prints (it carries this launch's token).
 # `pnpm run server`, not `pnpm server`: that is pnpm's own command of the same name, which runs nothing of ours.
 [scripts.run.server]
