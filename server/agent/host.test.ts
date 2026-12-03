@@ -45,10 +45,15 @@ describe("the host of the conversations", () => {
     sql?.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const make = (name = "talk") => {
+  const make = (name = "talk", { idleMs, closingMs = 0 }: { idleMs?: number; closingMs?: number } = {}) => {
     const sessions = stubSessions(name)
     const store = stubStore(name)
-    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession: sessions.open })
+    // ending takes a while, as Claude Code's does (0.4–0.5 s): it writes its file on its way out
+    const openSession = (config: SessionConfig): Session => {
+      const session = sessions.open(config)
+      return closingMs ? { ...session, close: async () => { await new Promise((r) => setTimeout(r, closingMs)); await session.close() } } : session
+    }
+    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }) })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
     return { host, sessions, store, heard }
@@ -219,6 +224,79 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
+  // ── a Claude Code left idle is ended, and started again on the next message ──
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  const turns = async (host: ReturnType<typeof make>["host"], convId: string) => (await host.open(convId))!.state.items.filter((i) => i.type === "turn").length
+
+  test("a Claude Code idle for the idle time is ended; the next message starts another on the same session, nothing lost", async () => {
+    const { host, sessions } = make("talk", { idleMs: 40 })
+    await host.start("idle-1")
+    await host.send("idle-1", "하나")
+    await settle()
+    const sessionId = (await host.open("idle-1"))!.state.sessionId
+    assert.equal(sessions.opened[0]!.closed, false, "not yet")
+    await wait(100)
+    assert.equal(sessions.opened[0]!.closed, true, "ended once idle long enough")
+    assert.equal((await host.open("idle-1"))!.working, false)
+    assert.equal(await turns(host, "idle-1"), 1, "what was said stays")
+
+    await host.send("idle-1", "둘")
+    await settle()
+    assert.equal(sessions.opened.length, 2)
+    assert.equal(sessions.opened[1]!.config.resume, sessionId)
+    assert.deepEqual(sessions.opened[1]!.sent, ["둘"])
+    assert.equal(await turns(host, "idle-1"), 2)
+    await host.close()
+  })
+
+  test("a message within the idle time keeps the same Claude Code, and its time starts over from the new turn's end", async () => {
+    const { host, sessions } = make("talk", { idleMs: 120 })
+    await host.start("idle-2")
+    await host.send("idle-2", "하나")
+    await settle()
+    await wait(70)
+    await host.send("idle-2", "둘")
+    await settle()
+    await wait(70)
+    // 160 ms since the first turn's end, 90 since the second's
+    assert.equal(sessions.opened.length, 1)
+    assert.equal(sessions.opened[0]!.closed, false)
+    assert.deepEqual(sessions.opened[0]!.sent, ["하나", "둘"])
+    await wait(120)
+    assert.equal(sessions.opened[0]!.closed, true)
+    await host.close()
+  })
+
+  test("a message sent while an idle Claude Code is ending is not lost: it waits, and goes to the next on the same session", async () => {
+    const { host, sessions } = make("talk", { idleMs: 30, closingMs: 150 })
+    await host.start("idle-3")
+    await host.send("idle-3", "하나")
+    await settle()
+    const sessionId = (await host.open("idle-3"))!.state.sessionId
+    await wait(60) // idle long enough: ending, which takes 150 ms
+    assert.equal(sessions.opened[0]!.closed, false, "still ending")
+    await host.send("idle-3", "둘")
+    await settle()
+    assert.equal(sessions.opened[0]!.closed, true)
+    assert.deepEqual(sessions.opened[0]!.sent, ["하나"], "nothing went to the one ending")
+    assert.equal(sessions.opened.length, 2)
+    assert.equal(sessions.opened[1]!.config.resume, sessionId)
+    assert.deepEqual(sessions.opened[1]!.sent, ["둘"])
+    assert.equal(await turns(host, "idle-3"), 2)
+    await host.close()
+  })
+
+  test("a host that closes leaves no idle time running behind it", async () => {
+    const { host, sessions } = make("talk", { idleMs: 60 })
+    await host.start("idle-4")
+    await host.send("idle-4", "하나")
+    await settle()
+    await host.close()
+    assert.equal(sessions.opened[0]!.closed, true)
+    await wait(120)
+    assert.equal(sessions.opened.length, 1, "nothing started again")
+  })
+
   test("the conversation's file is kept after every turn, and once more when Claude Code has gone", async () => {
     const { host, sessions, store } = make()
     await host.start("conv-9")
@@ -307,7 +385,7 @@ describe("the writes Claude asks to make", () => {
     rmSync(dir, { recursive: true, force: true })
   })
   /** A host on a fixture book of its own, as the recording found it: ¶3 to ¶5 are not translated. */
-  const make = async (name: "write" | "refuse" | "edit") => {
+  const make = async (name: "write" | "refuse" | "edit", { idleMs }: { idleMs?: number } = {}) => {
     const path = await fixtureBook(join(dir, `book-${n++}.db`))
     const book = openBook(path)
     const writer = openWriter(path)
@@ -316,7 +394,7 @@ describe("the writes Claude asks to make", () => {
     open.push(book, writer, records, sql)
     const sessions = stubSessions(name)
     const store = stubStore(name)
-    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession: sessions.open })
+    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession: sessions.open, ...(idleMs !== undefined && { idleMs }) })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
     const target = (id: number) => sql.prepare("SELECT target_text FROM segment WHERE id = ?").get(id)?.target_text
@@ -457,6 +535,17 @@ describe("the writes Claude asks to make", () => {
     assert.equal(target(3), "번역자의 번역")
     assert.deepEqual(ops().map((o) => o.actor), ["translator"])
     assert.equal((await tools("c")).length, 1)
+    await host.close()
+  })
+
+  test("a Claude Code waiting for the translator's answer is not ended, however long it waits", async () => {
+    const { host, sessions, asks } = await make("write", { idleMs: 30 })
+    await host.start("c-idle")
+    await host.send("c-idle", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    assert.equal(asks().length, 1)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(sessions.opened[0]!.closed, false)
     await host.close()
   })
 

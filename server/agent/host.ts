@@ -83,7 +83,12 @@ const titleOf = (text: string) => {
   return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line
 }
 
-export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode }: {
+/** How long a Claude Code is left idle before it is ended. Each is some 225 MB, and nothing ends one of its own (the
+ *  SDK's hosting guide); started again on the next message, it goes on with the same session in about 0.2 s, its cost
+ *  going on from where it was (docs/assistant.md §8). */
+const IDLE_MS = 10 * 60_000
+
+export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, idleMs = IDLE_MS }: {
   book: BookReader
   writer: Writer
   records: Records
@@ -93,6 +98,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   agentDir: string
   /** How a Claude Code is started: the real one, or a stand-in that replays a recording. */
   openSession?: (config: SessionConfig) => Session
+  /** How long one is left idle before it is ended. */
+  idleMs?: number
 }) {
   interface Held {
     state: Conversation
@@ -107,8 +114,31 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     read: boolean
     /** The reading under way, so that two who ask wait for the same one. */
     reading: Promise<void> | null
+    /** The following of its Claude Code: done once that has gone and been seen to. */
+    following: Promise<void> | null
+    /** Its Claude Code is left idle: this ends it when its time is up. */
+    idle: ReturnType<typeof setTimeout> | null
+    /** Its idle Claude Code is being ended: done once it has gone and been seen to. A message waits for it. */
+    ending: Promise<void> | null
   }
-  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null })
+  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null })
+  const restless = (held: Held) => {
+    if (held.idle) clearTimeout(held.idle)
+    held.idle = null
+  }
+  /** Its Claude Code idle, and asking nothing: ended once the idle time is up, unless something is said meanwhile.
+   *  Ended as on the app's quitting — let go, not killed: on its way out it writes the conversation's file. */
+  const rest = (convId: string, held: Held, session: Session) => {
+    restless(held)
+    if (held.state.status !== "idle" || held.asks.size) return
+    held.idle = setTimeout(() => {
+      held.idle = null
+      if (held.session !== session || held.ending) return
+      console.log(`the Claude Code of conversation ${convId} was idle for ${Math.round(idleMs / 1000)} s: ended, to be started again on the next message`)
+      held.ending = session.close().then(() => held.following ?? undefined).finally(() => { held.ending = null })
+    }, idleMs)
+    held.idle.unref?.()
+  }
   const conversations = new Map<string, Held>()
   const watchers = new Set<(event: HostEvent) => void>()
   const say = (event: HostEvent) => {
@@ -260,18 +290,23 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
         say({ type: "message", convId, message })
         // the verdict is the app's own: a page folds no message into it, and is given the conversation as it stands
         if (checks) say({ type: "snapshot", ...snapshot(convId, conversation) })
+        rest(convId, conversation, session)
       }
     } catch (e) {
       say({ type: "error", convId, message: e instanceof Error ? e.message : String(e) })
     } finally {
-      // Claude Code has gone. What was said stays; the next message starts another, going on with the same session.
-      if (conversation.session === session) conversation.session = null
-      withdrawAsks(conversation)
-      conversation.turn = newTurn()
       // once more now that it has gone: on its way out Claude Code still wrote to the file
       keep(conversation.state.sessionId)
-      conversation.state = { ...conversation.state, status: "idle", live: null }
-      say({ type: "snapshot", ...snapshot(convId, conversation) })
+      // Claude Code has gone. What was said stays; the next message starts another, going on with the same session —
+      // unless one has been started already, whose conversation this one's going leaves as it is
+      if (conversation.session === session) {
+        conversation.session = null
+        restless(conversation)
+        withdrawAsks(conversation)
+        conversation.turn = newTurn()
+        conversation.state = { ...conversation.state, status: "idle", live: null }
+        say({ type: "snapshot", ...snapshot(convId, conversation) })
+      }
     }
   }
 
@@ -300,6 +335,9 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     async send(convId: string, text: string): Promise<void> {
       const conversation = find(convId)
       if (!conversation) throw new Error(`no conversation ${convId}`)
+      restless(conversation)
+      // its idle Claude Code being ended: said to the next one, not lost in the one going
+      if (conversation.ending) await conversation.ending
       // what was said before comes first: what Claude Code says now is folded onto it
       await readBack(convId, conversation)
       if (!conversation.session) {
@@ -312,7 +350,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
           stop: (signal) => checkTurn(conversation, signal),
         })
         conversation.session = session
-        void follow(convId, session)
+        conversation.following = follow(convId, session)
       }
       conversation.session.send(text)
     },
@@ -338,8 +376,11 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     },
     /** End every Claude Code, and wait for each to have gone: on its way out it still writes to its file. */
     async close(): Promise<void> {
-      for (const conversation of conversations.values()) withdrawAsks(conversation)
-      await Promise.all([...conversations.values()].map((c) => c.session?.close()))
+      for (const conversation of conversations.values()) {
+        restless(conversation)
+        withdrawAsks(conversation)
+      }
+      await Promise.all([...conversations.values()].map((c) => c.ending ?? c.session?.close()))
     },
   }
 }
