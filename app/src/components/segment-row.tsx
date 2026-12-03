@@ -55,6 +55,8 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
   return (
     <article
       data-segment-id={segment.id}
+      // what words chosen in it are counted in: a note placed at them is refused if the paragraph changed since
+      data-version={segment.version}
       data-status={segment.status}
       className="grid grid-cols-[minmax(0,1fr)_0.375rem_minmax(0,1fr)] gap-x-4 border-b py-4 last:border-b-0"
     >

@@ -7,6 +7,7 @@ import { notesOf } from "@shared/note-marks.ts"
 import type { Chapter, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { LoadError } from "@/components/load-error"
+import { NoteActions } from "@/components/note-actions"
 import { SegmentRow } from "@/components/segment-row"
 import { SelectionBar } from "@/components/selection-bar"
 import { TermPopover } from "@/components/term-form"
@@ -71,7 +72,16 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
       {segments.map((segment) => (
         <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} notes={notes.get(segment.id)!} glossary={glossary} terms={terms} onSourceSeen={onChanged} onNotesChanged={onChanged} />
       ))}
-      <SelectionBar root={rows} offer={(chosen, done) => (chosen.side === "source" ? <AddToGlossary words={chosen.words} glossary={glossary} done={done} onChanged={onChanged} /> : null)} />
+      <SelectionBar
+        root={rows}
+        offer={(chosen, bar) => {
+          if (chosen.side === "source") return <AddToGlossary words={chosen.words} glossary={glossary} done={bar.done} onChanged={onChanged} />
+          // in a translation: notes, at words within one block, counted in the version they were chosen in
+          if (!chosen.at || chosen.version === null) return null
+          const pending = (notes.get(chosen.segmentId)?.notes ?? []).filter((n) => n.note.kind === "author" && n.at === null)
+          return <NoteActions segmentId={chosen.segmentId} at={{ ...chosen.at, expectVersion: chosen.version }} pending={pending} bar={bar} onChanged={onChanged} />
+        }}
+      />
       <TermPopover handle={terms.form} terms={glossary} onChanged={onChanged} />
       <TermTip handle={terms.tip} />
     </div>

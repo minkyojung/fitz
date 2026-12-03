@@ -206,3 +206,136 @@ test("the notes of an untranslated paragraph are listed all the same", async ({ 
   await expect(noteRow(page, 104).locator("[data-note-place]")).toHaveText("words gone")
   await expect(box(page, 104)).toBeVisible()
 })
+
+// ── notes made from words chosen in a translation ──
+
+/** Choose, as a person does (a drag), a word of the paragraph's translation said once in it, in block `block`; or, with
+ *  `to`, from a word of `block` to one of block `to`. Returns the word(s), as the screen shows them. */
+async function chooseInTranslation(page: Page, segmentId: number, block: number, to?: number) {
+  const target = page.locator(`[data-segment-id="${segmentId}"] [data-side=target]`)
+  await target.scrollIntoViewIfNeeded()
+  const at = await target.evaluate((root, [block, to]) => {
+    const whole = root.textContent ?? ""
+    const wordIn = (b: number) => {
+      const p = root.querySelectorAll("p")[b]!
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+        for (const m of node.data.matchAll(/[가-힣]{2,}/g)) {
+          if (whole.split(m[0]).length !== 2) continue
+          const range = document.createRange()
+          range.setStart(node, m.index)
+          range.setEnd(node, m.index + m[0].length)
+          const r = range.getBoundingClientRect()
+          return { word: m[0], left: r.left, right: r.right, y: r.top + r.height / 2 }
+        }
+      }
+      return null
+    }
+    return { from: wordIn(block), to: to === undefined ? null : wordIn(to) }
+  }, [block, to] as const)
+  expect(at.from, "a word said once in the block").not.toBeNull()
+  const end = at.to ?? at.from!
+  await page.mouse.move(at.from!.left + 1, at.from!.y)
+  await page.mouse.down()
+  await page.mouse.move(end.right - 1, end.y, { steps: 6 })
+  await page.mouse.up()
+  return { word: at.from!.word, last: end.word }
+}
+const notesOfSegment = (sql: import("node:sqlite").DatabaseSync, segmentId: number) =>
+  sql.prepare("SELECT id, kind, tgt_exact exact, tgt_start start, body_target body FROM note WHERE segment_id = ? ORDER BY id").all(segmentId).map((r) => ({ ...r }))
+const multiBlock = (sql: import("node:sqlite").DatabaseSync) =>
+  sql.prepare("SELECT id, chapter_id, target_text FROM segment WHERE target_doc IS NOT NULL AND target_text LIKE '%' || char(10) || '%' ORDER BY id LIMIT 1").get()!
+
+test("words chosen in a translation take a translator's note, written in the bar: placed exactly there, marked, listed; ⌘Z takes it away", async ({ page, door, sql }) => {
+  const s = multiBlock(sql)
+  const segmentId = Number(s.id)
+  const before = notesOfSegment(sql, segmentId)
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${s.chapter_id}"] button`).click()
+  // in the second block: the offsets count the break between blocks
+  const { word } = await chooseInTranslation(page, segmentId, 1)
+  const bar = page.locator("[data-selection-bar]")
+  await bar.getByRole("button", { name: "Translator's note" }).click()
+  const box = bar.getByRole("textbox", { name: "New translator's note" })
+  await expect(box).toBeFocused()
+  await page.keyboard.insertText("새 역주")
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(bar).toHaveCount(0)
+
+  await expect.poll(() => notesOfSegment(sql, segmentId).length).toBe(before.length + 1)
+  const made = notesOfSegment(sql, segmentId).at(-1)!
+  const text = String(s.target_text)
+  expect(made).toEqual({ id: made.id, kind: "translator", exact: word, start: text.indexOf(word), body: "새 역주" })
+  await expect(page.locator(`[data-segment-id="${segmentId}"] [data-side=target] [data-note-mark~="${made.id}"]`)).toHaveAttribute("data-label", /\*/)
+  await expect(noteRow(page, Number(made.id)).locator("[data-note-place]")).toHaveText(`“${word}”`)
+
+  await page.locator("header").click()
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(() => notesOfSegment(sql, segmentId)).toEqual(before)
+})
+
+test("an author's note not placed is placed at words chosen in its paragraph's translation; ⌘Z takes it back", async ({ page, door, sql }) => {
+  const n = sql.prepare("SELECT n.id, n.segment_id, s.chapter_id FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.kind = 'author' AND n.tgt_exact IS NULL AND s.target_doc IS NOT NULL ORDER BY n.id LIMIT 1").get()!
+  const [noteId, segmentId] = [Number(n.id), Number(n.segment_id)]
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${n.chapter_id}"] button`).click()
+  const label = await noteRow(page, noteId).locator("[data-note-label]").textContent()
+  const mark = page.locator(`[data-segment-id="${segmentId}"] [data-side=target] [data-note-mark~="${noteId}"]`)
+  await expect(mark).toHaveAttribute("data-pending", "")
+
+  const { word } = await chooseInTranslation(page, segmentId, 0)
+  await page.locator("[data-selection-bar]").getByRole("button", { name: `Place note ${label}` }).click()
+  const text = String(sql.prepare("SELECT target_text FROM segment WHERE id = ?").get(segmentId)!.target_text)
+  await expect.poll(() => sql.prepare("SELECT tgt_exact e, tgt_start s FROM note WHERE id = ?").get(noteId)).toEqual({ e: word, s: text.indexOf(word) })
+  await expect(mark).not.toHaveAttribute("data-pending")
+
+  await page.locator("header").click()
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(() => sql.prepare("SELECT tgt_exact e FROM note WHERE id = ?").get(noteId)!.e).toBeNull()
+  await expect(mark).toHaveAttribute("data-pending", "")
+})
+
+test("a paragraph changed since its words were chosen takes no note: it says so, and nothing is saved", async ({ page, door, api, sql, complaints }) => {
+  const s = multiBlock(sql)
+  const segmentId = Number(s.id)
+  const before = notesOfSegment(sql, segmentId)
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${s.chapter_id}"] button`).click()
+  await chooseInTranslation(page, segmentId, 0)
+  const bar = page.locator("[data-selection-bar]")
+  await bar.getByRole("button", { name: "Translator's note" }).click()
+  await page.keyboard.insertText("늦은 역주")
+
+  // meanwhile another writer changes the paragraph
+  const now = ((await api("listSegments", { chapterId: Number(s.chapter_id) })).body as Segment[]).find((x) => x.id === segmentId)!
+  expect((await api("updateSegment", { id: segmentId, patch: { verified: !now.verified }, expectVersion: now.version })).status).toBe(200)
+
+  await bar.getByRole("button", { name: "Add note" }).click()
+  await expect(page.locator("[data-sonner-toast]")).toContainText("changed")
+  expect(notesOfSegment(sql, segmentId)).toEqual(before)
+  expect(complaints).toEqual([expect.stringContaining("409")])
+  complaints.length = 0
+  expect((await api("undo", {})).status).toBe(200)
+})
+
+test("words chosen across two blocks of a translation offer no note; Escape while one is written saves nothing", async ({ page, door, sql }) => {
+  const s = multiBlock(sql)
+  const segmentId = Number(s.id)
+  const before = notesOfSegment(sql, segmentId)
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${s.chapter_id}"] button`).click()
+
+  await chooseInTranslation(page, segmentId, 0, 1)
+  expect(await page.evaluate(() => window.getSelection()?.toString().length)).toBeGreaterThan(0)
+  await expect(page.locator("[data-selection-bar]").getByRole("button", { name: "Translator's note" })).toHaveCount(0)
+  await page.evaluate(() => window.getSelection()?.removeAllRanges())
+
+  await chooseInTranslation(page, segmentId, 1)
+  const bar = page.locator("[data-selection-bar]")
+  await bar.getByRole("button", { name: "Translator's note" }).click()
+  await page.keyboard.insertText("버릴 역주")
+  await page.keyboard.press("Escape")
+  await expect(bar).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(notesOfSegment(sql, segmentId)).toEqual(before)
+})
