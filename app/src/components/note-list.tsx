@@ -42,6 +42,8 @@ function NoteItem({ placed: { note, label, at, lost }, onChanged }: { placed: No
         <span data-note-place lang={at !== null ? "ko" : undefined} className="min-w-0 truncate">
           {at !== null ? `“${note.targetAnchor!.exact}”` : lost ? "words gone" : "not placed"}
         </span>
+        {/* the import could not tie it: this paragraph is its guess, until it is tied on the review stage */}
+        {!note.linked && <span data-note-guessed className="shrink-0 text-amber-700 dark:text-amber-500">paragraph guessed</span>}
         {translator && (
           <Button variant="ghost" size="icon-xs" className="ml-auto shrink-0" aria-label="Delete note" title="Delete note" onClick={() => void remove()}>
             <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />

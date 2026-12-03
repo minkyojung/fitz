@@ -12,6 +12,7 @@ import { ReviewRow } from "@/components/review-row"
 import { Button } from "@/components/ui/button"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Skeleton } from "@/components/ui/skeleton"
+import { UnlinkedNotes } from "@/components/unlinked-notes"
 import { request } from "@/data/api"
 import { useKeymap } from "@/hooks/use-keymap"
 import { useLoad } from "@/hooks/use-load"
@@ -36,6 +37,8 @@ export function ReviewView({ chapter, chapters, pages, arrivalPage, changes, onC
   onChapter: (chapterId: number, pageNo: number) => void
 }) {
   const loaded = useLoad(chapter.id, (signal) => request("listSegments", { chapterId: chapter.id }, signal), changes)
+  // the book's author's notes tied to no paragraph, whatever chapter is shown: any can be tied here
+  const unlinked = useLoad("unlinked", (signal) => request("listUnlinkedNotes", {}, signal), changes)
   // undefined: nothing chosen yet, so the arrival page's first paragraph, or the chapter's first
   const [chosen, setChosen] = useState<number | null | undefined>(undefined)
   const [shownPage, setShownPage] = useState<number | null>(arrivalPage)
@@ -123,6 +126,7 @@ export function ReviewView({ chapter, chapters, pages, arrivalPage, changes, onC
       <ResizablePanel defaultSize="55%" minSize="30%">
         {/* the page's notice stays above the list, where the list's page headers cannot cover it */}
         <div className="flex h-full flex-col">
+          {unlinked.status === "ready" && <UnlinkedNotes notes={unlinked.data} chosen={selected} onChanged={onChanged} />}
           {loaded.status === "ready" && !segments.some((s) => on(s, pageNo)) && (
             <div data-empty-page role="status" className="flex shrink-0 items-center gap-3 border-b px-3 py-2 text-sm text-muted-foreground">
               <span>p. {pageNo} · No paragraphs on this page.</span>
@@ -135,7 +139,7 @@ export function ReviewView({ chapter, chapters, pages, arrivalPage, changes, onC
               )}
             </div>
           )}
-          <div className="no-scrollbar min-h-0 flex-1 overflow-auto px-3 pb-8">
+          <div data-review-list className="no-scrollbar min-h-0 flex-1 overflow-auto px-3 pb-8">
             {loaded.status === "loading" && (
               <div className="flex flex-col gap-3 pt-3" aria-busy="true">
                 {[0, 1, 2].map((i) => <Skeleton key={i} className="h-16" />)}
