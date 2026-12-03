@@ -42,6 +42,10 @@ describe("the options a Claude Code is started with", () => {
     const o = options()
     assert.deepEqual([o.tools, o.settingSources, o.skills, o.strictMcpConfig, o.permissionMode], [[], [], [], true, "default"])
     assert.deepEqual(Object.keys(o.mcpServers ?? {}), ["fitz"])
+    // nor what settingSources does not reach: their claude.ai connectors, auto memory, the bundled skills
+    assert.deepEqual(o.settings, { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true })
+    // and of Claude Code's own traffic only what the conversation needs
+    assert.equal(o.env?.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, "1")
     assert.ok(WRITE_TOOLS.every((name) => !o.allowedTools?.includes(name)), "a write is never allowed beforehand")
     const answer = await o.canUseTool!(WRITE_TOOLS[0]!, {}, { signal: new AbortController().signal, toolUseID: "t", requestId: "r" })
     assert.equal(answer?.behavior, "deny", "with nobody to ask, it is refused")

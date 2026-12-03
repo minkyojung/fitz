@@ -147,8 +147,10 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     }] }] } }),
     includePartialMessages: true, // text as it is written
     extraArgs: { "replay-user-messages": null }, // the echo of what was sent, with its uuid: off by default
-    // env replaces the whole environment; the state events say when the session is idle or running
-    env: { ...ownEnv(process.env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+    // env replaces the whole environment; the state events say when the session is idle or running. Only the traffic
+    // the conversation needs: no telemetry, error reports or updates of Claude Code's own (its "essential-traffic"
+    // mode, read in SDK 0.3.332); the binary is the app's, and nothing else of it needs to leave
+    env: { ...ownEnv(process.env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
     stderr: (data) => process.stderr.write(`[claude] ${data}`),
   }
 }
