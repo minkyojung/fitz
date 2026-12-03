@@ -30,9 +30,12 @@ export interface Conversation {
   live: { kind: "text" | "thinking"; text: string } | null
   /** What the conversation's turns have cost so far, in dollars (an estimate; Claude Code reports a running total). */
   spent: number
+  /** Claude Code's own error in the turn under way ("authentication_failed", "rate_limit"…), said in place of an
+   *  answer; the turn's end is named by it. */
+  error: string | null
 }
 
-export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", items: [], live: null, spent: 0 }
+export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", items: [], live: null, spent: 0, error: null }
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value)
@@ -76,6 +79,9 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
     // a finished block of Claude's: it takes the place of what was being written
     case "assistant": {
       if (!isObject(message.message) || !Array.isArray(message.message.content)) return state
+      // Claude Code's words in Claude's place ("Not logged in · Please run /login"): not Claude's, and not shown as its.
+      // The stream gives the error's code; the file keeps the words alone, and the model they are put under.
+      if (message.message.model === "<synthetic>") return { ...state, live: null, error: text(message.error) || state.error }
       const added: Item[] = []
       for (const block of message.message.content) {
         if (!isObject(block)) continue
@@ -111,14 +117,14 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
       const turn: Item = {
         type: "turn",
         userUuid: text(message.user_message_uuid) || null,
-        reason: stopped ? "stopped" : text(message.terminal_reason) || text(message.subtype) || "ended",
+        reason: stopped ? "stopped" : state.error ?? (text(message.terminal_reason) || text(message.subtype) || "ended"),
         isError: !stopped && message.is_error === true,
         ms: typeof message.duration_ms === "number" ? message.duration_ms : null,
         // Claude Code reports the running total of its process; the turn's own cost is what it added
         cost: total === null ? null : Math.max(0, total - state.spent),
         checks: null,
       }
-      return { ...state, status: "idle", live: null, items: [...state.items, turn], spent: total ?? state.spent }
+      return { ...state, status: "idle", live: null, items: [...state.items, turn], spent: total ?? state.spent, error: null }
     }
 
     default:

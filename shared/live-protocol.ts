@@ -33,6 +33,7 @@ export const ConversationState = z.strictObject({
   items: z.array(Item),
   live: z.strictObject({ kind: z.enum(["text", "thinking"]), text: z.string() }).nullable(),
   spent: z.number(),
+  error: z.string().nullable(),
 })
 // the schema and the fold's own type say the same thing, or this does not compile
 export type ConversationState = z.infer<typeof ConversationState>

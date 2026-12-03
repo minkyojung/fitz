@@ -1,7 +1,9 @@
 // Record a real conversation with Claude Code, for the tests to replay: every message the SDK gives, one a line, and
 // the conversation as the SDK reads it back from Claude Code's file. Run by hand — it spends from the person's plan:
 //
-//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit | check | leave)
+//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit | check | leave | nologin)
+//
+// nologin is run with CLAUDE_CONFIG_DIR set to an empty folder: signed in to nothing, it spends nothing.
 //
 // It talks about the fixture book (invented text), in a working folder of its own, on the cheapest model, and removes
 // the conversation's file when it is done. Paths of this machine are written out of what it keeps.
@@ -36,6 +38,8 @@ const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage)
   // a write the translator declines
   refuse: { says: ["다섯 번째 단락(¶5)을 한국어로 옮겨서 번역문으로 넣어 줘."], answer: "deny" },
   stop: { says: ["첫 장의 단락을 모두 읽고, 각 단락을 세 문장씩 아주 자세히 설명해 줘."], stopAt: (m) => m.type === "stream_event" && JSON.stringify(m).includes("text_delta") },
+  // Claude Code signed in to nothing: what it says in place of an answer
+  nologin: { says: ["이 책의 제목이 뭐야?"] },
 }
 
 const name = process.argv[2] ?? ""

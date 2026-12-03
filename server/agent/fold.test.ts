@@ -73,7 +73,7 @@ describe("the fold", () => {
   })
 
   test("read back from Claude Code's file, a conversation folds to the same as it did live — but for the turns' ends, which the file does not hold", () => {
-    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave"]) {
+    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave", "nologin"]) {
       const was = foldAll(live(name)).items.filter((i) => i.type !== "turn")
       const read = foldAll(stored(name)).items
       assert.deepEqual(read, was, name)
@@ -81,7 +81,7 @@ describe("the fold", () => {
   })
 
   test("read back with the turns' ends the app kept, a conversation is what it was live", () => {
-    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave"]) {
+    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave", "nologin"]) {
       const was = foldAll(live(name))
       const kept: KeptTurn[] = was.items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost, checks: i.checks }] : []))
       assert.ok(kept.length > 0, name)
@@ -101,6 +101,17 @@ describe("the fold", () => {
     assert.equal(partly.items.filter((i) => i.type === "turn").length, 1)
     assert.equal(partly.items.at(-1)?.type, "text")
     assert.deepEqual(foldStored([], []), { ...emptyConversation })
+  })
+
+  test("Claude Code signed in to nothing: what it says in Claude's place is not Claude's, and the turn ends saying why", () => {
+    const folded = foldAll(live("nologin"))
+    assert.deepEqual(shape(folded.items), ["user", "turn"], "no answer of Claude's")
+    const turn = folded.items.at(-1)
+    assert.ok(turn?.type === "turn")
+    assert.deepEqual({ reason: turn.reason, isError: turn.isError, cost: turn.cost }, { reason: "authentication_failed", isError: true, cost: 0 })
+    assert.equal(folded.error, null, "the error goes with the turn it ended")
+    // read back from the file, which keeps the words but not the error: no answer of Claude's either
+    assert.deepEqual(shape(foldAll(stored("nologin")).items), ["user"])
   })
 
   test("what the app sends back when a turn would end is not the translator's words, and does not end the turn", () => {
