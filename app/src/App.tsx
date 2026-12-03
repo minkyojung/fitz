@@ -25,12 +25,23 @@ import { useScrollKeys } from "@/hooks/use-scroll-keys"
 const CLAUDE_OPEN = "fitz:claude-open"
 /** How wide Claude's panel is until it is dragged. */
 const CLAUDE_WIDTH = 384
+/** How long word of the book's changes is gathered before the page asks again: short enough not to be seen. */
+const CHANGES_MS = 50
 
 export function App() {
   // The book changed (a save, an undo): everything on screen is asked for again. The server holds the book; the page
   // holds only what it was last told.
   const [changes, setChanges] = useState(0)
-  const bookChanged = useCallback(() => setChanges((n) => n + 1), [])
+  // Word of a change comes twice at once — from what saved it, and from the server — and Claude's undo says each of
+  // its changes on its own: what comes within CHANGES_MS of the first is one change, asked for once.
+  const pending = useRef<number | null>(null)
+  const bookChanged = useCallback(() => {
+    if (pending.current !== null) return
+    pending.current = window.setTimeout(() => {
+      pending.current = null
+      setChanges((n) => n + 1)
+    }, CHANGES_MS)
+  }, [])
   useBookUndo(bookChanged)
   // another window, or Claude, changed it: the server says so
   useLive(bookChanged)

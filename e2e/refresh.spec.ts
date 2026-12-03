@@ -10,7 +10,7 @@ const untranslated = (sql: DatabaseSync) => {
 /** The writes the save itself makes; everything else asked for is the page reading the book again. */
 const WRITES = new Set(["saveDraft", "dropDraft", "updateSegment"])
 
-test("one save asks for the book again", async ({ page, door, sql }) => {
+test("one save asks for the book again once", async ({ page, door, sql }) => {
   const { id, chapterId } = untranslated(sql)
   await page.goto(door)
   await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
@@ -32,6 +32,6 @@ test("one save asks for the book again", async ({ page, door, sql }) => {
   // the sidebar's count comes from a read made after the save: by then every read the save set off has been asked for
   await expect(badge).toHaveText(`${done! + 1}/${total}`)
   await expect(target).toHaveText("한 번만 다시 묻는 번역")
-  // as it is now: the save's own refresh and the server's word of it both ask, the first cut short after hello
-  expect(asked).toEqual({ hello: 2, getBook: 1, listChapters: 1, listPages: 1, listGlossary: 1, getSettings: 1, listSegments: 2, listNotes: 2 })
+  // the save's own word of it and the server's are one change
+  expect(asked).toEqual({ hello: 1, getBook: 1, listChapters: 1, listPages: 1, listGlossary: 1, getSettings: 1, listSegments: 1, listNotes: 1 })
 })

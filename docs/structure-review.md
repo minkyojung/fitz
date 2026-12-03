@@ -21,14 +21,17 @@
 
 **As-Is.** 무엇이든 하나 바뀌면 `app/src/App.tsx`가 `getBook`, `listChapters`, `listPages`, `listGlossary`, `getSettings`를 모두 다시 요청하고, `chapter-view.tsx`가 장 전체의 `listSegments`와 `listNotes`를 다시 요청한다. 저장 한 번에 이 일이 두 번 일어난다. 저장한 쪽이 `onChanged()`를 직접 부르고(`use-segment-edits.ts`), 서버도 `changed`를 방송하기 때문이다(`server/live.ts`). Claude가 한 턴에 문단 30개를 쓰면 30번 일어난다. 방송에는 `name`과 `segmentIds`가 들어 있는데(`shared/live-protocol.ts`의 `BookChange`) 화면이 쓰지 않는다.
 
-**To-Be.**
-1. 명령 이름(`change.name`)으로 다시 받을 범위를 정한다. 문단 편집이면 그 장, 용어집이면 용어집, split/merge면 그 장이다. 책 메타는 그것을 바꾸는 명령일 때만 다시 받는다.
-2. 저장한 쪽이 직접 부르는 `onChanged()`를 없애고 서버 방송 하나만 따른다. 이것으로 이중 요청이 사라진다.
-3. 짧은 시간에 몰린 방송은 한 번에 반영한다.
-4. 필요할 때만: Claude가 연속으로 쓸 때 체감이 있으면 `listSegments`를 `ids`로도 받게 하고, 바뀐 문단만 교체한다. 지금은 `chapterId`로만 받는다.
-5. 불변 조건이 둘 있다. 다시 받아 온 데이터가 편집 중인 행의 입력을 덮어쓰지 않는다. 다시 연결되거나 `bootId`가 바뀌면 전체를 다시 받는다(지금 동작).
+**To-Be.** 2026-12-03에 코드를 다시 읽고 고친 판이다. 기준은 `e2e/refresh.spec.ts`로, 저장 한 번에 화면이 다시 읽는 요청을 센다.
+1. **겹친 신호를 묶는다(완료).** `App.tsx`의 `bookChanged`는 첫 신호부터 50ms 동안 온 신호를 하나로 묶는다. 저장한 쪽이 직접 부르는 `onChanged()`를 하나씩 지우지 않은 이유가 있다. 그 호출은 열두 곳쯤에 흩어져 있고, 서버가 알리지 않는 쓰기(`saveDraft`, `dropDraft`, `seenSourceChange`)와 실패(409) 때는 꼭 필요하다. 한 곳에서 묶으면 이중 요청과 몰린 방송(`undoAgent`는 변경마다 따로 알린다)이 함께 풀린다. 저장 한 번에 다시 읽는 요청이 11개에서 8개로 줄었다.
+2. **고정 정보와 내용을 나눈다.** 어떤 명령도 책 정보, 쪽 목록, 설정을 바꾸지 않는다(`COMMANDS`는 문단, 구조, 용어집, 노트뿐이다). 그래서 명령 이름별 범위 표는 필요 없다. 고정 정보(hello, 책, 쪽, 설정)는 처음 한 번, 그리고 다시 연결되거나 `bootId`가 바뀌었을 때만 받는다. 내용(장 목록, 용어집, 장의 문단과 노트)은 바뀔 때마다 받는다. 장 목록의 수와 용어집의 `mentions`는 문단이 바뀌면 함께 바뀌기 때문이다.
+3. 필요할 때만: 측정에서 체감이 있으면 `listSegments`를 `ids`로도 받게 하고, 바뀐 문단만 교체한다. 지금은 `chapterId`로만 받는다.
+4. 불변 조건이 둘 있다. 다시 받아 온 데이터가 편집 중인 행의 입력을 덮어쓰지 않는다. 다시 연결되거나 `bootId`가 바뀌면 전체를 다시 받는다.
+
+Claude가 몇 초 간격으로 쓰는 문단을 그때마다 다시 받는 것은 비효율이 아니다. 실시간 반영이다. 비효율은 같은 순간에 겹치는 신호였다.
 
 TanStack Query는 들이지 않는다. 쿼리가 7종이고 `useLoad`가 있다. 핵심은 라이브러리가 아니라 범위를 정하는 것이다.
+
+React는 같은 task 안의 상태 변경만 자동으로 묶는다(React 18 automatic batching). WebSocket 메시지와 HTTP 응답은 서로 다른 task라서, 둘을 묶으려면 시간 창이 필요하다.
 
 **근거.**
 - [TkDodo, Using WebSockets with React Query](https://tkdodo.eu/blog/using-web-sockets-with-react-query): WebSocket 이벤트로 키 단위 무효화를 하는 것이 기본이다. 부분 갱신은 캐시에 직접 쓴다.
