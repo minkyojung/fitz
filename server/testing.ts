@@ -25,8 +25,11 @@ export async function bookCopy(dir: string, as: "prototype" | "migrated"): Promi
   } finally {
     source.close()
   }
-  // whatever version the development copy is at, start from the prototype's
+  // whatever version the development copy is at, start from the prototype's: the changes this app logged after the
+  // undo floor (running it on the copy) are not the prototype's history
   const db = new DatabaseSync(path)
+  const floor = db.prepare("SELECT value FROM meta WHERE key = 'undo_floor'").get()?.value
+  if (floor !== undefined) db.prepare("DELETE FROM ops WHERE id > ?").run(Number(floor))
   db.exec("DROP TABLE IF EXISTS draft; DROP TABLE IF EXISTS draft_new; DROP TABLE IF EXISTS source_before; DELETE FROM meta WHERE key = 'undo_floor'; PRAGMA journal_mode = DELETE; PRAGMA user_version = 0")
   db.close()
   if (as === "migrated") await migrate(path, { backupDir })
