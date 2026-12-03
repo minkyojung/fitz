@@ -13,10 +13,11 @@ import { z } from "zod"
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { ServerConfig, ToServer, type ToShell } from "../shared/shellChannel.ts"
 import { createAgentHost } from "./agent/host.ts"
+import { claudeAccount } from "./agent/auth.ts"
 import { dailyBackups, restoreBook } from "./backup.ts"
 import { openRecords } from "./agent/records.ts"
 import { claudeCodeStore } from "./agent/keep.ts"
-import { stubSessions, stubStore } from "./agent/stub-session.ts"
+import { stubAccount, stubSessions, stubStore } from "./agent/stub-session.ts"
 import { openBook } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { createBookServer } from "./http.ts"
@@ -66,7 +67,9 @@ async function start(config: ServerConfig, listening: (port: number) => void, re
   const hourly = setInterval(() => void takeDaily(), DAILY_EVERY_MS)
   hourly.unref()
   const bootId = randomUUID()
-  const server = createBookServer({ book, writer, settings: openSettings(config.settingsPath), pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
+  // Claude Code's sign-in; in tests, a stand-in told whether it is signed in
+  const claude = config.claudeRecording ? stubAccount({ signedIn: config.claudeSignedIn ?? true }) : claudeAccount()
+  const server = createBookServer({ book, writer, settings: openSettings(config.settingsPath), claude, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
   const records = openRecords(config.dbPath)
   // the conversations with Claude; in tests, a recording answers and no Claude Code is started
   const host = config.claudeRecording

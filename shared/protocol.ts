@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 15
+export const PROTOCOL_VERSION = 16
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -149,6 +149,10 @@ export type Note = z.infer<typeof Note>
 const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.int() })
 const NoteId = z.strictObject({ id: z.int() })
 
+/** How Claude Code is signed in: whether it is, and how — "claude.ai" (a subscription), "apiKey" (billed by use), "none". */
+export const ClaudeAuth = z.strictObject({ loggedIn: z.boolean(), method: z.string() })
+export type ClaudeAuth = z.infer<typeof ClaudeAuth>
+
 /** How the window is laid out, as the app keeps it between launches: the app's own, not the book's (server/settings.ts). */
 export const Settings = z.strictObject({
   /** How wide Claude's panel was dragged, in pixels; null while it never was. */
@@ -218,6 +222,10 @@ export const REQUESTS = {
   deleteNote: { params: z.strictObject({ id: z.int(), was: z.string() }), result: z.null() },
   /** Tie an author's note to its paragraph. Refused (409) when it is tied already. */
   linkNote: { params: z.strictObject({ id: z.int(), segmentId: z.int() }), result: NoteId },
+  /** Whether Claude Code is signed in, as it says itself; null when it cannot be told (nothing is held back then). */
+  claudeAuth: { params: none, result: ClaudeAuth.nullable() },
+  /** Open Claude Code's own sign-in, in Terminal, for the translator to go through. The app sees no credential. */
+  signInToClaude: { params: none, result: z.null() },
   /** The app's settings. */
   getSettings: { params: none, result: Settings },
   /** Keep some of the settings: what is not named stays as it was. Not a change of the book: ⌘Z does not take it back. */

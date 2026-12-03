@@ -140,7 +140,7 @@ async function api(o: BookServerOptions, name: string, req: IncomingMessage, res
         return fail(res, 409, `the page speaks protocol ${said.data.protocol} and the server ${PROTOCOL_VERSION}`)
       return json(res, 200, { protocol: PROTOCOL_VERSION, bootId: o.bootId, revision: o.writer.revision() } satisfies Hello)
     }
-    return json(res, 200, answer(o, name, params))
+    return json(res, 200, await answer(o, name, params))
   } catch (e) {
     if (e instanceof RequestError) return fail(res, e.status, e.message)
     throw e

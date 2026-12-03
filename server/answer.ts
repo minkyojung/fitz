@@ -3,6 +3,7 @@
 import { z } from "zod"
 
 import { REQUESTS, isRequestName, type Params, type RequestName, type Result, type Segment } from "../shared/protocol.ts"
+import type { ClaudeAccount } from "./agent/auth.ts"
 import { RequestError, type BookReader } from "./book.ts"
 import type { Writer } from "./commands.ts"
 import type { SettingsStore } from "./settings.ts"
@@ -13,14 +14,20 @@ export interface Library {
   /** Every change goes through here. */
   writer: Writer
 }
-/** What the page's requests are answered from: the book, and the app's own settings, which are not the book's. */
+/** What the page's requests are answered from: the book, the app's own settings, which are not the book's, and Claude
+ *  Code's sign-in. */
 export interface Desk extends Library {
   settings: SettingsStore
+  claude: ClaudeAccount
 }
 
-export function answer<N extends RequestName>(desk: Desk, name: N, params: unknown): Result<N>
+/** The requests answered later: they ask Claude Code, which takes a moment. Every other is answered at once. */
+type Later = "claudeAuth" | "signInToClaude"
+export type Answer<N extends RequestName> = N extends Later ? Promise<Result<N>> : Result<N>
+
+export function answer<N extends RequestName>(desk: Desk, name: N, params: unknown): Answer<N>
 export function answer(desk: Desk, name: string, params: unknown): unknown
-export function answer({ book, writer, settings }: Desk, name: string, params: unknown): unknown {
+export function answer({ book, writer, settings, claude }: Desk, name: string, params: unknown): unknown {
   if (!isRequestName(name)) throw new RequestError(404, `unknown request ${name}`)
   const parsed = REQUESTS[name].params.safeParse(params)
   if (!parsed.success) throw new RequestError(400, `${name}: ${z.prettifyError(parsed.error)}`)
@@ -102,6 +109,10 @@ export function answer({ book, writer, settings }: Desk, name: string, params: u
       return settings.get()
     case "saveSettings":
       return settings.save(sent(name))
+    case "claudeAuth":
+      return claude.auth()
+    case "signInToClaude":
+      return claude.signIn().then(() => null)
     case "undo":
       return writer.undo()
     case "redo":

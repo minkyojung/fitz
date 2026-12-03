@@ -23,6 +23,9 @@ export const ServerConfig = z.strictObject({
   settingsPath: z.string().min(1),
   /** Tests only: Claude Code is not started; a recording of that name (server/agent/fixtures) answers instead. */
   claudeRecording: z.string().optional(),
+  /** Tests only, with a recording: whether Claude Code is taken to be signed in. Signing in makes it so, as the
+   *  translator going through the sign-in would; nothing is opened. */
+  claudeSignedIn: z.boolean().optional(),
   /** The built page (app/dist). */
   clientDir: z.string().min(1),
 })

@@ -196,6 +196,21 @@ describe("the server as a process", () => {
     assert.equal(await within(5000, "exit", again.exited), 0)
   })
 
+  test("asked, it says whether Claude Code is signed in; asked to, it opens the sign-in — in tests, a stand-in", async () => {
+    const { child, exited } = run()
+    child.send({ start: config({ claudeRecording: "talk", claudeSignedIn: false }) })
+    const port = await ready(child)
+    const ask = async (name: string) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: "{}" })
+      return [res.status, await res.json()]
+    }
+    assert.deepEqual(await ask("claudeAuth"), [200, { loggedIn: false, method: "none" }])
+    assert.deepEqual(await ask("signInToClaude"), [200, null])
+    assert.deepEqual(await ask("claudeAuth"), [200, { loggedIn: true, method: "claude.ai" }])
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
   test("the app's settings outlive the server: kept by one, they are there for the next", async () => {
     const settingsPath = join(dir, "kept", "settings.json")
     const ask = async (port: number, name: string, params: unknown) => {

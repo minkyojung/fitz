@@ -12,6 +12,7 @@ import { join } from "node:path"
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
+import type { ClaudeAccount } from "./auth.ts"
 import type { SessionStore } from "./keep.ts"
 import type { Session, SessionConfig } from "./session.ts"
 import { READ_TOOLS, makeWrite } from "./tools.ts"
@@ -117,6 +118,20 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
 /** A stand-in for Claude Code's files: a conversation read back is the recording as the SDK read it back when it was
  *  made (fixtures/*.stored.json) — the whole of it, however much was replayed. Nothing is kept or put back; what was
  *  asked for is noted. */
+/** A stand-in for Claude Code's sign-in: signed in or not, as told; signing in makes it so, as the translator going
+ *  through Claude Code's own sign-in would. Nothing is run and nothing is opened. */
+export function stubAccount({ signedIn = true }: { signedIn?: boolean } = {}): ClaudeAccount & { signIns: number } {
+  const account = {
+    signIns: 0,
+    auth: async () => ({ loggedIn: signedIn, method: signedIn ? "claude.ai" : "none" }),
+    signIn: async () => {
+      account.signIns++
+      signedIn = true
+    },
+  }
+  return account
+}
+
 export function stubStore(name: string): SessionStore & { reads: string[]; saved: string[]; restored: string[]; lose: (error: Error | null) => void } {
   const reads: string[] = []
   const saved: string[] = []
