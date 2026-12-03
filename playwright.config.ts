@@ -5,7 +5,8 @@ import { defineConfig, devices } from "@playwright/test"
 export default defineConfig({
   testDir: "e2e",
   testIgnore: "**/app.spec.ts",
-  workers: 1,
+  // each worker starts its own server on its own copy of the book (e2e/server.ts), so workers do not meet
+  workers: 4,
   retries: 0,
   forbidOnly: true,
   reporter: "list",
