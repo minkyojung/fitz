@@ -317,12 +317,17 @@ export function makeWrite(library: AgentLibrary, name: string, input: unknown, t
 const result = (data: Record<string, unknown>) => ({ content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data })
 /** What went wrong, said to Claude as the tool's error: it can read again, or say so. */
 const failed = (e: unknown) => ({ content: [{ type: "text" as const, text: e instanceof Error ? e.message : String(e) }], isError: true })
+/** Said to Claude when a tool fails in a way fitz did not mean. What failed may name a file or a folder, and what is
+ *  thrown out of a tool reaches the model as it is: so only the log hears it. */
+const UNEXPECTED = "fitz could not answer this. The translator can see why in the app's log."
 const answer = (make: () => Record<string, unknown>) => async () => {
   try {
     return result(make())
   } catch (e) {
+    // a RequestError is fitz's own word to Claude: what was wrong with what it asked
     if (e instanceof RequestError) return failed(e)
-    throw e
+    console.error("a fitz tool failed:", e)
+    return failed(new Error(UNEXPECTED))
   }
 }
 // read tools never change anything; alwaysLoad keeps them in the prompt, so Claude does not have to look them up first

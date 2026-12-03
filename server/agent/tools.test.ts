@@ -355,6 +355,17 @@ describe("what Claude writes to the book", () => {
     assert.deepEqual(fitzTools({ book, writer }).map((t) => t.name).sort(), [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES].sort())
   })
 
+  test("a failure fitz did not mean is not said to Claude: what failed may name a file, so only the log hears it", async (t) => {
+    const { book, writer } = await library()
+    const where = "/Users/someone/.fitz/book/book.db"
+    const broken = { ...book, getBook: () => { throw new Error(`unable to open database file ${where}`) } } as BookReader
+    const logged = t.mock.method(console, "error", () => {})
+    const said = await fitzTools({ book: broken, writer }).find((tool) => tool.name === "book")!.handler({}, {})
+    assert.equal(said.isError, true)
+    assert.ok(!JSON.stringify(said).includes(where), "the path is not in what Claude is told")
+    assert.ok(logged.mock.calls.some((call) => String(call.arguments.at(-1)).includes(where)), "the log has it")
+  })
+
   // ── the glossary ──
   const term = (sql: DatabaseSync, name: string) => sql.prepare("SELECT term, translation, aliases, kind FROM glossary WHERE term = ?").get(name) ?? null
 
