@@ -44,10 +44,13 @@ void _back
 
 /** The tools Claude writes to the book with: every use is put to the translator first. Named here once, for the server
  *  that asks and the page that shows what was written. */
-export const WRITE_TOOL_NAMES = ["set_translation", "edit_translation"] as const
+export const WRITE_TOOL_NAMES = ["set_translation", "edit_translation", "set_glossary_term"] as const
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number]
 /** The names as Claude Code knows them. */
 export const WRITE_TOOLS: string[] = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
+
+/** A glossary term's forms: the agreed one, the others accepted (separated by commas), and what it names. */
+const TermForms = z.strictObject({ translation: z.string(), aliases: z.string(), kind: z.string() })
 
 /** What a write would do, worked out before the translator is asked — by what it writes. */
 export const WritePreview = z.discriminatedUnion("kind", [
@@ -63,6 +66,8 @@ export const WritePreview = z.discriminatedUnion("kind", [
     /** It was confirmed, and would go back to draft. */
     demoted: z.boolean(),
   }),
+  /** A glossary term's forms: as they are (null, for a term not in the glossary) and as they would be. */
+  z.strictObject({ kind: z.literal("term"), term: z.string(), before: TermForms.nullable(), after: TermForms }),
 ])
 export type WritePreview = z.infer<typeof WritePreview>
 

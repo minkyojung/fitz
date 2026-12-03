@@ -6,7 +6,7 @@ import { z } from "zod"
 
 import { acceptedForms } from "../../shared/glossary-rule.ts"
 import type { WritePreview, WriteToolName } from "../../shared/live-protocol.ts"
-import type { Doc, Segment } from "../../shared/protocol.ts"
+import { GLOSSARY_KINDS, type Doc, type Segment } from "../../shared/protocol.ts"
 import type { Library } from "../answer.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import { docText } from "../../shared/doc.ts"
@@ -124,6 +124,15 @@ const EDIT_TRANSLATION = {
 }
 const EditTranslation = z.strictObject(EDIT_TRANSLATION)
 
+const SET_GLOSSARY_TERM = {
+  term: z.string().trim().min(1).max(200).describe("The term as the source writes it; as the glossary has it, for one that is there"),
+  translation: z.string().trim().min(1).max(200).describe("Its agreed Korean form"),
+  aliases: z.array(z.string().trim().min(1).max(200)).max(20).optional().describe("The other Korean forms to accept; left out, those there stay"),
+  kind: z.enum(GLOSSARY_KINDS).optional().describe("What it names; left out, what it was (other, for a new term)"),
+  expectTranslation: z.string().nullable().describe("Its agreed form as glossary gave it (\"\" when not decided), or null for a term not in the glossary"),
+}
+const SetGlossaryTerm = z.strictObject(SET_GLOSSARY_TERM)
+
 /** A write as it would be made, worked out from what Claude sent before the translator is asked: what they are shown,
  *  and the making of it once allowed — as Claude's, under the tool call's id, so that its turn can find it again and
  *  take it back. Every tool that writes gives one; asking, the card and Undo from here know nothing else of it. */
@@ -167,6 +176,30 @@ function translation(current: Segment, targetDoc: Doc): Planned {
 
 /** What each tool would write, from what Claude sent — or the reason it cannot (a RequestError, said to Claude). */
 const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Planned> = {
+  /** A term's agreed form, and what was named of the rest, over the form Claude read — as the translator could set it. */
+  set_glossary_term(book, input) {
+    const { term, translation, aliases, kind, expectTranslation } = sent(SetGlossaryTerm, "set_glossary_term", input)
+    const glossary = book.listGlossary()
+    const other = glossary.find((entry) => entry.term !== term && entry.term.toLowerCase() === term.toLowerCase())
+    if (other) throw new RequestError(400, `the glossary has this term as “${other.term}”; use that`)
+    const cur = glossary.find((entry) => entry.term === term) ?? null
+    const read = new RequestError(409, `“${term}” changed since you read it; read the glossary again`)
+    if (!cur && expectTranslation !== null) throw new RequestError(409, `“${term}” is not in the glossary any more; read it again`)
+    if (cur && (expectTranslation === null || expectTranslation.trim() !== cur.translation.trim())) throw read
+    const before = cur && { translation: cur.translation, aliases: cur.aliases, kind: cur.kind }
+    const after = { translation, aliases: aliases ? aliases.join(", ") : (cur?.aliases ?? ""), kind: kind ?? cur?.kind ?? "other" }
+    if (before && before.translation === after.translation && before.aliases === after.aliases && before.kind === after.kind) throw new RequestError(400, `“${term}” is already so in the glossary`)
+    return {
+      preview: { kind: "term", term, before, after },
+      make({ writer }, toolUseId) {
+        try {
+          return writer.execute("setGlossaryTerm", { bookId: book.getBook().id, term, ...after, was: before }, { actor: "agent", toolUseId }) as Record<string, unknown>
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? read : e
+        }
+      },
+    }
+  },
   set_translation(book, input) {
     const { id, text, expectVersion } = sent(SetTranslation, "set_translation", input)
     const current = asRead(book, id, expectVersion)
@@ -300,6 +333,15 @@ export function fitzTools(library: AgentLibrary) {
         "if the paragraph changed since, nothing is written and you must read it again. For a first translation, or to change most of one, use set_translation.",
       EDIT_TRANSLATION,
       (args, extra) => answer(() => makeWrite(library, "edit_translation", args, toolUseIdOf(extra)))(),
+      WRITES,
+    ),
+    tool(
+      "set_glossary_term",
+      "Set a glossary term's agreed Korean form — and, if you name them, its other accepted forms and what it names — or add a term the glossary does not have. " +
+        "The translator is shown the change and decides whether it is made. Give `expectTranslation`, the agreed form as glossary gave it (\"\" when not decided), or null for a new term; " +
+        "if the glossary changed since, nothing is set and you must read it again.",
+      SET_GLOSSARY_TERM,
+      (args, extra) => answer(() => makeWrite(library, "set_glossary_term", args, toolUseIdOf(extra)))(),
       WRITES,
     ),
   ]

@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test"
 import { WebSocket } from "ws"
 
 import { applyMessage, foldAll, type Conversation } from "../shared/fold.ts"
-import { ServerMessage, type ClientMessage } from "../shared/live-protocol.ts"
+import { ServerMessage, type Ask, type ClientMessage } from "../shared/live-protocol.ts"
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
@@ -24,6 +24,11 @@ import { openSettings } from "./settings.ts"
 import { stubAccount } from "./agent/stub-session.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
+/** The preview of a write of a translation, as these tests expect it to be. */
+const translationOf = (ask: Ask) => {
+  assert.equal(ask.preview.kind, "translation")
+  return ask.preview as Extract<Ask["preview"], { kind: "translation" }>
+}
 const TOKEN = "l".repeat(48)
 const BOOT = "boot-live-test"
 
@@ -285,7 +290,7 @@ describe("a write Claude asks to make, over the live channel", () => {
     const asked = first.heard.find((m) => m.type === "ask")
     assert.ok(asked?.type === "ask" && asked.convId === "conv-w")
     const { ask } = asked
-    assert.deepEqual({ tool: ask.tool, segmentId: ask.preview.segmentId, before: ask.preview.before }, { tool: "set_translation", segmentId: 3, before: "" })
+    assert.deepEqual({ tool: ask.tool, segmentId: translationOf(ask).segmentId, before: translationOf(ask).before }, { tool: "set_translation", segmentId: 3, before: "" })
     assert.equal(book.getSegments([3])[0]!.targetDoc, null, "nothing is written while it waits")
     // a page that opens the conversation now is given the question too
     const late = await page()
@@ -305,12 +310,12 @@ describe("a write Claude asks to make, over the live channel", () => {
     assert.deepEqual(first.heard.filter((m) => m.type === "asked"), [{ type: "asked", convId: "conv-w", toolUseId: ask.toolUseId, decision: "allow" }])
     const changed = first.heard.find((m) => m.type === "changed")
     assert.deepEqual(changed?.type === "changed" && { name: changed.change.name, segmentIds: changed.change.segmentIds, kind: changed.change.kind, actor: changed.change.actor }, { name: "updateSegment", segmentIds: [3], kind: "do", actor: "agent" })
-    assert.equal(book.getSegments([3])[0]!.targetText, ask.preview.after)
+    assert.equal(book.getSegments([3])[0]!.targetText, translationOf(ask).after)
     await until(() => first.heard.some((m) => m.type === "message" && (m.message as { type?: string }).type === "result"), "the turn ends")
     assert.deepEqual((await host.open("conv-w"))?.asks, [])
     // answered once: a second answer finds nothing waiting
     first.tell({ type: "answer", convId: "conv-w", toolUseId: ask.toolUseId, decision: "deny" } satisfies ClientMessage)
     await until(() => first.heard.filter((m) => m.type === "error").length === 3, "the late answer is refused")
-    assert.equal(book.getSegments([3])[0]!.targetText, ask.preview.after)
+    assert.equal(book.getSegments([3])[0]!.targetText, translationOf(ask).after)
   })
 })

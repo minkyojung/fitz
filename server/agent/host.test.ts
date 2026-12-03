@@ -10,7 +10,7 @@ import { foldAll } from "../../shared/fold.ts"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
 import type { Checks } from "../../shared/checks.ts"
-import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
+import { WRITE_TOOLS, type Ask } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
@@ -21,6 +21,11 @@ import { DEFAULTS, type Session, type SessionConfig } from "./session.ts"
 import { recording, stubSessions, stubStore } from "./stub-session.ts"
 import { makeWrite } from "./tools.ts"
 
+/** The preview of a write of a translation, as these tests expect it to be. */
+const translationOf = (ask: Ask) => {
+  assert.equal(ask.preview.kind, "translation")
+  return ask.preview as Extract<Ask["preview"], { kind: "translation" }>
+}
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
 describe("the host of the conversations", () => {
@@ -400,7 +405,7 @@ describe("the writes Claude asks to make", () => {
     rmSync(dir, { recursive: true, force: true })
   })
   /** A host on a fixture book of its own, as the recording found it: ¶3 to ¶5 are not translated. */
-  const make = async (name: "write" | "refuse" | "edit", { idleMs }: { idleMs?: number } = {}) => {
+  const make = async (name: "write" | "refuse" | "edit" | "term", { idleMs }: { idleMs?: number } = {}) => {
     const path = await fixtureBook(join(dir, `book-${n++}.db`))
     const book = openBook(path)
     const writer = openWriter(path)
@@ -416,7 +421,8 @@ describe("the writes Claude asks to make", () => {
     const ops = () => sql.prepare("SELECT actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
     const asks = () => heard.flatMap((e) => (e.type === "ask" ? [e.ask] : []))
     const tools = async (convId: string) => (await host.open(convId))!.state.items.flatMap((i) => (i.type === "tool" && WRITE_TOOLS.includes(i.name) ? [i] : []))
-    return { host, writer, sessions, heard, target, ops, asks, tools }
+    const glossary = (term: string) => ({ ...sql.prepare("SELECT translation, aliases, kind FROM glossary WHERE term = ?").get(term) })
+    return { host, writer, sessions, heard, target, ops, asks, tools, glossary }
   }
 
   test("a write waits for the translator: what it would do is shown, nothing is written, and Claude Code hears nothing until the answer", async () => {
@@ -428,7 +434,7 @@ describe("the writes Claude asks to make", () => {
     const ask = asks()[0]!
     assert.equal(ask.tool, "set_translation")
     assert.deepEqual({ ...ask.preview, after: "" }, { kind: "translation", segmentId: 3, before: "", after: "", status: "untranslated", demoted: false })
-    assert.ok(ask.preview.after.length > 10)
+    assert.ok(translationOf(ask).after.length > 10)
     // the question is about the tool call the conversation shows, still running
     assert.deepEqual((await tools("c")).map((t) => [t.id, t.status]), [[ask.toolUseId, "running"]])
     assert.deepEqual((await host.open("c"))!.asks, [ask])
@@ -440,7 +446,7 @@ describe("the writes Claude asks to make", () => {
     assert.equal(host.answer("c", ask.toolUseId, "allow"), true)
     await settle()
     assert.deepEqual(heard.filter((e) => e.type === "asked"), [{ type: "asked", convId: "c", toolUseId: ask.toolUseId, decision: "allow" }])
-    assert.equal(target(3), ask.preview.after)
+    assert.equal(target(3), translationOf(ask).after)
     assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[3]" }])
     assert.deepEqual((await tools("c")).map((t) => t.status), ["done"])
     assert.deepEqual((await host.open("c"))!.asks, [])
@@ -460,7 +466,7 @@ describe("the writes Claude asks to make", () => {
     assert.equal(target(2), before, "not yet written")
     host.answer("c", ask.toolUseId, "allow")
     await settle()
-    assert.equal(target(2), ask.preview.after)
+    assert.equal(target(2), translationOf(ask).after)
     assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[2]" }])
     assert.deepEqual((await tools("c")).map((t) => [t.name, t.status]), [["mcp__fitz__edit_translation", "done"]])
     await host.close()
@@ -489,13 +495,40 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
+  test("a glossary term Claude would set waits for the translator, shown as it is and as it would be; allowed, it is set as Claude's", async () => {
+    const { host, ops, asks, glossary } = await make("term")
+    await host.start("t")
+    await host.send("t", "용어집에서 inspector의 확정 표기를 '감독관'으로 바꿔 줘.")
+    await settle()
+    const ask = asks()[0]!
+    assert.deepEqual(ask.preview, { kind: "term", term: "inspector", before: { translation: "감찰관", aliases: "", kind: "other" }, after: { translation: "감독관", aliases: "", kind: "other" } })
+    assert.equal(glossary("inspector").translation, "감찰관", "nothing set before the answer")
+    host.answer("t", ask.toolUseId, "allow")
+    await settle()
+    assert.equal(glossary("inspector").translation, "감독관")
+    assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[]" }])
+    await host.close()
+  })
+
+  test("a glossary term the translator declines to let Claude set stays as it was", async () => {
+    const { host, ops, asks, glossary } = await make("term")
+    await host.start("t2")
+    await host.send("t2", "용어집에서 inspector의 확정 표기를 '감독관'으로 바꿔 줘.")
+    await settle()
+    host.answer("t2", asks()[0]!.toolUseId, "deny")
+    await settle()
+    assert.equal(glossary("inspector").translation, "감찰관")
+    assert.deepEqual(ops(), [])
+    await host.close()
+  })
+
   test("a write the translator declines is not made, and Claude is told so", async () => {
     const { host, heard, target, ops, asks, tools } = await make("refuse")
     await host.start("c")
     await host.send("c", "¶5를 옮겨서 넣어 줘.")
     await settle()
     const ask = asks()[0]!
-    assert.equal(ask.preview.segmentId, 5)
+    assert.equal(translationOf(ask).segmentId, 5)
     host.answer("c", ask.toolUseId, "deny")
     await settle()
     assert.deepEqual(heard.filter((e) => e.type === "asked").map((e) => e.type === "asked" && e.decision), ["deny"])

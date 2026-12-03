@@ -39,7 +39,9 @@ const ERRORS: Record<string, string> = {
 }
 
 /** What Claude asks to do with each tool that writes. */
-const ASKS: Record<Ask["tool"], string> = { set_translation: "Write the translation of", edit_translation: "Change words in the translation of" }
+const ASKS: Record<Ask["tool"], string> = { set_translation: "Write the translation of", edit_translation: "Change words in the translation of", set_glossary_term: "Set the glossary's form for" }
+/** A term's forms as one line: the agreed form, then the others accepted. */
+const formsOf = ({ translation, aliases }: { translation: string; aliases: string }) => (aliases ? `${translation || "—"} (also ${aliases})` : translation || "—")
 
 /** What a write would do, as the card shows it: by what it writes. */
 function WriteShown({ tool, preview }: Pick<Ask, "tool" | "preview">) {
@@ -58,11 +60,32 @@ function WriteShown({ tool, preview }: Pick<Ask, "tool" | "preview">) {
         </>
       )
     }
+    case "term": {
+      const { term, before, after } = preview
+      return (
+        <>
+          <div className="text-xs font-medium">
+            {before ? <>{ASKS[tool]} <span lang="en">“{term}”</span>?</> : <>Add <span lang="en">“{term}”</span> to the glossary?</>}
+            {before && before.kind !== after.kind && <span className="font-normal text-muted-foreground"> It names {after.kind}, not {before.kind}.</span>}
+          </div>
+          {/* a term is short: its forms side by side, the old struck out, read at a glance */}
+          <p data-diff lang="ko" className="text-sm">
+            {before ? (
+              <>
+                <del className="text-muted-foreground">{formsOf(before)}</del> → <ins className="no-underline">{formsOf(after)}</ins>
+              </>
+            ) : (
+              formsOf(after)
+            )}
+          </p>
+        </>
+      )
+    }
   }
 }
 
 /** What the card is said to be, to a screen reader. */
-const askLabel = (preview: Ask["preview"]) => `Claude asks to write ¶${preview.segmentId}`
+const askLabel = (preview: Ask["preview"]) => (preview.kind === "term" ? `Claude asks to set the glossary's “${preview.term}”` : `Claude asks to write ¶${preview.segmentId}`)
 
 /** A write Claude asks to make: what it would do, and the translator's answer. */
 function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (decision: "allow" | "always" | "deny") => void }) {

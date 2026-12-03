@@ -352,4 +352,40 @@ describe("what Claude writes to the book", () => {
     const { book, writer } = await library()
     assert.deepEqual(fitzTools({ book, writer }).map((t) => t.name).sort(), [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES].sort())
   })
+
+  // ── the glossary ──
+  const term = (sql: DatabaseSync, name: string) => sql.prepare("SELECT term, translation, aliases, kind FROM glossary WHERE term = ?").get(name) ?? null
+
+  test("an agreed form is shown before it is set: the term as it is and as it would be", async () => {
+    const { book } = await library()
+    assert.deepEqual(previewWrite(book, "set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }), {
+      kind: "term", term: "inspector", before: { translation: "감찰관", aliases: "", kind: "other" }, after: { translation: "감독관", aliases: "", kind: "other" },
+    })
+    // a term not in the glossary is added: nothing before it
+    assert.deepEqual(previewWrite(book, "set_glossary_term", { term: "harbour", translation: "항구", aliases: ["포구"], kind: "place", expectTranslation: null }), {
+      kind: "term", term: "harbour", before: null, after: { translation: "항구", aliases: "포구", kind: "place" },
+    })
+  })
+
+  test("set, it is Claude's change under the tool call that made it; what was not named stays", async () => {
+    const { book, writer, sql, ops } = await library()
+    writer.execute("setGlossaryTerm", { bookId: 1, term: "inspector", translation: "감찰관", aliases: "검사관", kind: "person" })
+    const made = makeWrite({ book, writer }, "set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }, "toolu_9")
+    assert.deepEqual(made, { term: "inspector", translation: "감독관", aliases: "검사관", kind: "person" })
+    assert.deepEqual({ ...term(sql, "inspector") }, { term: "inspector", translation: "감독관", aliases: "검사관", kind: "person" })
+    assert.deepEqual(ops().at(-1), { name: "setGlossaryTerm", actor: "agent", tool_use_id: "toolu_9", segment_ids: "[]" })
+  })
+
+  test("what cannot be set is refused, saying why: changed since it was read, already so, a term written otherwise, no form", async () => {
+    const { book, writer } = await library()
+    assert.throws(() => previewWrite(book, "set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "검사관" }), refused(409, /changed since you read it/))
+    assert.throws(() => previewWrite(book, "set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: null }), refused(409, /changed since you read it/))
+    assert.throws(() => previewWrite(book, "set_glossary_term", { term: "harbour", translation: "항구", expectTranslation: "항구" }), refused(409, /not in the glossary/))
+    assert.throws(() => previewWrite(book, "set_glossary_term", { term: "inspector", translation: "감찰관", expectTranslation: "감찰관" }), refused(400, /already/))
+    assert.throws(() => previewWrite(book, "set_glossary_term", { term: "Inspector", translation: "감독관", expectTranslation: null }), refused(400, /“inspector”/))
+    assert.throws(() => previewWrite(book, "set_glossary_term", { term: "inspector", translation: " ", expectTranslation: "감찰관" }), refused(400))
+    // changed by the translator between the card and the answer: the write is refused, not made over it
+    writer.execute("setGlossaryTerm", { bookId: 1, term: "inspector", translation: "조사관", kind: "other" })
+    assert.throws(() => makeWrite({ book, writer }, "set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }, "toolu_9"), refused(409))
+  })
 })
