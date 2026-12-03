@@ -1,0 +1,37 @@
+// What the page asks for again when the book changes: one save, and the requests that follow it (docs/structure-review.md §2).
+import type { DatabaseSync } from "node:sqlite"
+
+import { expect, test } from "./server.ts"
+
+const untranslated = (sql: DatabaseSync) => {
+  const s = sql.prepare("SELECT id, chapter_id FROM segment WHERE target_doc IS NULL AND id NOT IN (SELECT segment_id FROM draft) ORDER BY chapter_id DESC, idx DESC LIMIT 1").get()!
+  return { id: Number(s.id), chapterId: Number(s.chapter_id) }
+}
+/** The writes the save itself makes; everything else asked for is the page reading the book again. */
+const WRITES = new Set(["saveDraft", "dropDraft", "updateSegment"])
+
+test("one save asks for the book again", async ({ page, door, sql }) => {
+  const { id, chapterId } = untranslated(sql)
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
+  const target = page.locator(`[data-segment-id="${id}"] [data-side=target]`)
+  await expect(target).toHaveText("Not translated")
+  const badge = page.locator(`[data-chapter-id="${chapterId}"] [data-slot=sidebar-menu-badge]`)
+  const [done, total] = (await badge.textContent())!.split("/").map(Number)
+
+  await target.click()
+  await expect(page.locator(`[data-segment-id="${id}"] [contenteditable=true]`)).toBeFocused()
+  await page.keyboard.insertText("한 번만 다시 묻는 번역")
+  const asked: Record<string, number> = {}
+  page.on("request", (r) => {
+    const name = new URL(r.url()).pathname.match(/^\/api\/(\w+)$/)?.[1]
+    if (name && !WRITES.has(name)) asked[name] = (asked[name] ?? 0) + 1
+  })
+  await page.keyboard.press("Tab")
+
+  // the sidebar's count comes from a read made after the save: by then every read the save set off has been asked for
+  await expect(badge).toHaveText(`${done! + 1}/${total}`)
+  await expect(target).toHaveText("한 번만 다시 묻는 번역")
+  // as it is now: the save's own refresh and the server's word of it both ask, the first cut short after hello
+  expect(asked).toEqual({ hello: 2, getBook: 1, listChapters: 1, listPages: 1, listGlossary: 1, getSettings: 1, listSegments: 2, listNotes: 2 })
+})
