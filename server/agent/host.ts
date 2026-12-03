@@ -87,6 +87,8 @@ const titleOf = (text: string) => {
  *  SDK's hosting guide); started again on the next message, it goes on with the same session in about 0.2 s, its cost
  *  going on from where it was (docs/assistant.md §8). */
 const IDLE_MS = 10 * 60_000
+/** Claude Code's errors of a sign-in (docs/assistant.md §8): signed in to nothing, or to an organization that may not. */
+const SIGN_IN_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed"])
 
 export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, idleMs = IDLE_MS }: {
   book: BookReader
@@ -126,16 +128,21 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     if (held.idle) clearTimeout(held.idle)
     held.idle = null
   }
-  /** Its Claude Code idle, and asking nothing: ended once the idle time is up, unless something is said meanwhile.
-   *  Ended as on the app's quitting — let go, not killed: on its way out it writes the conversation's file. */
+  /** End its Claude Code now, to be started again on the next message, which waits for it to have gone. Ended as on
+   *  the app's quitting — let go, not killed: on its way out it writes the conversation's file. */
+  const end = (convId: string, held: Held, session: Session, why: string) => {
+    if (held.session !== session || held.ending) return
+    restless(held)
+    console.log(`the Claude Code of conversation ${convId} ${why}: ended, to be started again on the next message`)
+    held.ending = session.close().then(() => held.following ?? undefined).finally(() => { held.ending = null })
+  }
+  /** Its Claude Code idle, and asking nothing: ended once the idle time is up, unless something is said meanwhile. */
   const rest = (convId: string, held: Held, session: Session) => {
     restless(held)
     if (held.state.status !== "idle" || held.asks.size) return
     held.idle = setTimeout(() => {
       held.idle = null
-      if (held.session !== session || held.ending) return
-      console.log(`the Claude Code of conversation ${convId} was idle for ${Math.round(idleMs / 1000)} s: ended, to be started again on the next message`)
-      held.ending = session.close().then(() => held.following ?? undefined).finally(() => { held.ending = null })
+      end(convId, held, session, `was idle for ${Math.round(idleMs / 1000)} s`)
     }, idleMs)
     held.idle.unref?.()
   }
@@ -291,6 +298,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
         // the verdict is the app's own: a page folds no message into it, and is given the conversation as it stands
         if (checks) say({ type: "snapshot", ...snapshot(convId, conversation) })
         rest(convId, conversation, session)
+        // without a sign-in it can do nothing: the next one starts with the sign-in as it is by then
+        if (ended?.type === "turn" && SIGN_IN_ERRORS.has(ended.reason)) end(convId, conversation, session, "could not go on without a sign-in")
       }
     } catch (e) {
       say({ type: "error", convId, message: e instanceof Error ? e.message : String(e) })

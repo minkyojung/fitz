@@ -286,6 +286,21 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
+  test("a turn that ended for want of a sign-in ends its Claude Code at once: the next message starts one with the sign-in as it is then", async () => {
+    const { host, sessions } = make("nologin")
+    await host.start("auth-1")
+    await host.send("auth-1", "안녕")
+    await settle()
+    const turn = (await host.open("auth-1"))!.state.items.at(-1)
+    assert.ok(turn?.type === "turn" && turn.reason === "authentication_failed")
+    assert.equal(sessions.opened[0]!.closed, true, "ended without waiting for the idle time")
+    await host.send("auth-1", "다시")
+    await settle()
+    assert.equal(sessions.opened.length, 2)
+    assert.deepEqual(sessions.opened[1]!.sent, ["다시"])
+    await host.close()
+  })
+
   test("a host that closes leaves no idle time running behind it", async () => {
     const { host, sessions } = make("talk", { idleMs: 60 })
     await host.start("idle-4")
