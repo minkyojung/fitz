@@ -29,7 +29,7 @@ const COMPONENTS: Components = {
   ol: (props) => <ol {...own(props, "flex list-decimal flex-col gap-1 pl-5 [&.contains-task-list]:list-none [&.contains-task-list]:pl-0")} />,
   li: (props) => <li {...own(props, "[&.task-list-item]:flex [&.task-list-item]:items-center [&.task-list-item]:gap-2")} />,
   // a task's box as the app draws one: shown, not changed — the answer is Claude's
-  input: ({ type, checked }) => (type === "checkbox" ? <Checkbox checked={checked === true} readOnly aria-readonly /> : null),
+  input: ({ type, checked }) => (type === "checkbox" ? <Checkbox checked={checked === true} readOnly aria-readonly tabIndex={-1} /> : null),
   h1: (props) => <h3 {...own(props, "font-semibold")} />,
   h2: (props) => <h3 {...own(props, "font-semibold")} />,
   h3: (props) => <h3 {...own(props, "font-semibold")} />,
@@ -45,12 +45,17 @@ const COMPONENTS: Components = {
   a: (props) => <a {...own(props, "underline underline-offset-2")} target="_blank" rel="noreferrer" />,
   img: ({ alt }) => (alt ? <span>{alt}</span> : null),
   hr: () => <hr className="border-border" />,
-  // the app's table, made small for the panel: its cells wrap (between words) rather than widen it
-  table: (props) => <Table {...own(props, "text-xs")} />,
-  thead: (props) => <TableHeader {...own(props)} />,
+  // the app's table, made small for the panel, in a rounded box as the panel's code and questions are, its head on a
+  // quiet ground: its cells wrap (between words) rather than widen it, and what is still too wide scrolls in the box
+  table: (props) => (
+    <div className="overflow-hidden rounded-xl border">
+      <Table {...own(props, "text-xs")} />
+    </div>
+  ),
+  thead: (props) => <TableHeader {...own(props, "bg-muted/50")} />,
   tbody: (props) => <TableBody {...own(props)} />,
   tr: (props) => <TableRow {...own(props)} />,
-  th: (props) => <TableHead {...own(props, "h-8 px-2 whitespace-normal")} />,
+  th: (props) => <TableHead {...own(props, "h-8 px-2 font-medium whitespace-normal text-muted-foreground")} />,
   td: (props) => <TableCell {...own(props, "px-2 py-1.5 whitespace-normal")} />,
 }
 
