@@ -9,6 +9,7 @@ import { AssistantText } from "@/components/agent/assistant-text"
 import type { End } from "@/components/agent/blocks"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { Reasoning } from "@/components/agent/reasoning"
+import { partialJson } from "@/components/agent/partial-json"
 import { ToolCall } from "@/components/agent/tool-call"
 import { TurnEnd } from "@/components/agent/turn-end"
 import { UserMessage } from "@/components/agent/user-message"
@@ -121,6 +122,9 @@ function Pieces() {
       </Panel>
       <Panel title="ToolCall">
         <Trace>
+          <ToolCall tool={{ ...tool("set_translation", "running", partialJson('{"i')), id: "writing-1" }} writing />
+          <ToolCall tool={{ ...tool("set_translation", "running", partialJson('{"id":57,"text":"검사관이 마침')), id: "writing-2" }} writing />
+          <ToolCall tool={{ ...tool("read", "running", partialJson('{"ids":[3,4')), id: "writing-3" }} writing />
           <ToolCall tool={tool("book", "done", {}, { title: "The Ledger", chapters: [] })} />
           <ToolCall tool={tool("read", "running", { ids: [5], around: 2 })} />
           <ToolCall tool={tool("read", "done", { ids: [3, 4, 5] }, { segments: [] })} />

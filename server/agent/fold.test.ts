@@ -63,6 +63,36 @@ describe("the fold", () => {
     assert.ok(grew > 20, `the text arrived in many pieces (${grew})`)
   })
 
+  test("while Claude writes a tool's input it is shown as it grows, under the call's id and name, and is the call's input once whole", () => {
+    let state: Conversation = emptyConversation
+    const calls: { id: string; name: string; pieces: number; shown: string }[] = []
+    for (const message of live("write")) {
+      const before = state
+      state = applyMessage(state, message)
+      const writing = state.live?.kind === "tool" ? state.live : null
+      if (writing) {
+        const call = calls.at(-1)
+        if (call?.id !== writing.id) calls.push({ id: writing.id, name: writing.name, pieces: 0, shown: writing.text })
+        else {
+          assert.ok(writing.text.startsWith(call.shown), "the input only grows")
+          if (writing.text.length > call.shown.length) call.pieces++
+          call.shown = writing.text
+        }
+      }
+      // when the finished call arrives it takes the place of what was being written, and is what was shown
+      const added = state.items.length > before.items.length ? state.items.at(-1) : undefined
+      if (added?.type === "tool") {
+        const call = calls.at(-1)!
+        assert.deepEqual([added.id, added.name], [call.id, call.name])
+        assert.deepEqual(added.input, JSON.parse(call.shown))
+        assert.equal(state.live, null)
+      }
+    }
+    // the recording's three calls: read, then a translation written twice
+    assert.deepEqual(calls.map((call) => call.name), ["mcp__fitz__read", "mcp__fitz__set_translation", "mcp__fitz__set_translation"])
+    assert.ok(calls.every((call) => call.pieces > 2), `each input arrived in pieces (${calls.map((call) => call.pieces)})`)
+  })
+
   test("a turn that was stopped ends as stopped, not as an error; what was written until then stays", () => {
     const state = foldAll(live("stop"))
     assert.deepEqual(shape(state.items), ["user", "tool:mcp__fitz__book:done", "tool:mcp__fitz__read:done", "thinking", "text", "turn"])

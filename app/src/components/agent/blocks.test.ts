@@ -20,7 +20,7 @@ const ask = (toolUseId: string): Ask => ({ toolUseId, tool: "set_translation", p
 const changes = (standing: string[], undone: string[] = []) => ({ standing: new Set(standing), undone: new Set(undone) })
 
 /** A layout in brief: u:what was said, then each message's runs — t:words, a[...]:a trace of t(hinking) and tool ids
- *  (… for thinking still being written), ?id: a write asked about. */
+ *  (… for thinking still being written, id… for a tool call whose input is), ?id: a write asked about. */
 const brief = (blocks: Block[]) =>
   blocks.map((block) =>
     block.type === "user"
@@ -31,7 +31,7 @@ const brief = (blocks: Block[]) =>
               ? `t:${run.text}${run.live ? "…" : ""}`
               : run.type === "approval"
                 ? `?${run.ask.toolUseId}`
-                : `a[${[...run.steps.map((s) => (s.type === "tool" ? s.id : "t")), ...(run.thinking === null ? [] : ["…"])].join(",")}]`,
+                : `a[${[...run.steps.map((s) => (s.type === "tool" ? s.id : "t")), ...(run.thinking === null ? [] : ["…"]), ...(run.writing ? [`${run.writing.id}…`] : [])].join(",")}]`,
           )
           .join(" "),
   )
@@ -74,6 +74,15 @@ describe("blocksOf: what goes where", () => {
   test("what is being written goes at the end: words apart, thinking in the trace it follows", () => {
     assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], live: { kind: "text", text: "so far" }, working: true })), ["u:q", "a[r1] t:so far…"])
     assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], live: { kind: "thinking", text: "hm" }, working: true })), ["u:q", "a[r1,…]"])
+  })
+
+  test("a tool call being written goes at the end of the trace it follows, and is not taken for thinking", () => {
+    const writing = { kind: "tool" as const, id: "w1", name: "mcp__fitz__set_translation", text: '{"id":5,"text":"검사' }
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), thought("x"), tool("r1")], live: writing, working: true })), ["u:q", "a[t,r1,w1…]"])
+    // after words, it begins a trace of its own
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), said("I will write it.")], live: writing, working: true })), ["u:q", "t:I will write it. a[w1…]"])
+    const run = claudes(blocksOf({ items: [user("q")], live: writing, working: true }))[0]!.runs[0]!
+    assert.ok(run.type === "activity" && run.writing?.name === "mcp__fitz__set_translation" && run.writing.text === writing.text && run.thinking === null)
   })
 
   test("working with nothing to show yet is thinking, but not while a tool runs or the translator is asked", () => {

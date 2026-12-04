@@ -9,7 +9,15 @@ export type Step = Extract<Item, { type: "thinking" | "tool" }>
  *  make, which ends a run. */
 export type Run =
   | { type: "text"; key: string; text: string; live: boolean }
-  | { type: "activity"; key: string; steps: Step[]; /** Thinking still being written: "" before any of it has come. */ thinking: string | null }
+  | {
+      type: "activity"
+      key: string
+      steps: Step[]
+      /** Thinking still being written: "" before any of it has come. */
+      thinking: string | null
+      /** A tool call whose input Claude is still writing: its id, name, and the input as far as it has come (JSON). */
+      writing: { id: string; name: string; text: string } | null
+    }
   | { type: "approval"; key: string; ask: Ask }
 /** How one of Claude's messages ended: what is said under it. */
 export interface End {
@@ -61,7 +69,7 @@ export function blocksOf({
   const activity = (key: string, runs: Run[]) => {
     const last = runs.at(-1)
     if (last?.type === "activity") return last
-    const run: Run = { type: "activity", key, steps: [], thinking: null }
+    const run: Run = { type: "activity", key, steps: [], thinking: null, writing: null }
     runs.push(run)
     return run
   }
@@ -95,6 +103,7 @@ export function blocksOf({
   for (const ask of asked.values()) runs.push({ type: "approval", key: `ask-${ask.toolUseId}`, ask })
   if (live?.kind === "text") runs.push({ type: "text", key: "live", text: live.text, live: true })
   else if (live?.kind === "thinking") activity("live", runs).thinking = live.text
+  else if (live?.kind === "tool") activity("live", runs).writing = { id: live.id, name: live.name, text: live.text }
   // working, and nothing of it to show yet: not while a tool runs, nor while the translator is asked
   else if (working && !asks.length && !items.some((item) => item.type === "tool" && item.status === "running")) activity("live", runs).thinking = ""
   // a message with nothing in it is not drawn — unless how it ended has something to say (a turn that failed at once)

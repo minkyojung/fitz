@@ -16,6 +16,7 @@ export interface Recorded {
 const MOMENTS: { label: string; is: (state: Conversation) => boolean }[] = [
   { label: "Waiting for the first word", is: (s) => s.status === "running" && s.live === null && s.items.at(-1)?.type === "user" },
   { label: "Thinking", is: (s) => s.live?.kind === "thinking" && s.live.text.length > 80 },
+  { label: "Writing a tool's input", is: (s) => s.live?.kind === "tool" && s.live.text.length > 30 },
   { label: "Using a tool", is: (s) => s.items.at(-1)?.type === "tool" && s.items.some((i) => i.type === "tool" && i.status === "running") },
   { label: "Writing", is: (s) => s.live?.kind === "text" && s.live.text.length > 40 },
 ]

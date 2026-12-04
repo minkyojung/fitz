@@ -3,6 +3,7 @@ import type { Ask } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
 import { blocksOf, type Changes } from "@/components/agent/blocks"
+import { partialJson } from "@/components/agent/partial-json"
 import { Reasoning } from "@/components/agent/reasoning"
 import { ToolCall } from "@/components/agent/tool-call"
 import { TurnEnd } from "@/components/agent/turn-end"
@@ -45,6 +46,7 @@ export function ConversationView({
               <Trace key={run.key}>
                 {run.steps.map((step, i) => (step.type === "thinking" ? <Reasoning key={i} text={step.text} /> : <ToolCall key={step.id} tool={step} undone={undone.has(step.id)} />))}
                 {run.thinking !== null && <Reasoning text={run.thinking} running />}
+                {run.writing && <ToolCall tool={{ type: "tool", id: run.writing.id, name: run.writing.name, input: partialJson(run.writing.text), status: "running", result: null }} writing />}
               </Trace>
             ),
           )}

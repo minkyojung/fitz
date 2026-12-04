@@ -94,8 +94,9 @@ function InputOutput({ input, result, failed }: { input: unknown; result?: unkno
 
 /** A tool Claude used: one line that says what it did, and opens on what went in and came out. A write the translator
  *  declined, or never answered, is no failure: said so quietly, as shadcn's denied tool is. `undone`: a write whose
- *  change was taken back. */
-export function ToolCall({ tool, undone = false }: { tool: Tool; undone?: boolean }) {
+ *  change was taken back. `writing`: Claude is still writing its input (shadcn's tool while its input streams) — the
+ *  line says what it will do as far as the input shows, and is not yet one of the conversation's tools. */
+export function ToolCall({ tool, undone = false, writing = false }: { tool: Tool; undone?: boolean; writing?: boolean }) {
   const name = toolName(tool.name)
   const { icon, running, done, deed } = describe(name, tool.input)
   const declined = tool.status === "error" && tool.result === DECLINED
@@ -104,7 +105,8 @@ export function ToolCall({ tool, undone = false }: { tool: Tool; undone?: boolea
   const title = tool.status === "running" ? running : declined ? `Declined: ${deed}` : unanswered ? `Not answered: ${deed}` : failed ? `Couldn't ${deed}` : done
   return (
     <ActivityRow
-      data-item="tool"
+      data-item={writing ? undefined : "tool"}
+      data-live={writing || undefined}
       data-tool={name}
       data-status={tool.status}
       data-undone={undone || undefined}

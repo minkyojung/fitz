@@ -32,7 +32,7 @@ export const ConversationState = z.strictObject({
   model: z.string().nullable(),
   status: z.enum(["idle", "running"]),
   items: z.array(Item),
-  live: z.strictObject({ kind: z.enum(["text", "thinking"]), text: z.string() }).nullable(),
+  live: z.union([z.strictObject({ kind: z.enum(["text", "thinking"]), text: z.string() }), z.strictObject({ kind: z.literal("tool"), id: z.string(), name: z.string(), text: z.string() })]).nullable(),
   spent: z.number(),
   error: z.string().nullable(),
 })

@@ -26,8 +26,9 @@ export interface Conversation {
   model: string | null
   status: "idle" | "running"
   items: Item[]
-  /** What is being written right now, as far as it has come. */
-  live: { kind: "text" | "thinking"; text: string } | null
+  /** What is being written right now, as far as it has come: Claude's words or thinking, or what it is giving a tool —
+   *  the tool call's id and name, and its input as far as it has come (JSON, not yet whole). */
+  live: { kind: "text" | "thinking"; text: string } | { kind: "tool"; id: string; name: string; text: string } | null
   /** What the conversation's turns have cost so far, in dollars (an estimate; Claude Code reports a running total). */
   spent: number
   /** Claude Code's own error in the turn under way ("authentication_failed", "rate_limit"…), said in place of an
@@ -66,12 +67,20 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
       const event = message.event
       if (!isObject(event)) return state
       if (event.type === "content_block_start" && isObject(event.content_block)) {
-        const kind = event.content_block.type
-        return kind === "text" || kind === "thinking" ? { ...state, live: { kind, text: "" } } : state
+        const block = event.content_block
+        if (block.type === "text" || block.type === "thinking") return { ...state, live: { kind: block.type, text: "" } }
+        if (block.type === "tool_use") return { ...state, live: { kind: "tool", id: text(block.id), name: text(block.name), text: "" } }
+        return state
       }
       if (event.type === "content_block_delta" && isObject(event.delta) && state.live) {
-        const piece = event.delta.type === "text_delta" ? text(event.delta.text) : event.delta.type === "thinking_delta" ? text(event.delta.thinking) : ""
-        return piece ? { ...state, live: { ...state.live, text: state.live.text + piece } } : state
+        const { delta } = event
+        const { live } = state
+        const piece =
+          live.kind === "tool" ? (delta.type === "input_json_delta" ? text(delta.partial_json) : "")
+          : delta.type === "text_delta" ? text(delta.text)
+          : delta.type === "thinking_delta" ? text(delta.thinking)
+          : ""
+        return piece ? { ...state, live: { ...live, text: live.text + piece } } : state
       }
       return state
     }

@@ -22,7 +22,7 @@
 | `assistant` 안의 `thinking` | Claude의 생각(완성된 블록) | 17 (9/10) | `thinking` 항목 | ✅ "Thought" 줄, 펼치면 본문 |
 | `assistant` 안의 `tool_use` | 도구 호출: 이름, 입력 | 22 (9/10) | `tool` 항목(status: running) | ✅ "Read ¶3" 같은 줄. 쓰기는 그 자리에 승인 상자 |
 | `assistant` (model `<synthetic>`, `error` 있음) | Claude 대신 Claude Code가 한 말. 녹화에서는 로그인 안 됨(`authentication_failed`) | 1 (1/10) | 항목으로 넣지 않고 `error`에 코드를 둠 | ✅ 턴 끝의 오류 말풍선 |
-| `stream_event` `content_block_start` / `delta` / `stop` | 답과 생각이 글자 단위로 흘러옴. 도구 입력(`input_json_delta`), 서명(`signature_delta`)도 온다 | 수천 (9/10) | text·thinking만 `live`에 이어 붙임. 도구 입력과 서명은 버림 | ✅ 쓰는 중인 답·생각. ❌ **쓰는 중인 도구 입력**: 그동안 "Thinking"으로 보인다 (§6의 1) |
+| `stream_event` `content_block_start` / `delta` / `stop` | 답과 생각이 글자 단위로 흘러옴. 도구 입력(`input_json_delta`), 서명(`signature_delta`)도 온다 | 수천 (9/10) | text·thinking·도구 입력을 `live`에 이어 붙임. 서명은 버림 | ✅ 쓰는 중인 답·생각·도구 입력("Writing ¶5") |
 | `stream_event` `message_start` / `message_delta` / `message_stop` | API 응답 하나의 시작·끝 | 각 32 (9/10) | 버림 | — |
 | `result` (`success`, `error_*`) | 턴 끝: 걸린 시간, 비용 누계, 토큰(`usage`, `modelUsage`), 끝난 이유 | 12 (10/10). `error_during_execution`은 멈춘 턴 1개 | `turn` 항목: 이유, 오류 여부, 시간, 이번 턴 비용. 토큰은 버림 | ✅ 시간, Stopped, 오류, 검사 결과. ❌ 맥락 사용량 (§6의 2). 비용은 보이지 않기로 함 |
 
@@ -125,7 +125,7 @@ shadcn 쪽 AI Elements 목록(21종): Chain of Thought, Chat, Checkpoint, Confir
 
 | # | 보여줄 것 | SDK에서 오는 것 | 녹화 | 고칠 곳 | shadcn 쪽 | 가치 |
 |---|---|---|---|---|---|---|
-| 1 | **Claude가 도구 입력을 쓰는 중** ("Writing ¶5…"): 지금은 그동안 "Thinking"으로 보여 틀리다 | `stream_event` `content_block_start`(tool_use: 이름) + `input_json_delta` | 있음 (녹화는 100~160자라 짧다. 실제 단락은 더 길어 몇 초가 될 수 있다 — 추정, 재지 않음) | fold의 `live`에 도구 종류를 더함(이름, 쓰는 중인 입력) → `ConversationState`, `blocks.ts`, `tool-call.tsx` | Trace의 running 줄 (공식 예시의 `input-streaming`) | 높음: 지금 화면이 사실과 다르다 |
+| 1 | ✅ **끝남(2026-12-04)**. **Claude가 도구 입력을 쓰는 중** ("Writing ¶5…"). fold의 `live`에 `kind: "tool"`(id, 이름, 온 만큼의 입력), `PROTOCOL_VERSION` 19. 덜 끝난 입력은 `partial-json.ts`가 읽는다: 숫자는 끝난 게 보일 때만(5가 57이 될 수 있다), 문자열은 온 만큼 | `stream_event` `content_block_start`(tool_use: 이름) + `input_json_delta` | 있음 (녹화는 100~160자라 짧다. 실제 단락은 더 길어 몇 초가 될 수 있다 — 추정, 재지 않음) | fold의 `live`에 도구 종류를 더함(이름, 쓰는 중인 입력) → `ConversationState`, `blocks.ts`, `tool-call.tsx` | Trace의 running 줄 (공식 예시의 `input-streaming`) | 높음: 지금 화면이 사실과 다르다 |
 | 2 | **맥락 사용량**: 대화가 창의 몇 %를 쓰는지 | `result.modelUsage[모델].contextWindow` + 마지막 API 호출의 입력 토큰(`usage.iterations`의 마지막) | 있음 | fold의 `turn`에 토큰을 더함. 다시 연 대화는 DB(`agent_turn`)에 토큰이 없어 다음 턴까지 안 보인다 — 열을 더하면 책 버전이 오른다 | Context 패턴 (HoverCard + Progress, 둘 다 미설치) | 중간: 긴 대화가 압축되기 전에 알 수 있다 |
 | 3 | **사용 한도와 재시도**: "사용 한도 80%, 3시에 풀림", "다시 시도 중 2/10" | `rate_limit_event`, `system/api_retry` | 없음 (일부러 일으키기 어렵다: SDK 타입대로 손으로 만든 녹화가 필요) | fold에 대화 상태로 더함(항목이 아니라 지금의 상태) | Bubble 또는 패널 아래 한 줄 | 높음: 지금은 한도에 걸리면 턴이 오류로 끝난 뒤에야 안다. 재설정 시각은 아직 어디에도 없다 |
 | 4 | **대화 압축**: "앞의 대화를 요약했다" 구분선, 압축 중 표시 | `system/compact_boundary`, `system/status` `compacting` | `status`는 있음(`compacting`은 없음), 경계는 없음 | fold에 `compact` 항목 | 가로줄 + 작은 글씨 | 중간: 긴 작업에서 Claude가 앞 내용을 잊은 듯 보일 때의 이유 |
