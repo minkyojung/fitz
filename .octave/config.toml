@@ -8,9 +8,11 @@ copy = []
 # Dependencies, then what the tests need that is not in git:
 #  - the development copy of the book in dev-data/ (scripts/dev-data.sh reads the prototype's out/ folder and never
 #    writes to it; it does nothing if the copy is already there),
+#  - the tests' own copy of it, dev-data/test/book.db (scripts/test-book.sh takes it from the development copy once
+#    and does nothing after: translating in the app does not change what the tests find),
 #  - Electron's binary, which is downloaded the first time it runs,
 #  - the Chromium the browser tests drive.
-setup = "pnpm install --frozen-lockfile && scripts/dev-data.sh && ELECTRON_RUN_AS_NODE=1 pnpm exec electron -e '' && pnpm exec playwright install chromium"
+setup = "pnpm install --frozen-lockfile && scripts/dev-data.sh && scripts/test-book.sh && ELECTRON_RUN_AS_NODE=1 pnpm exec electron -e '' && pnpm exec playwright install chromium"
 
 # The app: its window opens on the book. The shell starts the server on $OCTAVE_PORT and opens the page itself.
 [scripts.run.app]

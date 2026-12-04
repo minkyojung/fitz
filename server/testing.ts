@@ -1,6 +1,7 @@
-// For tests only: throwaway copies of the development copy of the book (scripts/dev-data.sh). Tests never change
-// the copy in dev-data/ itself — running the app does (it migrates the book it opens), so a test cannot assume
-// which version that copy is at and makes its own.
+// For tests only: throwaway copies of the tests' own copy of the book, dev-data/test/book.db (scripts/test-book.sh).
+// That one is taken once from the development copy (dev-data/out/book.db, scripts/dev-data.sh) and then left as it
+// is: the development copy is the one the app opens in development, and translating in it would change what a test
+// finds. Tests never change dev-data/ — every test makes its own copy of the tests' book, and migrates it if it needs to.
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { DatabaseSync, backup } from "node:sqlite"
@@ -8,13 +9,14 @@ import { DatabaseSync, backup } from "node:sqlite"
 import { migrate } from "./migrate.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
-export const COPY = process.env.FITZ_DB ?? join(ROOT, "dev-data/out/book.db")
+// FITZ_TEST_DB, not FITZ_DB: in a shell set to run the app on the translator's own book, FITZ_DB would put the tests on it
+export const COPY = process.env.FITZ_TEST_DB ?? join(ROOT, "dev-data/test/book.db")
 /** The development copy's scanned pages. Tests only read them. */
 export const PAGES = process.env.FITZ_PAGES_DIR ?? join(ROOT, "dev-data/out/pages")
 
 /** A copy of the book in `dir` (made if missing): as the prototype left it (version 0), or migrated to this app's version. */
 export async function bookCopy(dir: string, as: "prototype" | "migrated"): Promise<{ path: string; backupDir: string }> {
-  if (!existsSync(COPY)) throw new Error(`no development copy at ${COPY} — make it with: scripts/dev-data.sh`)
+  if (!existsSync(COPY)) throw new Error(`no copy of the book for the tests at ${COPY} — make it with: scripts/test-book.sh (after scripts/dev-data.sh)`)
   mkdirSync(dir, { recursive: true })
   const path = join(dir, "book.db")
   const backupDir = join(dir, "backups")
