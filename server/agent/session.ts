@@ -6,7 +6,7 @@ import { existsSync, mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 
-import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMessage, type UserPromptSubmitHookInput } from "@anthropic-ai/claude-agent-sdk"
 
 import type { BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
@@ -26,6 +26,7 @@ export const SYSTEM_PROMPT = `You work inside fitz, the editor in which a profes
 ${THE_BOOK}
 
 How to work:
+- Each message may come with a note of where the translator is in the book: the chapter, the paragraphs on screen, the paragraph they are at or the words they chose. That is what "this", "here", 이거 and 여기 mean; do not ask which paragraph — read it.
 - Read before you answer. When asked about a paragraph, read it with a few paragraphs around it; a sentence's meaning often depends on what came before. When read returns \`next\`, call it again with exactly that to continue.
 - Meaning first, then Korean. Get right what the author means — tone, irony, what is implied — before you work on the wording, and neither add nor drop meaning. Where the English can truly be read two ways, say so and say which reading you take.
 - Write Korean a reader would not know was translated. Rebuild a sentence when the English structure makes the Korean stiff: no needless pronouns (그는, 그것은), double passives or ~에 의해, ~를 가지다, overused ~들, idioms rendered word for word.
@@ -117,9 +118,12 @@ export interface SessionConfig {
   /** Asked when Claude would end its turn: what to send back to it, the same turn going on, or null to let it end. The
    *  signal is aborted when the turn is stopped meanwhile. */
   stop?: (signal: AbortSignal) => string | null
+  /** Asked as each message goes to Claude, with the message as sent: a note to go with it (where the translator is in
+   *  the book, docs/assistant.md §13), or null for none. */
+  context?: (prompt: string) => string | null
 }
 
-export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, sent, stop }: SessionConfig): Options {
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, sent, stop, context }: SessionConfig): Options {
   return {
     pathToClaudeCodeExecutable: claudeBinary(),
     cwd,
@@ -139,12 +143,27 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     allowedTools: READ_TOOLS, // reading never asks
     permissionMode: "default", // not bypass: anything that is not a read is asked about
     canUseTool: async (toolName, input, options) => (ask ? ask(toolName, input, options) : { behavior: "deny", message: `${toolName} is not available in this conversation.` }),
-    // a hook of the SDK's, not of a settings file: nothing the model does turns it off. What it must not be relied on
-    // for: one that throws lets the turn end (the SDK ignores onFailure on Stop), so the app keeps the verdict itself
-    ...(stop && { hooks: { Stop: [{ hooks: [async (_input, _toolUseId, { signal }) => {
-      const reason = stop(signal)
-      return reason === null ? {} : { decision: "block" as const, reason }
-    }] }] } }),
+    // hooks of the SDK's, not of a settings file: nothing the model does turns them off. What they must not be relied
+    // on for: one that throws lets the turn end (the SDK ignores onFailure on Stop), so the app keeps the verdict itself
+    ...((stop || context) && { hooks: {
+      ...(stop && { Stop: [{ hooks: [async (_input, _toolUseId, { signal }) => {
+        const reason = stop(signal)
+        return reason === null ? {} : { decision: "block" as const, reason }
+      }] }] }),
+      // fires for every message sent, one sent mid-turn too, with `prompt` the message as sent; the note goes to Claude
+      // beside it, and stays out of what the page folds (measured, 2.1.332: docs/assistant.md §13)
+      ...(context && { UserPromptSubmit: [{ hooks: [async (input) => {
+        let note: string | null
+        try {
+          note = context((input as UserPromptSubmitHookInput).prompt)
+        } catch (e) {
+          // the message goes without it, as it went before there were notes
+          console.error("the note of where the translator is could not go with their message:", e)
+          return {}
+        }
+        return note === null ? {} : { hookSpecificOutput: { hookEventName: "UserPromptSubmit" as const, additionalContext: note } }
+      }] }] }),
+    } }),
     includePartialMessages: true, // text as it is written
     extraArgs: { "replay-user-messages": null }, // the echo of what was sent, with its uuid: off by default
     // env replaces the whole environment; the state events say when the session is idle or running. Only the traffic

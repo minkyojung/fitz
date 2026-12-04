@@ -63,6 +63,7 @@ SDK의 기본값은 터미널용이라 앱에 맞지 않는 것이 여럿이다.
 | `model`, `effort`, `thinking` | 명시. 기본 `claude-opus-5-5` / `medium` | 기본값은 터미널의 선택이다 |
 | `env` | 자기 환경에서 부모 Claude Code의 변수를 걸러 낸 것 | `env`는 환경 전체를 바꾼다. 로그인에 필요한 변수는 남긴다 |
 | `hooks.Stop` | 함수 하나(SDK 콜백). 되돌려 보낼 글이 있으면 `{decision: "block", reason}`, 없으면 `{}` | §7. 물어볼 곳이 없으면 hook도 없다 |
+| `hooks.UserPromptSubmit` | 함수 하나(SDK 콜백). 앱이 준 메모가 있으면 `additionalContext`로, 없거나 앱이 실패하면 `{}`(메시지는 그대로 간다) | §13. 물어볼 곳이 없으면 hook도 없다 |
 
 **작업 폴더와 대화 파일**: 실제 앱은 `~/.fitz/agent`(작업 폴더)와 `~/.fitz/sessions`(보관)을 쓴다. 옛 대화 29개가 이 경로에 묶여 있다(계약 문서 §7). **개발과 테스트는 이 폴더를 쓰지 않는다**: 셸이 서버에 `agentDir`, `sessionsDir`을 알려 주고, 개발 실행은 `dev-data/agent`, `dev-data/sessions`다. 그래서 개발 중에는 옛 대화를 열 수 없다. 실제 경로로 바꾸는 것은 실제 데이터를 옮길 때다.
 
@@ -277,6 +278,6 @@ Claude Code: UserPromptSubmit hook ─▶ 대기열에서 같은 글의 메모�
 |---|---|---|
 | 0 | 실측과 이 절 | 위 표. **끝남(2026-12-04)** |
 | 1 | 메모: `shared/live-protocol.ts`의 `Place`, `server/agent/place.ts`의 `describePlace` | 단위 테스트. **끝남(2026-12-04)**: 모르는 장은 메모 없음, 장에 없는 단락은 그 줄을 뺌, 그 쪽 글에 없는 글자는 글자만 뺌. 고른 글자는 1000자까지(`PLACE_WORDS`) |
-| 2 | 세션: `session.ts`의 `context` 콜백과 hook, 시스템 프롬프트 한 줄, 가짜 세션이 hook을 부름, 녹화 `place` | `session.test.ts`, 녹화 |
+| 2 | 세션: `session.ts`의 `context` 콜백과 hook, 시스템 프롬프트 한 줄, 가짜 세션이 hook을 부름, 녹화 `place` | `session.test.ts`, 녹화. **끝남(2026-12-04)**: 녹화 `place`(Haiku)에서 Claude가 묻지 않고 ¶3을 읽어 답하고, 고른 글자로 ¶5를 답했다. 메모는 스트림에도 다시 읽은 대화에도 나오지 않는다(`fold.test.ts`) |
 | 3 | 서버: `send`의 `place`, `host.ts`의 대기열과 기록(`egress` 종류 `context`), §6·§12 | 호스트·live 테스트 |
 | 4 | 화면: `selection-bar`의 `onChoose`, `chapter-view`의 `onPlace`, `App`이 쥐고 패널이 보낸다 | e2e 하나: 편집한 단락의 id가 나간다 |

@@ -34,7 +34,7 @@ const ranToItsEnd = (message: SDKMessage): boolean => message.type === "result" 
 export interface StubSessions {
   open: (config: SessionConfig) => Session
   /** Every session opened, with the config it was opened with. */
-  opened: { config: SessionConfig; sent: string[]; interrupted: number; closed: boolean; die: (error?: Error) => void }[]
+  opened: { config: SessionConfig; sent: string[]; notes: (string | null)[]; interrupted: number; closed: boolean; die: (error?: Error) => void }[]
 }
 
 export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {}): StubSessions {
@@ -53,7 +53,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         queue.push(item)
         wake?.()
       }
-      const record = { config, sent: [] as string[], interrupted: 0, closed: false, die: (error?: Error) => push(error ?? null) }
+      const record = { config, sent: [] as string[], notes: [] as (string | null)[], interrupted: 0, closed: false, die: (error?: Error) => push(error ?? null) }
       opened.push(record)
       let turn = 0
       /** The turn being replayed was stopped. */
@@ -94,6 +94,15 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         })(),
         send(text: string) {
           record.sent.push(text)
+          // the app is asked for a note to go with it, as Claude Code's UserPromptSubmit hook asks (session.ts); one
+          // that cannot be given leaves the message to go without it, as there
+          if (config.context) {
+            try {
+              record.notes.push(config.context(text))
+            } catch {
+              record.notes.push(null)
+            }
+          }
           interrupted = false
           const messages = turns[turn++ % turns.length]!
           for (const message of messages) push(message)

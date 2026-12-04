@@ -1,7 +1,7 @@
 // Record a real conversation with Claude Code, for the tests to replay: every message the SDK gives, one a line, and
 // the conversation as the SDK reads it back from Claude Code's file. Run by hand — it spends from the person's plan:
 //
-//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit | check | leave | term | note | nologin)
+//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit | check | leave | term | note | place | nologin)
 //
 // nologin is run with CLAUDE_CONFIG_DIR set to an empty folder: signed in to nothing, it spends nothing.
 //
@@ -15,15 +15,16 @@ import { deleteSession, getSessionMessages, type SDKMessage } from "@anthropic-a
 
 import { DatabaseSync } from "node:sqlite"
 
-import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
+import { WRITE_TOOLS, type Place } from "../../shared/live-protocol.ts"
 import { openBook } from "../book.ts"
 import { openWriter } from "../commands.ts"
 import { checkTranslations, reasonFor } from "./checks.ts"
 import { fixtureBook } from "./fixture-book.ts"
 import { permission } from "./host.ts"
+import { describePlace } from "./place.ts"
 import { openSession } from "./session.ts"
 
-const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage) => boolean; answer?: "allow" | "deny"; checks?: boolean }> = {
+const SCENARIOS: Record<string, { says: string[]; places?: Place[]; stopAt?: (message: SDKMessage) => boolean; answer?: "allow" | "deny"; checks?: boolean }> = {
   // two turns, the first with tool calls
   talk: { says: ["이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.", "고마워. 그 단락에서 번역하기 가장 까다로운 표현 하나만 짚어 줘."] },
   // a turn stopped while the answer is being written
@@ -42,6 +43,15 @@ const SCENARIOS: Record<string, { says: string[]; stopAt?: (message: SDKMessage)
   term: { says: ["용어집에서 inspector의 확정 표기를 '감독관'으로 바꿔 줘."], answer: "allow" },
   // an author's note translated, and a translator's note added, which the translator allows
   note: { says: ["¶2를 읽고, 거기 달린 저자 주를 한국어로 옮겨서 넣어 줘. 그리고 ¶2 번역문의 '등불'에 '이 시절 부두의 등불은 가스등이었다.'라는 역주도 달아 줘."], answer: "allow" },
+  // two messages that say "this", each with a note of where the translator is: at a paragraph with no translation
+  // yet, then at words chosen in another's source
+  place: {
+    says: ["이거 무슨 뜻인지 한 문장으로 말해 줘.", "그럼 이건?"],
+    places: [
+      { chapterId: 1, onScreen: [1, 5], at: { segmentId: 3, side: "target", words: null } },
+      { chapterId: 1, onScreen: [1, 5], at: { segmentId: 5, side: "source", words: "the inspector finally came" } },
+    ],
+  },
   // Claude Code signed in to nothing: what it says in place of an answer
   nologin: { says: ["이 책의 제목이 뭐야?"] },
 }
@@ -80,6 +90,14 @@ const session = openSession({
       console.log("stop:", JSON.stringify({ failures, sentBack: back }))
       rewrote = false
       return back ? reasonFor(failures) : null
+    },
+  }),
+  // the note of where the translator is, made as the server makes it, for the message it goes with
+  ...(scenario.places && {
+    context: (prompt: string) => {
+      const note = describePlace(book, scenario.places![scenario.says.indexOf(prompt)]!)
+      console.log("context:", JSON.stringify({ prompt, note }))
+      return note
     },
   }),
   // the translator's answer is the scenario's, given at once

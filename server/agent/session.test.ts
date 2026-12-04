@@ -64,4 +64,33 @@ describe("the options a Claude Code is started with", () => {
   test("with nobody to put it to, there is no hook: a turn ends as it would", () => {
     assert.equal(options().hooks, undefined)
   })
+
+  /** The one UserPromptSubmit hook, called as Claude Code calls it with what was sent. */
+  const promptHook = (more: Partial<SessionConfig>, prompt: string) => {
+    const matchers = options(more).hooks?.UserPromptSubmit ?? []
+    assert.equal(matchers.length, 1)
+    assert.equal(matchers[0]!.hooks.length, 1)
+    return matchers[0]!.hooks[0]!({ hook_event_name: "UserPromptSubmit", prompt } as HookInput, undefined, { signal: new AbortController().signal })
+  }
+
+  test("a message going to Claude is put to the app: the note it gives goes with it, or nothing", async () => {
+    const asked: string[] = []
+    const context = (prompt: string) => {
+      asked.push(prompt)
+      return prompt === "이거 번역해 줘" ? "The translator is at ¶3." : null
+    }
+    assert.deepEqual(await promptHook({ context }, "이거 번역해 줘"), { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "The translator is at ¶3." } })
+    assert.deepEqual(await promptHook({ context }, "고마워"), {})
+    assert.deepEqual(asked, ["이거 번역해 줘", "고마워"])
+  })
+
+  test("a note that cannot be given is left out: the message goes on without it", async () => {
+    assert.deepEqual(await promptHook({ context: () => { throw new Error("not recorded") } }, "이거"), {})
+  })
+
+  test("both hooks, side by side, when the app gives both", () => {
+    const { hooks } = options({ stop: () => null, context: () => null })
+    assert.deepEqual(Object.keys(hooks ?? {}).sort(), ["Stop", "UserPromptSubmit"])
+    assert.deepEqual(Object.keys(options({ context: () => null }).hooks ?? {}), ["UserPromptSubmit"])
+  })
 })

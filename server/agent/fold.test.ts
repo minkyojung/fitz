@@ -73,7 +73,7 @@ describe("the fold", () => {
   })
 
   test("read back from Claude Code's file, a conversation folds to the same as it did live — but for the turns' ends, which the file does not hold", () => {
-    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave", "term", "note", "nologin"]) {
+    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave", "term", "note", "place", "nologin"]) {
       const was = foldAll(live(name)).items.filter((i) => i.type !== "turn")
       const read = foldAll(stored(name)).items
       assert.deepEqual(read, was, name)
@@ -81,7 +81,7 @@ describe("the fold", () => {
   })
 
   test("read back with the turns' ends the app kept, a conversation is what it was live", () => {
-    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave", "term", "note", "nologin"]) {
+    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave", "term", "note", "place", "nologin"]) {
       const was = foldAll(live(name))
       const kept: KeptTurn[] = was.items.flatMap((i) => (i.type === "turn" && i.userUuid ? [{ userUuid: i.userUuid, reason: i.reason, isError: i.isError, ms: i.ms, cost: i.cost, checks: i.checks }] : []))
       assert.ok(kept.length > 0, name)
@@ -112,6 +112,15 @@ describe("the fold", () => {
     assert.equal(folded.error, null, "the error goes with the turn it ended")
     // read back from the file, which keeps the words but not the error: no answer of Claude's either
     assert.deepEqual(shape(foldAll(stored("nologin")).items), ["user"])
+  })
+
+  test("the note of where the translator is goes beside their message, not in it: only their words are folded", () => {
+    for (const items of [foldAll(live("place")).items, foldAll(stored("place")).items]) {
+      assert.deepEqual(items.flatMap((i) => (i.type === "user" ? [i.text] : [])), ["이거 무슨 뜻인지 한 문장으로 말해 줘.", "그럼 이건?"])
+      assert.ok(!JSON.stringify(items).includes("The translator is in the chapter"))
+    }
+    // and Claude did not ask which paragraph: it read the chapter and answered
+    assert.deepEqual(shape(foldAll(live("place")).items), ["user", "thinking", "tool:mcp__fitz__read:done", "thinking", "text", "turn", "user", "thinking", "text", "turn"])
   })
 
   test("what the app sends back when a turn would end is not the translator's words, and does not end the turn", () => {
