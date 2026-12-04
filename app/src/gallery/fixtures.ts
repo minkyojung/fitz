@@ -1,4 +1,5 @@
 import { applyMessage, emptyConversation, type Conversation } from "@shared/fold.ts"
+import type { Ask } from "@shared/live-protocol.ts"
 
 // Conversations with the real Claude Code, as it said them (server/agent/fixtures, recorded for the server's tests).
 const files = import.meta.glob<string>("../../../server/agent/fixtures/*.jsonl", { query: "?raw", import: "default", eager: true })
@@ -8,7 +9,7 @@ export interface Recorded {
   /** Where it ended. */
   end: Conversation
   /** Where it was at moments worth seeing, as the page saw them then: the first of each. */
-  moments: { label: string; state: Conversation }[]
+  moments: { label: string; state: Conversation; asks?: Ask[] }[]
 }
 
 /** The moments looked for as a recording is folded, in the order they come. */
@@ -19,6 +20,16 @@ const MOMENTS: { label: string; is: (state: Conversation) => boolean }[] = [
   { label: "Writing", is: (s) => s.live?.kind === "text" && s.live.text.length > 40 },
 ]
 
+/** The question the server would put while Claude's first translation in a recording waits: the recordings keep the
+ *  call, not the question, so it is made here from what Claude sent (as if the paragraph had no translation yet). */
+function asking(state: Conversation): Ask[] | null {
+  const last = state.items.at(-1)
+  if (last?.type !== "tool" || last.status !== "running" || last.name !== "mcp__fitz__set_translation") return null
+  const input = last.input as { id?: unknown; text?: unknown }
+  if (typeof input.id !== "number" || typeof input.text !== "string") return null
+  return [{ toolUseId: last.id, tool: "set_translation", preview: { kind: "translation", segmentId: input.id, before: "", after: input.text, status: "untranslated", demoted: false } }]
+}
+
 function fold(name: string, text: string): Recorded {
   let state = emptyConversation
   const moments: Recorded["moments"] = []
@@ -26,6 +37,8 @@ function fold(name: string, text: string): Recorded {
     if (!line.trim()) continue
     state = applyMessage(state, JSON.parse(line))
     for (const moment of MOMENTS) if (!moments.some((m) => m.label === moment.label) && moment.is(state)) moments.push({ label: moment.label, state })
+    const asks = moments.some((m) => m.asks) ? null : asking(state)
+    if (asks) moments.push({ label: "Asking to write (the question made up from the call)", state, asks })
   }
   return { name, end: state, moments }
 }

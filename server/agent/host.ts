@@ -9,7 +9,7 @@ import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sd
 
 import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
 import type { Checks, Failure } from "../../shared/checks.ts"
-import { WRITE_TOOL_NAMES, type Ask } from "../../shared/live-protocol.ts"
+import { DECLINED, UNANSWERED, WRITE_TOOL_NAMES, type Ask } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import { checkTranslations, reasonFor } from "./checks.ts"
@@ -76,7 +76,7 @@ export type Decision = "allow" | "always" | "deny" | "cancelled"
 export const permission = (decision: Decision, input: Record<string, unknown>): PermissionResult =>
   decision === "allow" || decision === "always"
     ? { behavior: "allow", updatedInput: input }
-    : { behavior: "deny", message: decision === "deny" ? "The translator declined this. Do not try it another way; ask, or carry on without it." : "The turn was stopped before the translator answered." }
+    : { behavior: "deny", message: decision === "deny" ? DECLINED : UNANSWERED }
 
 export type AgentHost = ReturnType<typeof createAgentHost>
 

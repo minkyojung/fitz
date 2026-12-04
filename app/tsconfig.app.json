@@ -27,5 +27,7 @@
       "@shared/*": ["../shared/*"]
     }
   },
-  "include": ["src", "../shared"]
+  "include": ["src", "../shared"],
+  // tested on Node, and type-checked with it from the root tsconfig.json
+  "exclude": ["src/**/*.test.ts"]
 }

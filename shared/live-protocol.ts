@@ -49,6 +49,12 @@ export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number]
 /** The names as Claude Code knows them. */
 export const WRITE_TOOLS: string[] = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
 
+/** What Claude is told of a write it was not let make, as its tool's answer: the translator said no, or the turn was
+ *  stopped before they said anything. Kept in Claude Code's file with the rest, so the page knows such a write by it
+ *  in a conversation read back too. */
+export const DECLINED = "The translator declined this. Do not try it another way; ask, or carry on without it."
+export const UNANSWERED = "The turn was stopped before the translator answered."
+
 /** A glossary term's forms: the agreed one, the others accepted (separated by commas), and what it names. */
 const TermForms = z.strictObject({ translation: z.string(), aliases: z.string(), kind: z.string() })
 
