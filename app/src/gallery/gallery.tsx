@@ -42,6 +42,45 @@ const ASKED: { label: string; ask: Ask }[] = [
   { label: "A term's forms changed", ask: { toolUseId: "a6", tool: "set_glossary_term", preview: { kind: "term", term: "Mara", before: { translation: "마라", aliases: "", kind: "other" }, after: { translation: "마라", aliases: "메라", kind: "person" } } } },
 ]
 
+/** An answer with every kind of markdown the panel draws: what Claude's answers use first, then what they may. */
+const MARKDOWN = `**¶5 (1장 다섯 번째 단락)**
+
+> 검사관이 마침내 찾아왔을 때 장부를 보여 달라고 했다.
+
+**문체에 대해**
+아직 어미를 정하지 못했습니다. ¶3~5와 ¶8~9는 서술체 "~다"로 맞췄습니다.
+
+번역 메모:
+- "asked to see the books"는 *장부를 보자고 한* 것입니다.
+- ~~그녀는~~ 마라로 유지했습니다.
+
+1. 먼저 ¶5
+2. 그다음 ¶6
+
+## 제목은 작게
+
+\`inline code\`와 블록:
+
+\`\`\`
+{ "id": 5, "expectVersion": 3 }
+\`\`\`
+
+| 원문 | 번역 |
+| --- | --- |
+| ledger | 장부 |
+| inspector | 검사관 |
+
+- [x] ¶5
+- [ ] ¶6
+
+[claude.ai](https://claude.ai), www.example.com, ![그림 설명](https://example.com/x.png), <b>HTML은 글자로</b>
+
+---
+
+각주도 됩니다[^1].
+
+[^1]: 각주 내용.`
+
 /** How a turn can end, by what is said under Claude's message. */
 const ENDED: { label: string; end: End }[] = [
   { label: "Checked", end: { ms: 4622, verdict: { checked: [3], rounds: [[]] }, stopped: false, error: null } },
@@ -68,6 +107,9 @@ function Pieces() {
       <Panel title="AssistantText">
         <AssistantText text={"마라는 아무도 시키지 않았는데 어느 겨울부터 장부에 들어오고 나가는 것을 적기 시작했고, 어느새 그 일은 그녀의 몫이 되었다.\n\n두 번째 문단입니다."} />
         <AssistantText text="쓰는 중인 글…" live />
+      </Panel>
+      <Panel title="AssistantText: every kind of markdown">
+        <AssistantText text={MARKDOWN} />
       </Panel>
       <Panel title="Reasoning">
         <Trace>

@@ -224,7 +224,7 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 웹 검색 | AI 출구 기록과 함께 |
 | AI 출구 기록(`docs/architecture.md`의 0단계) | 됐다(2026-12-03, §12) |
 | 저녁 퀴즈(Session) | 따로 |
-| 답의 마크다운 꾸밈 | UI 다듬기 때 |
+| 답의 마크다운 꾸밈 | 됐다(2026-12-04): react-markdown + remark-gfm(`~` 하나는 취소선 아님) + remark-breaks. 그림은 받아 오지 않고 HTML은 글자로. `docs/agent-messages.md` §5 |
 | 패널이 닫혀 있을 때 Claude가 묻거나 일하는 중임을 머리줄 버튼에 표시 | UI 다듬기 때. 지금은 패널을 열어야 물음이 보인다 |
 
 ## 12. AI 출구

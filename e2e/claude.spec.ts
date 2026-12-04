@@ -43,7 +43,11 @@ test("a question is asked and answered: what was said, the tools Claude used, an
   await composer.fill("그 단락에서 까다로운 표현 하나만.")
   await composer.press("Enter")
   await expect(panel.locator("[data-item=user]")).toHaveCount(2)
-  await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[1]!)
+  // this answer is markdown: drawn as such, its bold made bold and its quote a quote, no mark of it left
+  const marked = panel.locator("[data-item=text]").last()
+  await expect(marked.locator("strong")).toHaveText([...answers[1]!.matchAll(/\*\*(.+?)\*\*/g)].map((bold) => bold[1]!))
+  await expect(marked.locator("blockquote")).toHaveText(answers[1]!.split("\n").find((line) => line.startsWith("> "))!.slice(2))
+  await expect(marked).not.toContainText("**")
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
 })
 
