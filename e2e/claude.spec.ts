@@ -166,10 +166,10 @@ test("the panel is inside the page's card, beside the book: its width is dragged
   await expect.poll(width).toBe(320)
 
   // the server keeps it: a window that never saw this one — another launch, as far as a browser knows — opens as wide
-  await expect.poll(async () => (await api("getSettings", {})).body).toEqual({ claudeWidth: 320 })
+  await expect.poll(async () => (await api("getSettings", {})).body).toMatchObject({ claudeWidth: 320 })
   await drag(-130)
   await expect.poll(width).toBe(450)
-  await expect.poll(async () => (await api("getSettings", {})).body).toEqual({ claudeWidth: 450 })
+  await expect.poll(async () => (await api("getSettings", {})).body).toMatchObject({ claudeWidth: 450 })
   const another = await page.context().browser()!.newContext()
   try {
     const opened = await openPanel(await another.newPage(), door)

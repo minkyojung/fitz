@@ -29,16 +29,17 @@
 **있던 길을 넓힌다.** 모든 화면 상태를 이미 있는 `Settings`(`shared/protocol.ts`)에 두고, `getSettings`·`saveSettings`로만 읽고 쓴다. 새 저장소, 새 요청은 없다. 책 DB에는 넣지 않고 ⌘Z로도 되돌리지 않는다.
 
 ```ts
-Place = { stage: "review" | "translate", chapterId: int, glossary: boolean, segmentId: int | null }
+View = { stage: "review" | "translate", chapterId: int, glossary: boolean, segmentId: int | null }
 Settings = {
-  claudeWidth, claudeOpen, sidebarOpen, scanWidth, place: Place | null,
+  claudeWidth, claudeOpen, sidebarOpen, view: View | null,
+  scanSize: number | null,                              // 리뷰에서 스캔이 차지하는 폭(%), 접으면 0
   conversationId: string | null,                       // 마지막에 연 대화
   claudeDraft: { convId: string, text: string } | null, // 입력창에 쓰다 만 글
   theme: "system" | "light" | "dark" | null,
 }   // null은 아직 정한 적 없음
 ```
 
-- **`place`는 한 덩어리로 저장한다.** 단락은 장에 속한다. 따로 쓰면 반만 바뀐 상태가 생긴다. `save`는 최상위 키 단위로 합치므로, 덩어리째 바뀐다.
+- **`view`는 한 덩어리로 저장한다.** 이름을 `place`로 하지 않은 것은 Claude에게 보내는 `Place`(`shared/live-protocol.ts`)와 헷갈리지 않게 하려는 것이다. 단락은 장에 속한다. 따로 쓰면 반만 바뀐 상태가 생긴다. `save`는 최상위 키 단위로 합치므로, 덩어리째 바뀐다.
 - **스크롤 위치는 픽셀이 아니라 단락 id로 둔다.** 번역 화면에서는 보이는 맨 위 단락, 리뷰에서는 고른 단락이다. 창 폭이나 글꼴이 바뀌어도 같은 자리가 열린다. 리뷰의 쪽은 고른 단락의 `pageStart`에서 이미 계산된다.
 - 이것은 `docs/assistant.md` §13 순서 4의 "번역가가 있는 곳"과 같은 값이다. 보이는 단락을 재는 코드는 한 번만 만들어 둘 다 쓴다.
 
@@ -82,7 +83,7 @@ Settings = {
 
 | # | 덩어리 | 끝났다는 확인 |
 |---|---|---|
-| 1 | 서버: `Settings` 확장, 키마다 검사, 규약 버전 | `server/settings.test.ts`: 새 필드를 저장하고 읽음, 틀린 키 하나만 기본값 |
+| 1 | 서버: `Settings` 확장, 키마다 검사, 규약 버전 | `server/settings.test.ts`: 새 필드를 저장하고 읽음, 틀린 키 하나만 기본값. **끝남(2026-12-04)**: 규약 18 |
 | 2 | 화면: `Workspace` 분리, `keep`(순서 보장·debounce·`pagehide`), 사이드바·패널·단계·장·용어집 | e2e 하나: 3장 → Review → 사이드바 닫기 → ⌘R → 그대로 |
 | 3 | 화면: 스크롤 위치·리뷰의 고른 단락·스캔 폭 | 같은 e2e에 단락 N까지 스크롤을 더함 |
 | 4 | 화면: 대화 id, 쓰다 만 글, 테마 | 같은 e2e에 더함: 글을 치다 ⌘R → 남음. 보낸 뒤 ⌘R → 비어 있음 |

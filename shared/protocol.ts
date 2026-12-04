@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 17
+export const PROTOCOL_VERSION = 18
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -153,10 +153,38 @@ const NoteId = z.strictObject({ id: z.int() })
 export const ClaudeAuth = z.strictObject({ loggedIn: z.boolean(), method: z.string() })
 export type ClaudeAuth = z.infer<typeof ClaudeAuth>
 
-/** How the window is laid out, as the app keeps it between launches: the app's own, not the book's (server/settings.ts). */
+/** The two stages of the work: checking the source against the scan, and translating it. */
+export const STAGES = ["review", "translate"] as const
+export type Stage = (typeof STAGES)[number]
+export const THEMES = ["system", "light", "dark"] as const
+export type Theme = (typeof THEMES)[number]
+
+/** What the book's side of the window shows, kept whole: the paragraph belongs to the chapter. */
+export const View = z.strictObject({
+  stage: z.enum(STAGES),
+  chapterId: z.int(),
+  /** The glossary, in place of the chapter. */
+  glossary: z.boolean(),
+  /** The paragraph the translator was at: in review the one chosen, in translation the first on screen. */
+  segmentId: z.int().nullable(),
+})
+export type View = z.infer<typeof View>
+
+/** How the window is laid out and where the translator was, as the app keeps them between launches: the app's own,
+ *  not the book's (server/settings.ts, docs/view-state.md). Each is null while it was never set. */
 export const Settings = z.strictObject({
-  /** How wide Claude's panel was dragged, in pixels; null while it never was. */
+  /** How wide Claude's panel was dragged, in pixels. */
   claudeWidth: z.int().min(1).max(10_000).nullable(),
+  claudeOpen: z.boolean().nullable(),
+  sidebarOpen: z.boolean().nullable(),
+  /** How much of the review screen's width the scan takes, in percent; 0 when it was folded away. */
+  scanSize: z.number().min(0).max(100).nullable(),
+  view: View.nullable(),
+  /** The conversation with Claude opened last. */
+  conversationId: z.string().min(1).max(100).nullable(),
+  /** What was being written to Claude and not yet sent, in the conversation it was written in. */
+  claudeDraft: z.strictObject({ convId: z.string().min(1).max(100), text: z.string().min(1).max(100_000) }).nullable(),
+  theme: z.enum(THEMES).nullable(),
 })
 export type Settings = z.infer<typeof Settings>
 

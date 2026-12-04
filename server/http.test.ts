@@ -12,7 +12,7 @@ import { Hello, PROTOCOL_VERSION, type Note } from "../shared/protocol.ts"
 import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
-import { openSettings } from "./settings.ts"
+import { NOTHING_SET, openSettings } from "./settings.ts"
 import { stubAccount } from "./agent/stub-session.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
@@ -335,12 +335,14 @@ describe("the server over HTTP", () => {
 
   test("the app's settings are kept over HTTP, in their file, and are no change of the book", async () => {
     const revision = writer.revision()
-    assert.deepEqual((await api("getSettings", {})).json(), { claudeWidth: null })
+    assert.deepEqual((await api("getSettings", {})).json(), NOTHING_SET)
     const saved = await api("saveSettings", { claudeWidth: 456 })
-    assert.deepEqual([saved.status, saved.json()], [200, { claudeWidth: 456 }])
-    assert.deepEqual((await api("getSettings", {})).json(), { claudeWidth: 456 })
+    assert.deepEqual([saved.status, saved.json()], [200, { ...NOTHING_SET, claudeWidth: 456 }])
+    assert.deepEqual((await api("getSettings", {})).json(), { ...NOTHING_SET, claudeWidth: 456 })
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")), { claudeWidth: 456 })
     assert.equal((await api("saveSettings", { claudeWidth: -5 })).status, 400)
+    // a view is saved whole or not at all
+    assert.equal((await api("saveSettings", { view: { stage: "review", chapterId: 1 } })).status, 400)
     assert.equal(writer.revision(), revision)
   })
 

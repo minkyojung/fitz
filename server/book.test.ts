@@ -15,7 +15,7 @@ import { answer } from "./answer.ts"
 import { RequestError, openBook, openReadOnly } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { LATEST } from "./migrate.ts"
-import { openSettings } from "./settings.ts"
+import { NOTHING_SET, openSettings } from "./settings.ts"
 import { stubAccount } from "./agent/stub-session.ts"
 import { bookCopy, newBook } from "./testing.ts"
 
@@ -174,11 +174,12 @@ describe("the development copy of the book", () => {
     refused("saveSettings", { claudeWidth: 400.5 }, 400)
     refused("saveSettings", { claudeWidth: "400" }, 400)
     refused("saveSettings", { width: 400 }, 400)
+    refused("saveSettings", { theme: "sepia" }, 400)
     const revision = writer.revision()
-    assert.deepEqual(answer(library, "getSettings", {}), { claudeWidth: null })
-    assert.deepEqual(answer(library, "saveSettings", { claudeWidth: 400 }), { claudeWidth: 400 })
-    assert.deepEqual(answer(library, "saveSettings", {}), { claudeWidth: 400 })
-    assert.deepEqual(answer(library, "getSettings", {}), { claudeWidth: 400 })
+    assert.deepEqual(answer(library, "getSettings", {}), NOTHING_SET)
+    assert.deepEqual(answer(library, "saveSettings", { claudeWidth: 400 }), { ...NOTHING_SET, claudeWidth: 400 })
+    assert.deepEqual(answer(library, "saveSettings", {}), { ...NOTHING_SET, claudeWidth: 400 })
+    assert.deepEqual(answer(library, "getSettings", {}), { ...NOTHING_SET, claudeWidth: 400 })
     assert.equal(writer.revision(), revision)
     // a change to the glossary says what it saw
     refused("setGlossaryTerm", { term: "x", translation: "", aliases: "", kind: "other" }, 400)

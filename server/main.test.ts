@@ -14,6 +14,7 @@ import { WebSocket } from "ws"
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import { ToShell, type ServerConfig } from "../shared/shellChannel.ts"
 import { LATEST } from "./migrate.ts"
+import { NOTHING_SET } from "./settings.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
@@ -220,14 +221,14 @@ describe("the server as a process", () => {
     const first = run()
     first.child.send({ start: config({ settingsPath }) })
     const port = await ready(first.child)
-    assert.deepEqual(await ask(port, "getSettings", {}), [200, { claudeWidth: null }])
-    assert.deepEqual(await ask(port, "saveSettings", { claudeWidth: 512 }), [200, { claudeWidth: 512 }])
+    assert.deepEqual(await ask(port, "getSettings", {}), [200, NOTHING_SET])
+    assert.deepEqual(await ask(port, "saveSettings", { claudeWidth: 512 }), [200, { ...NOTHING_SET, claudeWidth: 512 }])
     // killed outright: what was kept was already whole in its file
     first.child.kill("SIGKILL")
     await within(5000, "exit", first.exited)
     const second = run()
     second.child.send({ start: config({ settingsPath }) })
-    assert.deepEqual(await ask(await ready(second.child), "getSettings", {}), [200, { claudeWidth: 512 }])
+    assert.deepEqual(await ask(await ready(second.child), "getSettings", {}), [200, { ...NOTHING_SET, claudeWidth: 512 }])
     second.child.kill("SIGTERM")
     assert.equal(await within(5000, "exit", second.exited), 0)
   })

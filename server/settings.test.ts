@@ -5,7 +5,20 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 
+import type { Settings } from "../shared/protocol.ts"
 import { openSettings } from "./settings.ts"
+
+const NOTHING: Settings = { claudeWidth: null, claudeOpen: null, sidebarOpen: null, scanSize: null, view: null, conversationId: null, claudeDraft: null, theme: null }
+const SOME: Settings = {
+  claudeWidth: 480,
+  claudeOpen: true,
+  sidebarOpen: false,
+  scanSize: 37.5,
+  view: { stage: "review", chapterId: 3, glossary: false, segmentId: 42 },
+  conversationId: "c0ffee00-0000-4000-8000-000000000000",
+  claudeDraft: { convId: "c0ffee00-0000-4000-8000-000000000000", text: "이 단락의 어조는" },
+  theme: "dark",
+}
 
 describe("the app's settings", () => {
   let dir: string
@@ -16,19 +29,19 @@ describe("the app's settings", () => {
 
   test("with no file there is nothing set, and no file is made by asking", () => {
     const path = fresh()
-    assert.deepEqual(openSettings(path).get(), { claudeWidth: null })
+    assert.deepEqual(openSettings(path).get(), NOTHING)
     assert.deepEqual(readdirSync(dir).includes(`${n}`), false)
   })
 
   test("what is saved is there when the file is opened again; what is not named stays", () => {
     const path = fresh()
     const settings = openSettings(path)
-    assert.deepEqual(settings.save({ claudeWidth: 480 }), { claudeWidth: 480 })
-    assert.deepEqual(settings.save({}), { claudeWidth: 480 })
-    assert.deepEqual(settings.get(), { claudeWidth: 480 })
-    assert.deepEqual(openSettings(path).get(), { claudeWidth: 480 })
-    assert.deepEqual(openSettings(path).save({ claudeWidth: null }), { claudeWidth: null })
-    assert.deepEqual(openSettings(path).get(), { claudeWidth: null })
+    assert.deepEqual(settings.save({ claudeWidth: 480 }), { ...NOTHING, claudeWidth: 480 })
+    assert.deepEqual(settings.save({}), { ...NOTHING, claudeWidth: 480 })
+    assert.deepEqual(settings.get(), { ...NOTHING, claudeWidth: 480 })
+    assert.deepEqual(openSettings(path).get(), { ...NOTHING, claudeWidth: 480 })
+    assert.deepEqual(openSettings(path).save({ claudeWidth: null }), NOTHING)
+    assert.deepEqual(openSettings(path).get(), NOTHING)
     // written to a name of its own and renamed: nothing but the file is left
     assert.deepEqual(readdirSync(join(path, "..")), ["settings.json"])
   })
@@ -40,12 +53,40 @@ describe("the app's settings", () => {
       writeFileSync(path, broken)
       const said: string[] = []
       const settings = openSettings(path, (words) => said.push(words))
-      assert.deepEqual(settings.get(), { claudeWidth: null }, broken)
+      assert.deepEqual(settings.get(), NOTHING, broken)
       assert.equal(said.length, 1, broken)
       assert.match(said[0]!, /settings/)
       settings.save({ claudeWidth: 500 })
-      assert.deepEqual(openSettings(path).get(), { claudeWidth: 500 })
+      assert.deepEqual(openSettings(path).get(), { ...NOTHING, claudeWidth: 500 })
     }
+  })
+
+  test("every setting is kept, and one saved whole stands in place of the one before", () => {
+    const path = fresh()
+    openSettings(path).save(SOME)
+    assert.deepEqual(openSettings(path).get(), SOME)
+    // the view is one: the paragraph belongs to the chapter, and neither is kept without the other
+    const view = { stage: "translate", chapterId: 5, glossary: true, segmentId: null } as const
+    assert.deepEqual(openSettings(path).save({ view }), { ...SOME, view })
+    assert.deepEqual(openSettings(path).get(), { ...SOME, view })
+  })
+
+  test("one setting that cannot be read is nothing set, and said; the others stand", () => {
+    const path = fresh()
+    openSettings(path).save(SOME)
+    writeFileSync(path, JSON.stringify({ ...SOME, theme: "sepia", view: { stage: "review", chapterId: 3 } }))
+    const said: string[] = []
+    const settings = openSettings(path, (words) => said.push(words))
+    assert.deepEqual(settings.get(), { ...SOME, theme: null, view: null })
+    assert.equal(said.length, 1)
+    assert.match(said[0]!, /theme/)
+    assert.match(said[0]!, /view/)
+    // the next save leaves them out of the file
+    settings.save({ claudeWidth: 500 })
+    const written: Record<string, unknown> = { ...SOME, claudeWidth: 500 }
+    delete written.theme
+    delete written.view
+    assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), written)
   })
 
   test("a setting this app does not know, written by a later one, is left in the file", () => {
@@ -53,7 +94,7 @@ describe("the app's settings", () => {
     openSettings(path).save({ claudeWidth: 400 })
     writeFileSync(path, JSON.stringify({ claudeWidth: 400, later: { any: "thing" } }))
     const settings = openSettings(path, () => assert.fail("nothing to say"))
-    assert.deepEqual(settings.get(), { claudeWidth: 400 })
+    assert.deepEqual(settings.get(), { ...NOTHING, claudeWidth: 400 })
     settings.save({ claudeWidth: 420 })
     assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { claudeWidth: 420, later: { any: "thing" } })
   })
