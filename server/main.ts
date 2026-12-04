@@ -22,6 +22,7 @@ import { openBook } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
+import { watchLoopDelay } from "./loop-delay.ts"
 import { LATEST, migrate } from "./migrate.ts"
 import { openSettings } from "./settings.ts"
 
@@ -66,6 +67,8 @@ async function start(config: ServerConfig, listening: (port: number) => void, re
   void takeDaily(true)
   const hourly = setInterval(() => void takeDaily(), DAILY_EVERY_MS)
   hourly.unref()
+  // how long work waited on the server's one thread, said in the log every so often
+  const loop = watchLoopDelay()
   const bootId = randomUUID()
   // Claude Code's sign-in; in tests, a stand-in told whether it is signed in
   const claude = config.claudeRecording ? stubAccount({ signedIn: config.claudeSignedIn ?? true }) : claudeAccount()
@@ -84,6 +87,7 @@ async function start(config: ServerConfig, listening: (port: number) => void, re
     if (stopping) return
     stopping = true
     clearInterval(hourly)
+    loop.stop()
     live.close()
     // each Claude Code is ended and waited for: on its way out it still writes to its conversation's file — and then
     // the day's copy has the book as it is left
