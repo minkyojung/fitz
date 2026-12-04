@@ -13,33 +13,33 @@
 
 ## 1. 대화 본문 — 오고, 화면에 쓰인다
 
-| SDK 메시지 | 내용 | 녹화 | fold |
-|---|---|---|---|
-| `user` (content가 문자열) | 번역자가 보낸 말 | 12 (10/10) | `user` 항목 |
-| `user` (content가 text 블록) | Claude Code가 스스로 넣은 글("[Request interrupted by user]" 등). `isSynthetic`인 것도 있다 | 3 (3/10) | 버림. 번역자의 말이 아니다 |
-| `user` 안의 `tool_result` | 도구의 답 | 22 (9/10) | 같은 id의 `tool` 항목에 결과와 상태(done/error)를 붙임 |
-| `assistant` 안의 `text` | Claude의 답(완성된 블록) | 14 (9/10) | `text` 항목 |
-| `assistant` 안의 `thinking` | Claude의 생각(완성된 블록) | 17 (9/10) | `thinking` 항목 |
-| `assistant` 안의 `tool_use` | 도구 호출: 이름, 입력 | 22 (9/10) | `tool` 항목(status: running) |
-| `assistant` (model `<synthetic>`, `error` 있음) | Claude 대신 Claude Code가 한 말. 녹화에서는 로그인 안 됨(`authentication_failed`) | 1 (1/10) | 항목으로 넣지 않고 `error`에 코드를 둠 |
-| `stream_event` `content_block_start` / `delta` / `stop` | 답과 생각이 글자 단위로 흘러옴. 도구 입력(`input_json_delta`), 서명(`signature_delta`)도 온다 | 수천 (9/10) | text·thinking만 `live`에 이어 붙임. 도구 입력과 서명은 버림 |
-| `stream_event` `message_start` / `message_delta` / `message_stop` | API 응답 하나의 시작·끝 | 각 32 (9/10) | 버림 |
-| `result` (`success`, `error_*`) | 턴 끝: 걸린 시간, 비용 누계, 토큰(`usage`, `modelUsage`), 끝난 이유 | 12 (10/10). `error_during_execution`은 멈춘 턴 1개 | `turn` 항목: 이유, 오류 여부, 시간, 이번 턴 비용. 토큰은 버림 |
+| SDK 메시지 | 내용 | 녹화 | fold | 지금 화면 (2026-12-04) |
+|---|---|---|---|---|
+| `user` (content가 문자열) | 번역자가 보낸 말 | 12 (10/10) | `user` 항목 | ✅ 오른쪽 말풍선, 그 아래 Undo changes |
+| `user` (content가 text 블록) | Claude Code가 스스로 넣은 글("[Request interrupted by user]" 등). `isSynthetic`인 것도 있다 | 3 (3/10) | 버림. 번역자의 말이 아니다 | — 보이지 않아야 한다 |
+| `user` 안의 `tool_result` | 도구의 답 | 22 (9/10) | 같은 id의 `tool` 항목에 결과와 상태(done/error)를 붙임 | ✅ 도구 줄을 펼치면 Output. 거절·답 없음은 조용히 |
+| `assistant` 안의 `text` | Claude의 답(완성된 블록) | 14 (9/10) | `text` 항목 | ✅ 마크다운 |
+| `assistant` 안의 `thinking` | Claude의 생각(완성된 블록) | 17 (9/10) | `thinking` 항목 | ✅ "Thought" 줄, 펼치면 본문 |
+| `assistant` 안의 `tool_use` | 도구 호출: 이름, 입력 | 22 (9/10) | `tool` 항목(status: running) | ✅ "Read ¶3" 같은 줄. 쓰기는 그 자리에 승인 상자 |
+| `assistant` (model `<synthetic>`, `error` 있음) | Claude 대신 Claude Code가 한 말. 녹화에서는 로그인 안 됨(`authentication_failed`) | 1 (1/10) | 항목으로 넣지 않고 `error`에 코드를 둠 | ✅ 턴 끝의 오류 말풍선 |
+| `stream_event` `content_block_start` / `delta` / `stop` | 답과 생각이 글자 단위로 흘러옴. 도구 입력(`input_json_delta`), 서명(`signature_delta`)도 온다 | 수천 (9/10) | text·thinking만 `live`에 이어 붙임. 도구 입력과 서명은 버림 | ✅ 쓰는 중인 답·생각. ❌ **쓰는 중인 도구 입력**: 그동안 "Thinking"으로 보인다 (§6의 1) |
+| `stream_event` `message_start` / `message_delta` / `message_stop` | API 응답 하나의 시작·끝 | 각 32 (9/10) | 버림 | — |
+| `result` (`success`, `error_*`) | 턴 끝: 걸린 시간, 비용 누계, 토큰(`usage`, `modelUsage`), 끝난 이유 | 12 (10/10). `error_during_execution`은 멈춘 턴 1개 | `turn` 항목: 이유, 오류 여부, 시간, 이번 턴 비용. 토큰은 버림 | ✅ 시간, Stopped, 오류, 검사 결과. ❌ 맥락 사용량 (§6의 2). 비용은 보이지 않기로 함 |
 
 ## 2. 세션 상태 — 오고, 일부만 쓰인다
 
-| SDK 메시지 | 내용 | 녹화 | fold |
-|---|---|---|---|
-| `system/init` | 세션 시작(턴마다 옴): 모델, 도구, MCP 서버, 권한 모드, Claude Code 버전 | 12 (10/10) | `sessionId`, `model`만 둠 |
-| `system/session_state_changed` | `running` / `idle` / `requires_action` | 34 (10/10) | running·idle만 `status`에 둠 |
-| `system/status` | `requesting`(API 요청 중) / `compacting`(압축 중), 압축 결과 | 33 (10/10) | 버림 |
-| `system/thinking_tokens` | 생각 토큰 수 추정치, 누계와 증분 | 603 (9/10) | 버림 |
-| `system/notification` | 알림 문구와 우선순위. 녹화에서는 "stop hook problem · ctrl+o to see"(우리 Stop hook이 실패했을 때) | 2 (2/10) | 버림 |
-| `command_lifecycle` | 보낸 말이 queued → started → completed | 26 (10/10) | 버림. **`SDKMessage` 유니언에 없다.** 형식이 예고 없이 바뀔 수 있다 |
+| SDK 메시지 | 내용 | 녹화 | fold | 지금 화면 (2026-12-04) |
+|---|---|---|---|---|
+| `system/init` | 세션 시작(턴마다 옴): 모델, 도구, MCP 서버, 권한 모드, Claude Code 버전 | 12 (10/10) | `sessionId`, `model`만 둠 | ❌ 모델 이름은 fold에 있지만 보이지 않는다 (§6의 5) |
+| `system/session_state_changed` | `running` / `idle` / `requires_action` | 34 (10/10) | running·idle만 `status`에 둠 | ✅ 일하는 중(Stop 단추, 기다림 줄). `requires_action`은 승인 상자와 같은 뜻이라 따로 쓰지 않는다 |
+| `system/status` | `requesting`(API 요청 중) / `compacting`(압축 중), 압축 결과 | 33 (10/10) | 버림 | ❌ `compacting`만 보일 가치가 있다 (§6의 4) |
+| `system/thinking_tokens` | 생각 토큰 수 추정치, 누계와 증분 | 603 (9/10) | 버림 | ❌ (§6의 6) |
+| `system/notification` | 알림 문구와 우선순위. 녹화에서는 "stop hook problem · ctrl+o to see"(우리 Stop hook이 실패했을 때) | 2 (2/10) | 버림 | — 보이지 않는다. 문구가 터미널용("ctrl+o")이라 번역자에게 쓸모가 없다 |
+| `command_lifecycle` | 보낸 말이 queued → started → completed | 26 (10/10) | 버림. **`SDKMessage` 유니언에 없다.** 형식이 예고 없이 바뀔 수 있다 | — 기대지 않는다 |
 
 ## 3. 이 앱에서도 올 수 있지만 녹화에 없던 것
 
-드문 일이 있을 때만 온다. 보여주려면 먼저 실제 형식을 녹화해야 한다.
+드문 일이 있을 때만 온다. 보여주려면 먼저 실제 형식을 녹화해야 한다. 2026-12-04 기준 모두 화면에 없다(§6의 3·4·7).
 
 | SDK 메시지 | 언제 오나 | 주요 필드 |
 |---|---|---|
@@ -100,7 +100,7 @@ shadcn 쪽 AI Elements 목록(21종): Chain of Thought, Chat, Checkpoint, Confir
 | `status: running`, 글이 아직 없을 때 | 기다림 표시 | TraceLine(`running`)의 반짝임(`shimmer`, 이미 `index.css`에 있음) | — |
 | `turn` | 턴 끝 | 지금의 `TurnVerdict` 유지 | — |
 | 쓰기 승인(`Ask`, 서버가 보냄) | 승인 요청 | Item + Button | 승인·거절·항상 버튼을 지금의 응답에 연결 |
-| (새로) 턴의 토큰 사용량 | 사용량 | HoverCard + Progress (미설치) | `used`, `limit`, `percent`. `limit`은 모델별로 우리가 정한다 |
+| (새로) 맥락 사용량 | 사용량 | HoverCard + Progress (미설치) | `used`, `limit`, `percent`. `limit`은 `result.modelUsage[모델].contextWindow`가 준다(녹화: 1,000,000) |
 | 입력창 | 입력창 | 지금의 Textarea 유지 | 파일 첨부는 쓰지 않는다(PDF·이미지는 Claude에게 보내지 않는다) |
 
 **답의 마크다운 (2026-12-04).** react-markdown 10.1.0 + remark-gfm 4.0.1 + remark-breaks 4.0.0. 읽는 설정은 `components/agent/markdown-options.ts`(테스트 있음), 그리는 법은 `assistant-text.tsx`다. 고른 이유: 답이 짧아(녹화 16개 모두 몇 문단) 스트리밍 전용(Streamdown)의 이점이 없고, HTML을 아예 그리지 않는 편이 단순하고 안전하다(LogRocket 벤치마크 2026-10: 짧은·중간 답에서 차이 없음).
@@ -119,11 +119,20 @@ shadcn 쪽 AI Elements 목록(21종): Chain of Thought, Chat, Checkpoint, Confir
 
 한 턴의 도구 여러 개를 한 줄로 묶고 싶으면 Chain of Thought 패턴("3단계로 찾아봄", Trace의 중첩)을 쓸 수 있다. 처음에는 쓰지 않는다.
 
-## 6. 정리
+## 6. 아직 화면에 없는 것과 할 일 (2026-12-04)
 
-- 화면에 컴포넌트를 입힐 대상은 fold의 항목 다섯 종류(`user`, `text`, `thinking`, `tool`, `turn`)와 지금 쓰는 중인 글(`live`), 실행 상태(`status`)다.
-- 새로 보여줄 만한 후보:
-  - 바로 붙일 수 있는 것(이미 온다): 턴의 토큰 사용량(`result.usage`), 알림(`system/notification`), 생각 토큰 수(`system/thinking_tokens`).
-  - 녹화부터 해야 하는 것: 재시도(`api_retry`), 사용 한도(`rate_limit_event`), 압축(`compact_boundary`).
-- 하나를 더할 때마다 `shared/fold.ts`, `shared/live-protocol.ts`의 `ConversationState`, `server/agent/fold.test.ts`를 함께 고친다. `ConversationState`는 `z.strictObject`라 fold의 타입과 다르면 컴파일되지 않는다.
-- `command_lifecycle`은 SDK가 정의하지 않은 메시지라 기대지 않는다.
+대화의 본문(§1)과 승인, 턴 끝, 마크다운은 모두 그려진다. 남은 것을 해 볼 만한 순서로 적는다.
+
+| # | 보여줄 것 | SDK에서 오는 것 | 녹화 | 고칠 곳 | shadcn 쪽 | 가치 |
+|---|---|---|---|---|---|---|
+| 1 | **Claude가 도구 입력을 쓰는 중** ("Writing ¶5…"): 지금은 그동안 "Thinking"으로 보여 틀리다 | `stream_event` `content_block_start`(tool_use: 이름) + `input_json_delta` | 있음 (녹화는 100~160자라 짧다. 실제 단락은 더 길어 몇 초가 될 수 있다 — 추정, 재지 않음) | fold의 `live`에 도구 종류를 더함(이름, 쓰는 중인 입력) → `ConversationState`, `blocks.ts`, `tool-call.tsx` | Trace의 running 줄 (공식 예시의 `input-streaming`) | 높음: 지금 화면이 사실과 다르다 |
+| 2 | **맥락 사용량**: 대화가 창의 몇 %를 쓰는지 | `result.modelUsage[모델].contextWindow` + 마지막 API 호출의 입력 토큰(`usage.iterations`의 마지막) | 있음 | fold의 `turn`에 토큰을 더함. 다시 연 대화는 DB(`agent_turn`)에 토큰이 없어 다음 턴까지 안 보인다 — 열을 더하면 책 버전이 오른다 | Context 패턴 (HoverCard + Progress, 둘 다 미설치) | 중간: 긴 대화가 압축되기 전에 알 수 있다 |
+| 3 | **사용 한도와 재시도**: "사용 한도 80%, 3시에 풀림", "다시 시도 중 2/10" | `rate_limit_event`, `system/api_retry` | 없음 (일부러 일으키기 어렵다: SDK 타입대로 손으로 만든 녹화가 필요) | fold에 대화 상태로 더함(항목이 아니라 지금의 상태) | Bubble 또는 패널 아래 한 줄 | 높음: 지금은 한도에 걸리면 턴이 오류로 끝난 뒤에야 안다. 재설정 시각은 아직 어디에도 없다 |
+| 4 | **대화 압축**: "앞의 대화를 요약했다" 구분선, 압축 중 표시 | `system/compact_boundary`, `system/status` `compacting` | `status`는 있음(`compacting`은 없음), 경계는 없음 | fold에 `compact` 항목 | 가로줄 + 작은 글씨 | 중간: 긴 작업에서 Claude가 앞 내용을 잊은 듯 보일 때의 이유 |
+| 5 | **모델 이름** | `system/init`의 `model` (fold에 이미 있다) | 있음 | 화면만 (`claude-panel.tsx` 머리줄 또는 입력창 아래) | 작은 글씨 (Model Selector는 모델 바꾸기가 생길 때) | 낮음: 지금은 모델을 바꿀 수 없다 |
+| 6 | **생각 토큰 수**: "Thinking · ~200 tokens" | `system/thinking_tokens` | 있음 (603) | fold의 `live`에 수를 더함. 파일에는 남지 않아 쓰는 중에만 | TraceDescription | 낮음 |
+| 7 | 모델의 답 거부, 안내 문구, 대화 파일 저장 실패 | `system/model_refusal_*`, `informational`, `session_writes_lost` | 없음 | fold에 알림 항목 | Bubble (`destructive` 또는 `muted`) | 낮음: 드물다. 저장 실패만은 보이는 게 맞다 |
+
+보이지 않기로 한 것: 턴 비용(구독제라 추정치가 혼란을 준다), `notification`(문구가 터미널용), `requires_action`(승인 상자와 같은 뜻), `command_lifecycle`(SDK 밖), 하위 에이전트·hook·플러그인(§4, 이 앱에서 오지 않는다).
+
+하나를 더할 때마다 `shared/fold.ts`, `shared/live-protocol.ts`의 `ConversationState`(`z.strictObject`라 fold의 타입과 다르면 컴파일되지 않는다), `server/agent/fold.test.ts`, `app/src/components/agent/blocks.ts`와 그 테스트를 함께 고친다. 프로토콜이 바뀌면 `PROTOCOL_VERSION`을 올린다.
