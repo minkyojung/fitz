@@ -3,6 +3,8 @@
 // what the app must keep itself (the session id, each turn's end, a copy of the conversation's file), and passes every
 // message on to whoever watches. A conversation from before this run of the server is read back from Claude Code's
 // file, with the turns' ends put back, and gone on with under the same session.
+import { join } from "node:path"
+
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk"
 
 import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
@@ -11,6 +13,7 @@ import { WRITE_TOOL_NAMES, type Ask } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import { checkTranslations, reasonFor } from "./checks.ts"
+import { egressLog, type Sent } from "./egress.ts"
 import type { SessionStore } from "./keep.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
@@ -90,7 +93,7 @@ const IDLE_MS = 10 * 60_000
 /** Claude Code's errors of a sign-in (docs/assistant.md §8): signed in to nothing, or to an organization that may not. */
 const SIGN_IN_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed"])
 
-export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, idleMs = IDLE_MS }: {
+export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, idleMs = IDLE_MS, egress = egressLog(join(agentDir, "egress.jsonl")) }: {
   book: BookReader
   writer: Writer
   records: Records
@@ -102,6 +105,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   openSession?: (config: SessionConfig) => Session
   /** How long one is left idle before it is ended. */
   idleMs?: number
+  /** Where what goes to the model is recorded: by default beside Claude's working folder's files, in egress.jsonl. */
+  egress?: (sent: Sent) => void
 }) {
   interface Held {
     state: Conversation
@@ -356,11 +361,14 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
           cwd: agentDir, book, writer, model: kept?.model ?? DEFAULTS.model, effort: (kept?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined,
           ask: asking(convId, conversation),
           wrote: (segmentId, before, version) => wrote(conversation, segmentId, before, version),
+          sent: (tool, toolUseId, text) => egress({ convId, kind: "tool", tool, toolUseId, text }),
           stop: (signal) => checkTurn(conversation, signal),
         })
         conversation.session = session
         conversation.following = follow(convId, session)
       }
+      // recorded before it goes: if it cannot be, it does not go
+      egress({ convId, kind: "message", text })
       conversation.session.send(text)
     },
     /** The translator's answer to a write Claude asked to make. False when no such write is waiting (answered

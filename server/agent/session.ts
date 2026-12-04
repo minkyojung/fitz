@@ -112,12 +112,14 @@ export interface SessionConfig {
   /** Told of each of Claude's writes once it is made: the paragraph, the translation it had before ("" for none), and
    *  the version it has now. */
   wrote?: (segmentId: number, before: string, version: number) => void
+  /** Hears each answer a fitz tool gives Claude, exactly as it goes, before it goes (egress.ts). */
+  sent?: (tool: string, toolUseId: string, text: string) => void
   /** Asked when Claude would end its turn: what to send back to it, the same turn going on, or null to let it end. The
    *  signal is aborted when the turn is stopped meanwhile. */
   stop?: (signal: AbortSignal) => string | null
 }
 
-export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, stop }: SessionConfig): Options {
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, sent, stop }: SessionConfig): Options {
   return {
     pathToClaudeCodeExecutable: claudeBinary(),
     cwd,
@@ -133,7 +135,7 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     skills: [],
     settings: { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true },
     tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened
-    mcpServers: { fitz: fitzServer({ book, writer, wrote }) },
+    mcpServers: { fitz: fitzServer({ book, writer, wrote, sent }) },
     allowedTools: READ_TOOLS, // reading never asks
     permissionMode: "default", // not bypass: anything that is not a read is asked about
     canUseTool: async (toolName, input, options) => (ask ? ask(toolName, input, options) : { behavior: "deny", message: `${toolName} is not available in this conversation.` }),
@@ -145,8 +147,10 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     }] }] } }),
     includePartialMessages: true, // text as it is written
     extraArgs: { "replay-user-messages": null }, // the echo of what was sent, with its uuid: off by default
-    // env replaces the whole environment; the state events say when the session is idle or running
-    env: { ...ownEnv(process.env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+    // env replaces the whole environment; the state events say when the session is idle or running. Only the traffic
+    // the conversation needs: no telemetry, error reports or updates of Claude Code's own (its "essential-traffic"
+    // mode, read in SDK 0.3.332); the binary is the app's, and nothing else of it needs to leave
+    env: { ...ownEnv(process.env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
     stderr: (data) => process.stderr.write(`[claude] ${data}`),
   }
 }

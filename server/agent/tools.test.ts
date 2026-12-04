@@ -11,7 +11,7 @@ import { RequestError, openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { bookCopy } from "../testing.ts"
 import { FIXTURE_NOTE, fixtureBook } from "./fixture-book.ts"
-import { READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, readParagraphs, searchBook } from "./tools.ts"
+import { OUTPUTS, READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, readParagraphs, searchBook } from "./tools.ts"
 
 describe("what Claude reads of the book", () => {
   let dir: string
@@ -169,6 +169,28 @@ describe("what Claude reads of the book", () => {
     const image = String(sql.prepare("SELECT image_path FROM page LIMIT 1").get()?.image_path)
     assert.ok(pdf.length > 5 && image.length > 5)
     for (const forbidden of [pdf, pdf.split("/").pop()!, image, "out/pages/", "/pages/page-"]) assert.ok(!text.includes(forbidden), `"${forbidden}" is in what Claude reads`)
+  })
+
+  test("what a read tool says goes out as text, and only once it is what that tool may say", async (t) => {
+    const tools = fitzTools({ book } as never)
+    const call = (name: string, args: object) => tools.find((t) => t.name === name)!.handler(args as never, {})
+    const chapterId = book.listChapters()[0]!.id
+    for (const [name, args] of [["book", {}], ["read", { chapterId }], ["glossary", {}], ["search", { query: "the" }]] as const) {
+      const said = await call(name, args)
+      assert.equal(said.isError, undefined, `${name} answers`)
+      assert.deepEqual(said.content.map((block) => block.type), ["text"], `${name} says text, and nothing else`)
+    }
+    // a field no tool may give is refused: here where a paragraph lies on the scan
+    const one = readParagraphs(book, { ids: [book.listSegments(chapterId)[0]!.id] })
+    assert.equal(OUTPUTS.read.safeParse(one).success, true)
+    assert.equal(OUTPUTS.read.safeParse({ segments: [{ ...one.segments[0], boxes: [{ page: 1, x: 0, y: 0, w: 1, h: 1 }] }] }).success, false)
+    assert.equal(OUTPUTS.book.safeParse({ ...bookOverview(book), sourcePdf: "/x/book.pdf" }).success, false)
+    // and a tool whose answer is not so says nothing of it to Claude: here the reader gives an author that is a path
+    t.mock.method(console, "error", () => {})
+    const odd = { ...book, getBook: () => ({ ...book.getBook(), author: { path: "/x/book.pdf" } }) } as never as BookReader
+    const said = await fitzTools({ book: odd } as never).find((tool) => tool.name === "book")!.handler({} as never, {})
+    assert.equal(said.isError, true)
+    assert.ok(!JSON.stringify(said).includes("/x/book.pdf"))
   })
 })
 
@@ -353,6 +375,57 @@ describe("what Claude writes to the book", () => {
   test("every tool Claude can read or write with is served, and no other", async () => {
     const { book, writer } = await library()
     assert.deepEqual(fitzTools({ book, writer }).map((t) => t.name).sort(), [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES].sort())
+  })
+
+  test("what a write tool says goes out as text, and only once it is what that tool may say", async () => {
+    const { book, writer, row } = await library()
+    const tools = fitzTools({ book, writer })
+    const extra = { _meta: { "claudecode/toolUseId": "toolu_out" } }
+    const call = (name: string, args: object) => tools.find((t) => t.name === name)!.handler(args as never, extra)
+    const v = (id: number) => Number(row(id).version)
+    const writes: [string, () => object][] = [
+      ["add_translator_note", () => ({ id: 2, quote: "등불", body: "역자 주.", expectVersion: v(2) })],
+      ["set_note", () => ({ noteId: FIXTURE_NOTE.id, body: "부두의 등불은 1912년까지 가스로 켰다.", expectBody: null })],
+      ["set_glossary_term", () => ({ term: "harbour", translation: "항구", expectTranslation: null })],
+      ["set_translation", () => ({ id: 3, text: "마라가 장부를 맡았다.", expectVersion: v(3) })],
+      ["edit_translation", () => ({ id: 3, quote: "장부", replacement: "회계", expectVersion: v(3) })],
+    ]
+    for (const [name, args] of writes) {
+      const said = await call(name, args())
+      assert.equal(said.isError, undefined, `${name} answers: ${JSON.stringify(said.content)}`)
+      assert.deepEqual(said.content.map((block) => block.type), ["text"], `${name} says text, and nothing else`)
+    }
+  })
+
+  test("each answer a tool gives Claude is heard before it goes, exactly as it goes; what cannot be kept does not go", async (t) => {
+    const { book, writer } = await library()
+    const heard: [string, string, string][] = []
+    const extra = { _meta: { "claudecode/toolUseId": "toolu_kept" } }
+    const call = async (sent: (tool: string, id: string, text: string) => void, name: string, args: object) =>
+      fitzTools({ book, writer, sent }).find((tool) => tool.name === name)!.handler(args as never, extra)
+    const keep = (tool: string, id: string, text: string) => { heard.push([tool, id, text]) }
+    // an answer, and a refusal: both go, and both are heard
+    const answered = await call(keep, "glossary", {})
+    const refused = await call(keep, "read", { ids: [999] })
+    assert.equal(refused.isError, true)
+    const textOf = (said: typeof answered) => (said.content[0] as { text: string }).text
+    assert.deepEqual(heard, [["glossary", "toolu_kept", textOf(answered)], ["read", "toolu_kept", textOf(refused)]])
+    // a record that cannot be kept: the answer does not go, only words that are the same every time
+    t.mock.method(console, "error", () => {})
+    const unkept = await call(() => { throw new Error("disk full") }, "glossary", {})
+    assert.equal(unkept.isError, true)
+    assert.ok(!JSON.stringify(unkept).includes("entries"))
+  })
+
+  test("a failure fitz did not mean is not said to Claude: what failed may name a file, so only the log hears it", async (t) => {
+    const { book, writer } = await library()
+    const where = "/Users/someone/.fitz/book/book.db"
+    const broken = { ...book, getBook: () => { throw new Error(`unable to open database file ${where}`) } } as BookReader
+    const logged = t.mock.method(console, "error", () => {})
+    const said = await fitzTools({ book: broken, writer }).find((tool) => tool.name === "book")!.handler({} as never, {})
+    assert.equal(said.isError, true)
+    assert.ok(!JSON.stringify(said).includes(where), "the path is not in what Claude is told")
+    assert.ok(logged.mock.calls.some((call) => String(call.arguments.at(-1)).includes(where)), "the log has it")
   })
 
   // ── the glossary ──
