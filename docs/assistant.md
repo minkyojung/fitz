@@ -243,6 +243,8 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 
 막지 않는 것: 번역가가 메시지에 직접 붙여 넣은 글(기록은 된다). Anthropic에 닿은 뒤의 처리는 사용자 구독의 약관을 따른다.
 
+Claude Code가 스스로 붙이는 것(앱이 보내지 않고, `egress.jsonl`에도 없다): 로그인한 Claude 계정의 이메일 주소. 대화마다 "The user's email address is …"라는 메모(`session_context` 첨부)로 모델에게 간다. 2026-12-04 녹화(§13)의 대화 파일에서 보았다. 받는 곳은 그 계정을 가진 Anthropic이다. 끄는 설정이나 SDK 옵션은 없다. Claude Code 2.1.332의 코드에서 넣지 않는 경우는 둘뿐이다: `ANTHROPIC_UNIX_SOCKET`이 있을 때(API와 통하는 길 자체를 바꾸는 내부용), 그리고 내부 기능 플래그. 둘 다 앱이 쓸 것이 아니므로 막지 않는다. Claude Code를 올릴 때 다시 본다.
+
 진짜 Claude Code로 확인했다(2026-12-04, 개발 사본). essential-traffic 모드에서 로그인과 대화가 되고(7초, 오류 없음), `book`과 `read` 도구가 오갔다. `egress.jsonl`에는 메시지 하나와 도구 답 둘이 남았고, 글은 남지 않았다. 메시지의 해시는 보낸 글의 SHA-256과 같았다. e2e는 녹화를 재생하므로 이것을 보지 않는다. Claude Code를 올릴 때 다시 한 번 대화해 본다.
 
 ## 13. 번역가가 있는 곳
