@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Checks } from "./checks.ts"
 import type { Conversation } from "./fold.ts"
+import { SIDES } from "./protocol.ts"
 
 /** The book changed: a change was made, taken back or done again — by the translator or by Claude. Said to every page
  *  once it is committed; a page asks again for what it shows. */
@@ -100,6 +101,20 @@ export const Ask = z.strictObject({
   preview: WritePreview,
 })
 export type Ask = z.infer<typeof Ask>
+
+/** The most of the words chosen that a place carries: the page cuts what is chosen to this. */
+export const PLACE_WORDS = 1000
+
+/** Where the translator is in the book as they send a message, told to Claude with it (docs/assistant.md §13): the
+ *  chapter open, the paragraphs on screen, and the paragraph they were last in — and the words they chose there, if
+ *  they chose some. Ids and the words only: the server reads the rest from the book, and trusts none of it. */
+export const Place = z.strictObject({
+  chapterId: z.int(),
+  /** The first and the last paragraph on screen; null when none is. */
+  onScreen: z.tuple([z.int(), z.int()]).nullable(),
+  at: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES), words: z.string().min(1).max(PLACE_WORDS).nullable() }).nullable(),
+})
+export type Place = z.infer<typeof Place>
 
 /** The page's id for a conversation: a uuid it made. */
 const ConvId = z.string().min(1).max(100)

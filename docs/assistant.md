@@ -276,7 +276,7 @@ Claude Code: UserPromptSubmit hook ─▶ 대기열에서 같은 글의 메모�
 | # | 덩어리 | 끝났다는 확인 |
 |---|---|---|
 | 0 | 실측과 이 절 | 위 표. **끝남(2026-12-04)** |
-| 1 | 메모: `shared/live-protocol.ts`의 `Place`, `server/agent/place.ts`의 `describePlace` | 단위 테스트 |
+| 1 | 메모: `shared/live-protocol.ts`의 `Place`, `server/agent/place.ts`의 `describePlace` | 단위 테스트. **끝남(2026-12-04)**: 모르는 장은 메모 없음, 장에 없는 단락은 그 줄을 뺌, 그 쪽 글에 없는 글자는 글자만 뺌. 고른 글자는 1000자까지(`PLACE_WORDS`) |
 | 2 | 세션: `session.ts`의 `context` 콜백과 hook, 시스템 프롬프트 한 줄, 가짜 세션이 hook을 부름, 녹화 `place` | `session.test.ts`, 녹화 |
 | 3 | 서버: `send`의 `place`, `host.ts`의 대기열과 기록(`egress` 종류 `context`), §6·§12 | 호스트·live 테스트 |
 | 4 | 화면: `selection-bar`의 `onChoose`, `chapter-view`의 `onPlace`, `App`이 쥐고 패널이 보낸다 | e2e 하나: 편집한 단락의 id가 나간다 |
