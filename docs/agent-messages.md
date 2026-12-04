@@ -136,3 +136,29 @@ shadcn 쪽 AI Elements 목록(21종): Chain of Thought, Chat, Checkpoint, Confir
 보이지 않기로 한 것: 턴 비용(구독제라 추정치가 혼란을 준다), `notification`(문구가 터미널용), `requires_action`(승인 상자와 같은 뜻), `command_lifecycle`(SDK 밖), 하위 에이전트·hook·플러그인(§4, 이 앱에서 오지 않는다).
 
 하나를 더할 때마다 `shared/fold.ts`, `shared/live-protocol.ts`의 `ConversationState`(`z.strictObject`라 fold의 타입과 다르면 컴파일되지 않는다), `server/agent/fold.test.ts`, `app/src/components/agent/blocks.ts`와 그 테스트를 함께 고친다. 프로토콜이 바뀌면 `PROTOCOL_VERSION`을 올린다.
+
+## 7. 남은 것마다 쓸 shadcn 부품 (2026-12-04, 공식 문서와 예시 코드를 읽고)
+
+읽은 것: ui.shadcn.com의 AI Elements 패턴 6개(Context, Tool, Reasoning, Model Selector, Chat, Checkpoint)와 부품 예시 코드(`marker`, `message-scroller`, `spinner`, `progress`, `hover-card`). 여섯 패턴 어디에도 사용 한도, 재시도, 대화 압축은 없다. 그 셋은 `Marker` 예시에서 가져온다.
+
+**새로 설치할 부품.** 지금 있는 것: `trace`, `bubble`, `message`, `code-block`, `item`, `input-group`, `table`, `checkbox`, `tooltip`.
+
+| 부품 | 무엇 | 쓰는 곳 |
+|---|---|---|
+| `marker` (+ `spinner`) | 대화 안의 한 줄 표시. `variant="separator"`는 양옆에 선이 있는 가운데 글. 스피너·`shimmer`와 함께 `role="status"`로 쓴다 | 3, 4, 7 |
+| `hover-card` + `progress` | 올리면 뜨는 작은 카드와 막대 | 2 |
+| `message-scroller` | 채팅 스크롤: 맨 아래에 있을 때만 따라 내려가고, 위로 올리면 "아래로" 단추. **새 의존성 `@shadcn/react`** | 8 |
+| `dropdown-menu` | Model Selector의 메뉴 | 5 (모델 바꾸기가 생길 때) |
+
+| # | 보여줄 것 | 정석 패턴 | 부품 조합 (공식 코드 기준) | 우리가 다르게 해야 할 것 |
+|---|---|---|---|---|
+| 1 | 도구 입력을 쓰는 중 | **Tool**의 `input-streaming` 상태 | `TraceLine status="running"` + 제목 "Running {command}". 입력의 나머지는 쓰는 중에 보이지 않는다 | 제목을 지금의 `describe()`로 ("Writing ¶5"). 쓰는 중인 입력은 덜 끝난 JSON이라, 이름(`id`)이 읽히기 전에는 "Writing a paragraph". 부품은 이미 있다 |
+| 2 | 맥락 사용량 | **Context** | `HoverCard` 트리거 = `Button outline sm` "{percent}% context", 카드 = "Context  {used} / {limit}" + `Progress` | 공식 예시는 `limit`을 앱이 정한다(AI SDK가 안 줌). Agent SDK는 준다: `modelUsage[모델].contextWindow`. `used`도 예시처럼 턴 전체 입력+출력을 더하면 도구를 여러 번 부른 턴에서 부풀려진다 → 마지막 API 호출의 입력 토큰(`usage.iterations`의 마지막: input + cache read + cache creation) |
+| 3 | 사용 한도·재시도 | 공식 패턴 없음 → **Marker** | 재시도: `Marker role="status"` + `Spinner` + `MarkerContent className="shimmer"` "Retrying · 2 of 10". 한도 경고: `Marker` + 아이콘 "80% of the 5-hour limit · resets 3:00". 거절(rejected): `Bubble variant="destructive"` (지금의 턴 오류와 같은 자리) | 재시도는 일시적이라 대화에 남기지 않는다(지금 상태로만). 한도는 패널 아래, 입력창 위 한 줄 |
+| 4 | 대화 압축 | 공식 패턴 없음 → **Marker** separator. 예시 코드에 그대로 있다 | 압축 중: `Marker variant="separator" role="status"` + `Spinner` + "Compacting conversation". 끝: 같은 separator + 체크 아이콘 + "Conversation compacted" | 끝난 것은 대화 항목으로 남긴다(파일에도 남는다 — 확인 필요) |
+| 5 | 모델 이름 | **Model Selector**는 모델·노력 두 메뉴 (읽기 전용 모양은 없다) | 지금은 보여주기만: 입력창 아래 작은 글씨. 바꾸기가 생기면 공식 그대로 `InputGroup` 안 `DropdownMenu` 두 개 — `docs/assistant.md` §11의 "모델과 노력 수준 바꾸기"와 정확히 같은 모양 | — |
+| 6 | 생각 토큰 수 | **Reasoning**은 토큰이 아니라 **시간**: "Thought" + `TraceDescription` "{seconds}s". 시간은 서버가 재서 보내라고 한다 | `TraceDescription` 하나 | 토큰(`thinking_tokens`)은 쓰는 중에만 온다. 정석을 따르면 시간: 생각 블록의 시작·끝(`content_block_start`/`stop`)을 서버가 재야 한다. 둘 다 파일에 남지 않아 다시 연 대화에는 없다 |
+| 7 | 답 거부, 안내, 저장 실패 | 공식 패턴 없음 | 거부·저장 실패: `Bubble variant="destructive"`. 안내: `Marker` | — |
+| 8 | (덤) 스크롤 | **Chat**은 `MessageScroller`를 쓴다 (`autoScroll`, 사람 말에 `scrollAnchor`, `MessageScrollerButton`) | 위 Chat 구성 그대로 | 지금 패널은 새 항목마다 무조건 맨 아래로 내린다(`claude-panel.tsx`의 `scrollIntoView`): 위로 올려 읽는 중에도 끌려 내려간다. 새 의존성이 들어오므로 따로 정한다 |
+
+덤으로: **Checkpoint**(턴 뒤 separator에 Restore 단추)는 우리 "Undo changes"와 같은 일을 다른 자리에서 한다. 우리는 shadcn Message 예시대로 사람 말의 꼬리에 두었다. 바꿀 이유는 없다.
