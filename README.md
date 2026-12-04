@@ -36,6 +36,7 @@ pnpm run server       # 서버만 띄운다. 출력된 주소를 브라우저로
 - `docs/review.md` — 검수 화면
 - `docs/resync.md` — 책을 다른 판(출판사의 최종 PDF)으로 옮기기
 - `docs/assistant.md` — 번역 조수(Claude): 원칙, 구조, SDK 설정, 순서
+- `docs/agent-messages.md` — Claude가 보내는 메시지 전부와, 조수 패널에서 무엇을 어떤 컴포넌트로 보여주나
 - `docs/architecture.md` — 방향과 근거
 - `docs/structure-review.md` — 지금 구조의 점검: As-Is, To-Be, 근거, 순서
 - `docs/testing.md` — 테스트 원칙: 개발 중엔 관련된 것만, PR 전에 전체
