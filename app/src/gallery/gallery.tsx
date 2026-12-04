@@ -3,18 +3,22 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 
 import type { Item } from "@shared/fold.ts"
-import { DECLINED, UNANSWERED, type Ask } from "@shared/live-protocol.ts"
+import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
+import type { End } from "@/components/agent/blocks"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { Reasoning } from "@/components/agent/reasoning"
 import { ToolCall } from "@/components/agent/tool-call"
+import { TurnEnd } from "@/components/agent/turn-end"
 import { UserMessage } from "@/components/agent/user-message"
 import { WriteApproval } from "@/components/agent/write-approval"
 import { useTheme } from "@/components/theme-provider"
+import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
+import { Message, MessageContent } from "@/components/ui/message"
 import { Trace } from "@/components/ui/trace"
-import { recordings } from "@/gallery/fixtures"
+import { recordings, type Recorded } from "@/gallery/fixtures"
 
 /** As wide as the panel opens (App.tsx's CLAUDE_WIDTH), with its type size. */
 function Panel({ title, children }: { title: string; children: ReactNode }) {
@@ -38,6 +42,20 @@ const ASKED: { label: string; ask: Ask }[] = [
   { label: "A term's forms changed", ask: { toolUseId: "a6", tool: "set_glossary_term", preview: { kind: "term", term: "Mara", before: { translation: "마라", aliases: "", kind: "other" }, after: { translation: "마라", aliases: "메라", kind: "person" } } } },
 ]
 
+/** How a turn can end, by what is said under Claude's message. */
+const ENDED: { label: string; end: End }[] = [
+  { label: "Checked", end: { ms: 4622, verdict: { checked: [3], rounds: [[]] }, stopped: false, error: null } },
+  { label: "Checked after being sent back twice", end: { ms: 18_486, verdict: { checked: [3, 4, 5, 6], rounds: [[{ segmentId: 3, kind: "term", term: "Mara", forms: ["마라"] }], [{ segmentId: 4, kind: "term", term: "inspector", forms: ["검사관"] }], []] }, stopped: false, error: null } },
+  { label: "Something left wrong", end: { ms: 12_684, verdict: { checked: [3, 4], rounds: [[{ segmentId: 3, kind: "term", term: "Mara", forms: ["마라"] }, { segmentId: 4, kind: "note", noteId: 2, noteKind: "author", quote: "저울" }]] }, stopped: false, error: null } },
+  { label: "Not checked", end: { ms: 64_000, verdict: { checked: [3], rounds: [], error: "the turn ended before it could be checked" }, stopped: false, error: null } },
+  { label: "Nothing written", end: { ms: 4802, verdict: null, stopped: false, error: null } },
+  { label: "Stopped", end: { ms: 5924, verdict: null, stopped: true, error: null } },
+  { label: "Not signed in (before Claude said anything)", end: { ms: 55, verdict: null, stopped: false, error: "authentication_failed" } },
+  { label: "Usage limit", end: { ms: 1200, verdict: null, stopped: false, error: "rate_limit" } },
+  { label: "An error with no words of its own", end: { ms: 800, verdict: null, stopped: false, error: "api_error" } },
+  { label: "From before times were kept", end: { ms: null, verdict: { checked: [3], rounds: [[]] }, stopped: false, error: null } },
+]
+
 /** Each piece in every state it has, made by hand where the recordings do not have it. */
 function Pieces() {
   return (
@@ -45,6 +63,7 @@ function Pieces() {
       <Panel title="UserMessage">
         <UserMessage text="이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘." />
         <UserMessage text="짧은 말" />
+        <UserMessage text="다섯 번째 단락을 옮겨 줘." onUndo={() => {}} />
       </Panel>
       <Panel title="AssistantText">
         <AssistantText text={"마라는 아무도 시키지 않았는데 어느 겨울부터 장부에 들어오고 나가는 것을 적기 시작했고, 어느새 그 일은 그녀의 몫이 되었다.\n\n두 번째 문단입니다."} />
@@ -73,6 +92,20 @@ function Pieces() {
           <ToolCall tool={tool("set_note", "done", { noteId: 2, body: "…", expectBody: null })} />
         </Trace>
       </Panel>
+      {ENDED.map(({ label, end }) => (
+        <Panel key={label} title={`TurnEnd: ${label}`}>
+          <Message>
+            <MessageContent className="gap-3">
+              {!end.error && (
+                <Bubble variant="ghost">
+                  <BubbleContent lang="ko">답한 글입니다.</BubbleContent>
+                </Bubble>
+              )}
+              <TurnEnd end={end} />
+            </MessageContent>
+          </Message>
+        </Panel>
+      ))}
       {ASKED.map(({ label, ask }) => (
         <Panel key={ask.toolUseId} title={`WriteApproval: ${label}`}>
           <WriteApproval ask={ask} onAnswer={() => {}} />
@@ -82,7 +115,12 @@ function Pieces() {
   )
 }
 
-/** The recorded conversations: where each ended, and the moments on the way. */
+/** The writes in a recording that were made: as if they stand in the book, or were all taken back. */
+const writes = (recorded: Recorded) => recorded.end.items.flatMap((item) => (item.type === "tool" && WRITE_TOOLS.includes(item.name) && item.status === "done" ? [item.id] : []))
+const NONE = new Set<string>()
+
+/** The recorded conversations: where each ended — its writes standing, and taken back — and the moments on the way.
+ *  (A recording has no verdict: the server gives it, not Claude Code.) */
 function Recordings() {
   return (
     <div className="flex flex-col gap-10">
@@ -91,8 +129,13 @@ function Recordings() {
           <h3 className="font-medium">{recorded.name}</h3>
           <div className="flex gap-6 overflow-x-auto pb-2">
             <Panel title="Ended">
-              <ConversationView conversation={recorded.end} working={false} />
+              <ConversationView conversation={recorded.end} working={false} changes={{ standing: new Set(writes(recorded)), undone: NONE }} onUndo={() => {}} />
             </Panel>
+            {writes(recorded).length > 0 && (
+              <Panel title="Ended, its writes taken back">
+                <ConversationView conversation={recorded.end} working={false} changes={{ standing: NONE, undone: new Set(writes(recorded)) }} onUndo={() => {}} />
+              </Panel>
+            )}
             {recorded.moments.map((moment) => (
               <Panel key={moment.label} title={moment.label}>
                 <ConversationView conversation={moment.state} working asks={moment.asks} />

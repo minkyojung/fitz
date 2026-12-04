@@ -7,6 +7,7 @@ import type { Item } from "@shared/fold.ts"
 import { WRITE_TOOLS, type Ask } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
+import { errorSaid } from "@/components/agent/turn-end"
 import { askLabel, WriteShown } from "@/components/agent/write-preview"
 import { TurnVerdict } from "@/components/turn-verdict"
 import { Button } from "@/components/ui/button"
@@ -24,19 +25,6 @@ const toolLabel = (name: string) => name.replace(/^mcp__fitz__/, "")
 const NO_CHANGES: AgentChange[] = []
 /** Claude Code's errors of a sign-in: the panel asks after it again. */
 const SIGN_IN_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed"])
-/** What a turn that ended on Claude Code's own error says (its codes as the SDK names them), in the translator's terms:
- *  what happened, and what to do. One not named here says its code. */
-const ERRORS: Record<string, string> = {
-  authentication_failed: "Claude is not signed in: nothing was sent to it.",
-  oauth_org_not_allowed: "Claude's account may not be used here: sign in with another.",
-  billing_error: "Claude's account has a billing problem: see claude.ai.",
-  account_on_hold: "Claude's account is on hold: see claude.ai.",
-  verification_required: "Claude's account needs verifying: see claude.ai.",
-  rate_limit: "Claude's usage limit is reached: try again later.",
-  overloaded: "Claude is overloaded just now: try again in a moment.",
-  server_error: "Claude had a problem on its side: try again.",
-  max_output_tokens: "Claude's answer was too long and was cut short.",
-}
 
 /** A write Claude asks to make: what it would do, and the translator's answer. */
 function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (decision: "allow" | "always" | "deny") => void }) {
@@ -73,7 +61,7 @@ function ConversationItem({ item, undone }: { item: Item; /** A write whose chan
       return item.reason === "stopped" ? (
         <div data-item="turn" className="text-xs text-muted-foreground">Stopped</div>
       ) : item.isError ? (
-        <div data-item="turn" role="alert" className="text-xs text-destructive">{ERRORS[item.reason] ?? `The turn ended with an error (${item.reason})`}</div>
+        <div data-item="turn" role="alert" className="text-xs text-destructive">{errorSaid(item.reason)}</div>
       ) : null
   }
 }

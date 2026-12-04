@@ -2,32 +2,37 @@ import type { Conversation } from "@shared/fold.ts"
 import type { Ask } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
-import { blocksOf } from "@/components/agent/blocks"
+import { blocksOf, type Changes } from "@/components/agent/blocks"
 import { Reasoning } from "@/components/agent/reasoning"
 import { ToolCall } from "@/components/agent/tool-call"
+import { TurnEnd } from "@/components/agent/turn-end"
 import { UserMessage } from "@/components/agent/user-message"
 import { WriteApproval, type Decision } from "@/components/agent/write-approval"
 import { Message, MessageContent } from "@/components/ui/message"
 import { Trace } from "@/components/ui/trace"
 
 /** What was said in a conversation with Claude, what Claude is doing now, and the writes it waits to be let make.
- *  `undone`: the tool calls whose writes were taken back. */
+ *  `changes`: Claude's writes as the book has them now — what Undo takes back, and which are struck out. */
 export function ConversationView({
   conversation,
   working,
   asks = [],
+  changes,
   onAnswer,
-  undone = new Set(),
+  onUndo,
 }: {
   conversation: Pick<Conversation, "items" | "live">
   working: boolean
   asks?: readonly Ask[]
+  changes?: Changes
   onAnswer?: (toolUseId: string, decision: Decision) => void
-  undone?: ReadonlySet<string>
+  /** Take back these writes of Claude's: a turn's and every later one's. */
+  onUndo?: (toolUseIds: string[]) => void
 }) {
-  return blocksOf(conversation.items, conversation.live, working, asks).map((block) =>
+  const undone = changes?.undone ?? new Set<string>()
+  return blocksOf({ items: conversation.items, live: conversation.live, working, asks, changes }).map((block) =>
     block.type === "user" ? (
-      <UserMessage key={block.key} text={block.text} />
+      <UserMessage key={block.key} text={block.text} onUndo={onUndo && block.undo.length ? () => onUndo(block.undo) : undefined} />
     ) : (
       <Message key={block.key}>
         <MessageContent className="gap-3">
@@ -43,6 +48,7 @@ export function ConversationView({
               </Trace>
             ),
           )}
+          {block.end && <TurnEnd end={block.end} />}
         </MessageContent>
       </Message>
     ),

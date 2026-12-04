@@ -1,5 +1,6 @@
 // How a conversation with Claude is laid out on the page, worked out apart from drawing it so that it can be tested
 // alone (blocks.test.ts). Types only from elsewhere: Node runs the test without the page's import aliases.
+import type { Checks } from "@shared/checks.ts"
 import type { Conversation, Item } from "@shared/fold.ts"
 import type { Ask } from "@shared/live-protocol.ts"
 
@@ -10,21 +11,52 @@ export type Run =
   | { type: "text"; key: string; text: string; live: boolean }
   | { type: "activity"; key: string; steps: Step[]; /** Thinking still being written: "" before any of it has come. */ thinking: string | null }
   | { type: "approval"; key: string; ask: Ask }
-export type Block = { type: "user"; key: string; text: string } | { type: "claude"; key: string; runs: Run[] }
+/** How one of Claude's messages ended: what is said under it. */
+export interface End {
+  /** How long the turn took, when it is known. */
+  ms: number | null
+  /** The app's verdict on what Claude wrote in it; none once all it wrote was taken back. */
+  verdict: Checks | null
+  /** The translator stopped it. */
+  stopped: boolean
+  /** It ended on Claude Code's own error: its code ("authentication_failed"…). */
+  error: string | null
+}
+export type Block =
+  | { type: "user"; key: string; text: string; /** What "Undo from here" takes back: Claude's writes that stand, from here on. */ undo: string[] }
+  | { type: "claude"; key: string; runs: Run[]; end: End | null }
+
+/** Claude's writes in the conversation as the book has them now (`agentChanges`): standing, or taken back. */
+export interface Changes {
+  standing: ReadonlySet<string>
+  undone: ReadonlySet<string>
+}
+const NO_CHANGES: Changes = { standing: new Set(), undone: new Set() }
 
 /** The conversation as it is drawn: each thing the translator said, and between them Claude's message, its words and
- *  its runs of thinking and tools as shadcn's trace pattern groups them. A tool waiting for the translator's answer is
- *  its question, in its place (`asks`). What is being written goes at the end, and so does Claude's thinking before
- *  anything of it has come. A turn's end ends a message. */
-export function blocksOf(items: Item[], live: Conversation["live"], working: boolean, asks: readonly Ask[] = []): Block[] {
+ *  its runs of thinking and tools as shadcn's trace pattern groups them, with how it ended under it. A tool waiting for
+ *  the translator's answer is its question, in its place. What is being written goes at the end, and so does Claude's
+ *  thinking before anything of it has come. */
+export function blocksOf({
+  items,
+  live = null,
+  working = false,
+  asks = [],
+  changes = NO_CHANGES,
+}: {
+  items: Item[]
+  live?: Conversation["live"]
+  working?: boolean
+  asks?: readonly Ask[]
+  changes?: Changes
+}): Block[] {
   const blocks: Block[] = []
   const asked = new Map(asks.map((ask) => [ask.toolUseId, ask]))
+  // Claude's message being added to: a turn's end closes it, and what comes after begins another
+  let open: Extract<Block, { type: "claude" }> | null = null
   const claude = (key: string) => {
-    const last = blocks.at(-1)
-    if (last?.type === "claude") return last.runs
-    const runs: Run[] = []
-    blocks.push({ type: "claude", key, runs })
-    return runs
+    if (!open) blocks.push((open = { type: "claude", key, runs: [], end: null }))
+    return open.runs
   }
   const activity = (key: string, runs: Run[]) => {
     const last = runs.at(-1)
@@ -33,13 +65,24 @@ export function blocksOf(items: Item[], live: Conversation["live"], working: boo
     runs.push(run)
     return run
   }
+  // the tool calls of the turn under way, for its verdict
+  let tools: string[] = []
   items.forEach((item, i) => {
     const key = String(i)
-    if (item.type === "user") blocks.push({ type: "user", key, text: item.text })
-    else if (item.type === "turn") blocks.push({ type: "claude", key, runs: [] })
-    else if (item.type === "text") {
+    if (item.type === "user") {
+      open = null
+      blocks.push({ type: "user", key, text: item.text, undo: working ? [] : undoFrom(items, i, changes.standing) })
+    } else if (item.type === "turn") {
+      claude(key)
+      const allUndone = tools.some((id) => changes.undone.has(id)) && !tools.some((id) => changes.standing.has(id))
+      const stopped = item.reason === "stopped"
+      open!.end = { ms: item.ms, verdict: allUndone ? null : item.checks, stopped, error: !stopped && item.isError ? item.reason : null }
+      open = null
+      tools = []
+    } else if (item.type === "text") {
       if (item.text.trim()) claude(key).push({ type: "text", key, text: item.text, live: false })
     } else {
+      if (item.type === "tool") tools.push(item.id)
       const ask = item.type === "tool" ? asked.get(item.id) : undefined
       if (ask) {
         claude(key).push({ type: "approval", key, ask })
@@ -47,7 +90,6 @@ export function blocksOf(items: Item[], live: Conversation["live"], working: boo
       } else activity(key, claude(key)).steps.push(item)
     }
   })
-  // a turn's end leaves an empty message behind it: what comes next begins there
   const runs = claude("live")
   // a question whose tool call is not in the conversation (yet): asked all the same, at the end
   for (const ask of asked.values()) runs.push({ type: "approval", key: `ask-${ask.toolUseId}`, ask })
@@ -55,5 +97,14 @@ export function blocksOf(items: Item[], live: Conversation["live"], working: boo
   else if (live?.kind === "thinking") activity("live", runs).thinking = live.text
   // working, and nothing of it to show yet: not while a tool runs, nor while the translator is asked
   else if (working && !asks.length && !items.some((item) => item.type === "tool" && item.status === "running")) activity("live", runs).thinking = ""
-  return blocks.filter((block) => block.type === "user" || block.runs.length)
+  // a message with nothing in it is not drawn — unless how it ended has something to say (a turn that failed at once)
+  return blocks.filter((block) => block.type === "user" || block.runs.length || block.end?.verdict || block.end?.stopped || block.end?.error)
+}
+
+/** Claude's writes that still stand from the thing said at `at` on, if the turn it began wrote one of them: "Undo from
+ *  here" takes back that turn's and every later one's. */
+function undoFrom(items: Item[], at: number, standing: ReadonlySet<string>): string[] {
+  const next = items.findIndex((item, i) => i > at && item.type === "user")
+  const standingIn = (from: number, to?: number) => items.slice(from, to).flatMap((item) => (item.type === "tool" && standing.has(item.id) ? [item.id] : []))
+  return standingIn(at, next === -1 ? undefined : next).length ? standingIn(at) : []
 }

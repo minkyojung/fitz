@@ -1,8 +1,9 @@
 // How the assistant panel lays out a conversation: which things go in one of Claude's messages, which go in one trace,
-// and where a write waiting for the translator's answer is asked.
+// where a write waiting for the translator's answer is asked, what is said under each message, and what Undo takes.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
+import type { Checks } from "@shared/checks.ts"
 import type { Item } from "@shared/fold.ts"
 import type { Ask } from "@shared/live-protocol.ts"
 
@@ -12,8 +13,11 @@ const user = (text: string): Item => ({ type: "user", uuid: text, text })
 const said = (text: string): Item => ({ type: "text", text })
 const thought = (text: string): Item => ({ type: "thinking", text })
 const tool = (id: string, status: "running" | "done" | "error" = "done"): Item => ({ type: "tool", id, name: "mcp__fitz__read", input: {}, status, result: null })
-const turn: Item = { type: "turn", userUuid: null, reason: "completed", isError: false, ms: 1000, cost: null, checks: null }
+const ended = (more: Partial<Extract<Item, { type: "turn" }>> = {}): Item => ({ type: "turn", userUuid: null, reason: "completed", isError: false, ms: 1000, cost: null, checks: null, ...more })
+const turn = ended()
+const passed: Checks = { checked: [3], rounds: [[]] }
 const ask = (toolUseId: string): Ask => ({ toolUseId, tool: "set_translation", preview: { kind: "translation", segmentId: 5, before: "", after: "번역", status: "untranslated", demoted: false } })
+const changes = (standing: string[], undone: string[] = []) => ({ standing: new Set(standing), undone: new Set(undone) })
 
 /** A layout in brief: u:what was said, then each message's runs — t:words, a[...]:a trace of t(hinking) and tool ids
  *  (… for thinking still being written), ?id: a write asked about. */
@@ -31,54 +35,113 @@ const brief = (blocks: Block[]) =>
           )
           .join(" "),
   )
+const claudes = (blocks: Block[]) => blocks.flatMap((block) => (block.type === "claude" ? [block] : []))
+const users = (blocks: Block[]) => blocks.flatMap((block) => (block.type === "user" ? [block] : []))
 
-describe("blocksOf", () => {
+describe("blocksOf: what goes where", () => {
   test("each thing said, then Claude's message: thinking and tools in one trace, words apart", () => {
     const items = [user("q1"), thought("x"), tool("r1"), tool("r2"), said("answer"), turn, user("q2"), said("again"), turn]
-    assert.deepEqual(brief(blocksOf(items, null, false)), ["u:q1", "a[t,r1,r2] t:answer", "u:q2", "t:again"])
+    assert.deepEqual(brief(blocksOf({ items })), ["u:q1", "a[t,r1,r2] t:answer", "u:q2", "t:again"])
   })
 
   test("words between tools end one trace and begin another", () => {
     const items = [user("q"), thought("x"), tool("r1"), said("reading on"), tool("r2"), thought("y"), said("done"), turn]
-    assert.deepEqual(brief(blocksOf(items, null, false)), ["u:q", "a[t,r1] t:reading on a[r2,t] t:done"])
+    assert.deepEqual(brief(blocksOf({ items })), ["u:q", "a[t,r1] t:reading on a[r2,t] t:done"])
   })
 
-  test("empty words are not drawn, and a message with nothing in it is not either", () => {
-    assert.deepEqual(brief(blocksOf([user("q"), said("  \n"), turn], null, false)), ["u:q"])
+  test("empty words are not drawn, and a message with nothing in it or to say under it is not either", () => {
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), said("  \n"), turn] })), ["u:q"])
   })
 
   test("a turn's end ends Claude's message: what it says after begins another", () => {
     // a stop hook sending Claude back: the same question, a second turn
-    assert.deepEqual(brief(blocksOf([user("q"), said("first"), turn, said("second"), turn], null, false)), ["u:q", "t:first", "t:second"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), said("first"), turn, said("second"), turn] })), ["u:q", "t:first", "t:second"])
   })
 
   test("a write waiting for an answer is asked in its tool's place, and ends the trace", () => {
     const items = [user("q"), thought("x"), tool("r1"), tool("w1", "running")]
-    assert.deepEqual(brief(blocksOf(items, null, true, [ask("w1")])), ["u:q", "a[t,r1] ?w1"])
+    assert.deepEqual(brief(blocksOf({ items, working: true, asks: [ask("w1")] })), ["u:q", "a[t,r1] ?w1"])
   })
 
   test("once answered, the write is a tool in the trace again", () => {
-    const items = [user("q"), thought("x"), tool("r1"), tool("w1")]
-    assert.deepEqual(brief(blocksOf(items, null, false, [])), ["u:q", "a[t,r1,w1]"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), thought("x"), tool("r1"), tool("w1")] })), ["u:q", "a[t,r1,w1]"])
   })
 
   test("a question whose tool call has not come is asked at the end", () => {
-    assert.deepEqual(brief(blocksOf([user("q"), tool("r1")], null, true, [ask("w9")])), ["u:q", "a[r1] ?w9"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], working: true, asks: [ask("w9")] })), ["u:q", "a[r1] ?w9"])
   })
 
   test("what is being written goes at the end: words apart, thinking in the trace it follows", () => {
-    assert.deepEqual(brief(blocksOf([user("q"), tool("r1")], { kind: "text", text: "so far" }, true)), ["u:q", "a[r1] t:so far…"])
-    assert.deepEqual(brief(blocksOf([user("q"), tool("r1")], { kind: "thinking", text: "hm" }, true)), ["u:q", "a[r1,…]"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], live: { kind: "text", text: "so far" }, working: true })), ["u:q", "a[r1] t:so far…"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], live: { kind: "thinking", text: "hm" }, working: true })), ["u:q", "a[r1,…]"])
   })
 
   test("working with nothing to show yet is thinking, but not while a tool runs or the translator is asked", () => {
-    assert.deepEqual(brief(blocksOf([user("q")], null, true)), ["u:q", "a[…]"])
-    assert.deepEqual(brief(blocksOf([user("q"), tool("r1", "running")], null, true)), ["u:q", "a[r1]"])
-    assert.deepEqual(brief(blocksOf([user("q"), tool("w1", "running")], null, true, [ask("w1")])), ["u:q", "?w1"])
-    assert.deepEqual(brief(blocksOf([user("q"), said("a"), turn], null, false)), ["u:q", "t:a"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q")], working: true })), ["u:q", "a[…]"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1", "running")], working: true })), ["u:q", "a[r1]"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("w1", "running")], working: true, asks: [ask("w1")] })), ["u:q", "?w1"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), said("a"), turn] })), ["u:q", "t:a"])
   })
 
   test("after a turn's end, what comes now is a message of its own", () => {
-    assert.deepEqual(brief(blocksOf([user("q"), said("a"), turn, user("q2")], null, true)), ["u:q", "t:a", "u:q2", "a[…]"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), said("a"), turn, user("q2")], working: true })), ["u:q", "t:a", "u:q2", "a[…]"])
+  })
+})
+
+describe("blocksOf: what is said under Claude's message", () => {
+  test("a turn's end goes under the message it ends: how long it took, and the app's verdict", () => {
+    const [message] = claudes(blocksOf({ items: [user("q"), said("a"), ended({ ms: 4622, checks: passed })] }))
+    assert.deepEqual(message!.end, { ms: 4622, verdict: passed, stopped: false, error: null })
+  })
+
+  test("a message still being written has no end yet; one from before the app kept times has none to say", () => {
+    assert.equal(claudes(blocksOf({ items: [user("q"), said("a")], working: true }))[0]!.end, null)
+    assert.equal(claudes(blocksOf({ items: [user("q"), said("a"), ended({ ms: null })] }))[0]!.end!.ms, null)
+  })
+
+  test("a stopped turn says so, and is no error", () => {
+    const [message] = claudes(blocksOf({ items: [user("q"), said("a"), ended({ reason: "stopped", isError: false })] }))
+    assert.deepEqual(message!.end, { ms: 1000, verdict: null, stopped: true, error: null })
+  })
+
+  test("a turn that failed before Claude said anything is still drawn, for its error", () => {
+    // as nologin.jsonl ends: Claude Code's own words in Claude's place are not an item; the turn names the error
+    const blocks = blocksOf({ items: [user("q"), ended({ reason: "authentication_failed", isError: true, ms: 55 })] })
+    assert.deepEqual(brief(blocks), ["u:q", ""])
+    assert.equal(claudes(blocks)[0]!.end!.error, "authentication_failed")
+  })
+
+  test("the verdict goes once all the turn wrote was taken back, and stays while any of it stands", () => {
+    const items = [user("q"), tool("w1"), tool("w2"), said("done"), ended({ checks: passed })]
+    assert.equal(claudes(blocksOf({ items, changes: changes([], ["w1", "w2"]) }))[0]!.end!.verdict, null)
+    assert.equal(claudes(blocksOf({ items, changes: changes(["w2"], ["w1"]) }))[0]!.end!.verdict, passed)
+    // a turn from before this app: no changes known, and its verdict kept
+    assert.equal(claudes(blocksOf({ items }))[0]!.end!.verdict, passed)
+  })
+
+  test("each turn's verdict is judged by that turn's writes alone", () => {
+    const items = [user("q1"), tool("w1"), ended({ checks: passed }), user("q2"), tool("w2"), ended({ checks: passed })]
+    assert.deepEqual(
+      claudes(blocksOf({ items, changes: changes(["w2"], ["w1"]) })).map((message) => message.end!.verdict),
+      [null, passed],
+    )
+  })
+})
+
+describe("blocksOf: what Undo from here takes back", () => {
+  const items = [user("q1"), tool("r1"), tool("w1"), ended(), user("q2"), tool("w2"), ended(), user("q3"), said("no writes"), ended(), user("q4"), tool("w3"), ended()]
+
+  test("from a turn that wrote what still stands: that turn's writes and every later one's", () => {
+    const undo = users(blocksOf({ items, changes: changes(["w1", "w2", "w3"]) })).map((block) => block.undo)
+    assert.deepEqual(undo, [["w1", "w2", "w3"], ["w2", "w3"], [], ["w3"]])
+  })
+
+  test("what was taken back already is not taken again, and a turn left with nothing standing has no Undo", () => {
+    const undo = users(blocksOf({ items, changes: changes(["w1", "w3"], ["w2"]) })).map((block) => block.undo)
+    assert.deepEqual(undo, [["w1", "w3"], [], [], ["w3"]])
+  })
+
+  test("nothing is offered while Claude works", () => {
+    assert.ok(users(blocksOf({ items, working: true, changes: changes(["w1", "w2", "w3"]) })).every((block) => block.undo.length === 0))
   })
 })
