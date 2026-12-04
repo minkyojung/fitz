@@ -78,23 +78,32 @@ Claude에게 fitz 도구만 주고 `~/.claude` 설정·플러그인·하위 에�
 
 shadcn 쪽 AI Elements 목록(21종): Chain of Thought, Chat, Checkpoint, Confirmation, Context, File Tree, Inline Citation, Message, Model Selector, Plan, Prompt Input, Queue, Reasoning, Sources, Stack Trace, Subagent, Suggestion, Task, Terminal, Test Results, Tool. 그 밖에 Shimmer는 CSS 유틸리티다(`/docs/utils/shimmer`).
 
-| 화면에 그릴 것 (fold) | 컴포넌트 | 옮기는 방법 | 설치 |
+**패턴이지 컴포넌트가 아니다(설치해서 확인, 2026-12-04).** shadcn의 AI Elements 페이지에 있는 Tool, Reasoning, Confirmation 등은 설치되는 파일이 아니다. 기본 부품을 조합하는 예시 코드다. 설치되는 부품은 다음과 같다(shadcn 4.23.1, `app/src/components/ui/`):
+
+| 부품 | 파일 | 무엇 |
+|---|---|---|
+| Message | `message.tsx` | 한 사람의 말 한 덩어리: `Message`(`align` start/end), `MessageContent`, `MessageHeader`, `MessageFooter`, `MessageAvatar`, `MessageGroup` |
+| Bubble | `bubble.tsx` | 말풍선: `Bubble`(`variant` default/secondary/muted/tinted/outline/ghost/destructive, `align`), `BubbleContent` |
+| Trace | `trace.tsx` | 진행 기록 한 줄과 펼치는 상세: `TraceLine`(`status` running/error/pending; running이면 제목이 반짝임), `TraceIcon`, `TraceTitle`, `TraceDescription`, `TraceCollapsible`, `TraceCollapsibleTrigger`, `TraceCollapsibleContent` |
+| CodeBlock | `code-block.tsx` | 코드·JSON 상자: `CodeBlock`, `CodeBlockHeader`, `CodeBlockTitle`, `CodeBlockCopyButton`, `CodeBlockContent`(`wrap`, `lineNumbers`). 색칠은 `src/lib/highlighter.tsx`(shiki, 쓰는 언어만 처음 쓸 때 불러옴) |
+| Item | `item.tsx` | 이미 있던 부품. 승인 요청 상자에 쓴다 |
+
+그래서 구조는 이렇다. `components/ui/`의 부품은 shadcn이 쓴 그대로 두고 고치지 않는다(다시 설치하면 덮인다). 조수 패널의 조각은 `components/agent/`에 우리가 조합해 만든다. fold의 항목을 받아 부품으로 그리는 일은 이 조각들이 한다.
+
+| 화면에 그릴 것 (fold) | 조각 (`components/agent/`) | 쓰는 부품 | 옮기는 방법 |
 |---|---|---|---|
-| `user` | Message (`align="end"`, Bubble) | 문자열 그대로 | `message bubble tooltip` |
-| `text` | Message | 문자열 그대로. 마크다운 렌더는 하지 않는다(로드맵 H에서 따로) | 위와 같음 |
-| `thinking` | Reasoning | `text`, `running`(쓰는 중이면 true) | `trace` |
-| `tool` | Tool | 상태를 옮긴다: running → `input-available`, done → `output-available`, error → `output-error`. `input`, `result`는 그대로 | `trace code-block` |
-| `live` (쓰는 중인 글) | kind가 thinking이면 Reasoning(running), text면 Message | 문자열 그대로 | — |
-| `status: running`, 글이 아직 없을 때 | Shimmer ("생각 중…") | — | `shadcn` 패키지 + CSS 한 줄 |
-| `turn` | 맞는 것 없음. 지금의 `TurnVerdict` 유지 | — | — |
-| 쓰기 승인(`Ask`, 서버가 보냄) | Confirmation | 승인·거절·항상 버튼을 지금의 응답에 연결 | `item button` |
-| (새로) 턴의 토큰 사용량 | Context | `used`, `limit`, `percent`. `limit`은 모델별로 우리가 정한다 | `hover-card progress` |
-| 입력창 | Prompt Input | 지금의 Textarea를 바꾼다. 파일 첨부는 쓰지 않는다(PDF·이미지는 Claude에게 보내지 않는다) | `input-group attachment dropdown-menu` |
-| 대화 전체 틀 | Chat (구 Conversation) | 맨 아래로 자동 스크롤 | 확인 필요 |
+| `user` | 사용자 말 | Message(`align="end"`) + Bubble | 문자열 그대로 |
+| `text` | Claude의 답 | Message + Bubble(`ghost`) | 문자열 그대로. 마크다운 렌더는 하지 않는다(로드맵 H에서 따로) |
+| `thinking` | 생각 | Trace: 한 줄("생각함")을 펼치면 본문 | 쓰는 중이면 `status="running"` |
+| `tool` | 도구 호출 | Trace: 한 줄(도구 이름)을 펼치면 입력·결과를 CodeBlock(JSON)으로 | running → `running`, error → `error`, done → 없음 |
+| `live` (쓰는 중인 글) | kind에 따라 생각 또는 답 | 위와 같음 | 문자열 그대로 |
+| `status: running`, 글이 아직 없을 때 | 기다림 표시 | TraceLine(`running`)의 반짝임(`shimmer`, 이미 `index.css`에 있음) | — |
+| `turn` | 턴 끝 | 지금의 `TurnVerdict` 유지 | — |
+| 쓰기 승인(`Ask`, 서버가 보냄) | 승인 요청 | Item + Button | 승인·거절·항상 버튼을 지금의 응답에 연결 |
+| (새로) 턴의 토큰 사용량 | 사용량 | HoverCard + Progress (미설치) | `used`, `limit`, `percent`. `limit`은 모델별로 우리가 정한다 |
+| 입력창 | 입력창 | 지금의 Textarea 유지 | 파일 첨부는 쓰지 않는다(PDF·이미지는 Claude에게 보내지 않는다) |
 
-한 턴의 도구 여러 개를 한 줄로 묶고 싶으면 Chain of Thought("3단계로 찾아봄")를 쓸 수 있다. 처음에는 쓰지 않는다.
-
-이 표는 2026-12-04에 shadcn 문서 페이지를 읽고 정리했다. 페이지에 정식 props 표가 없어서 props는 예시 코드에서 뽑았다. 설치할 때 실제 코드를 보고 다시 확인한다.
+한 턴의 도구 여러 개를 한 줄로 묶고 싶으면 Chain of Thought 패턴("3단계로 찾아봄", Trace의 중첩)을 쓸 수 있다. 처음에는 쓰지 않는다.
 
 ## 6. 정리
 
