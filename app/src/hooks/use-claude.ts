@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 
 import { applyMessage, type Conversation } from "@shared/fold.ts"
-import type { Ask, ServerMessage } from "@shared/live-protocol.ts"
+import type { Ask, Place, ServerMessage } from "@shared/live-protocol.ts"
 
 import { live } from "@/lib/live"
 
@@ -82,10 +82,11 @@ export function useClaude(convId: string) {
     asks,
     error,
     working: pending || conversation?.status === "running",
-    send(text: string) {
+    /** Say something to Claude, with where in the book the translator is, if they are somewhere. */
+    send(text: string, place: Place | null) {
       setError(null)
       setPending(true)
-      live().send({ type: "send", convId, text })
+      live().send({ type: "send", convId, text, place })
     },
     stop() {
       live().send({ type: "stop", convId })

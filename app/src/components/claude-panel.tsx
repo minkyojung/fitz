@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { emptyConversation } from "@shared/fold.ts"
-import { WRITE_TOOLS } from "@shared/live-protocol.ts"
+import { WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
 import { ConversationView } from "@/components/agent/conversation-view"
@@ -61,9 +61,11 @@ function ConversationList({ current, onPick }: { current: string; onPick: (convI
 }
 
 /** Claude, beside the book: this window's conversation, a way to begin another, and the ones from before. */
-export function ClaudePanel({ changes }: {
+export function ClaudePanel({ changes, place }: {
   /** Counts the book's changes: a new number asks again which of Claude's writes stand. */
   changes: number
+  /** Where in the book the translator is now, said to Claude with what they send; null when nowhere. */
+  place: () => Place | null
 }) {
   const [convId, setConvId] = useState(windowConversation)
   return (
@@ -75,13 +77,13 @@ export function ClaudePanel({ changes }: {
           <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
         </Button>
       </div>
-      <Thread key={convId} convId={convId} changes={changes} />
+      <Thread key={convId} convId={convId} changes={changes} place={place} />
     </aside>
   )
 }
 
 /** One conversation: what was said, what Claude is doing, and a place to write. */
-function Thread({ convId, changes }: { convId: string; changes: number }) {
+function Thread({ convId, changes, place }: { convId: string; changes: number; place: () => Place | null }) {
   const { conversation, asks, error, working, send, stop, answer } = useClaude(convId)
   const items = conversation?.items ?? []
   // asked after as the panel opens, and again after each turn that ended for want of a sign-in
@@ -123,7 +125,7 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
   const submit = () => {
     const text = draft.trim()
     if (!text || signedOut) return
-    send(text)
+    send(text, place())
     setDraft("")
   }
 

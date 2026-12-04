@@ -1,15 +1,16 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
+import { PLACE_WORDS, type Place } from "@shared/live-protocol.ts"
 import { notesOf } from "@shared/note-marks.ts"
 import type { Chapter, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { LoadError } from "@/components/load-error"
 import { NoteActions } from "@/components/note-actions"
 import { SegmentRow } from "@/components/segment-row"
-import { SelectionBar } from "@/components/selection-bar"
+import { SelectionBar, type Chosen } from "@/components/selection-bar"
 import { TermPopover } from "@/components/term-form"
 import { TermTip, type TermHandles } from "@/components/term-mark"
 import { Button } from "@/components/ui/button"
@@ -18,8 +19,11 @@ import { request } from "@/data/api"
 import { useLoad } from "@/hooks/use-load"
 import { useSegmentEdits } from "@/hooks/use-segment-edits"
 
+/** Where the translator is in a chapter, as this view knows it: the paragraphs on screen are measured when asked. */
+export type ChapterPlace = Omit<Place, "onScreen">
+
 /** A chapter's paragraphs: the source on the left, its translation on the right, which a click opens for editing. */
-export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
+export function ChapterView({ chapter, glossary, changes, goTo, onChanged, onPlace }: {
   chapter: Chapter
   /** The book's terms, marked in the source. */
   glossary: GlossaryTerm[]
@@ -29,6 +33,9 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
   goTo: { segmentId: number } | null
   /** Called once this view has changed what the server holds. */
   onChanged: () => void
+  /** Told where the translator is: in the chapter, once it is shown; at a paragraph, when they begin editing it or
+   *  choose words in it — which stays so as the keys go elsewhere; and nowhere, once the chapter is gone. */
+  onPlace?: (place: ChapterPlace | null) => void
 }) {
   // the paragraphs and their notes, asked for together: one change, and both are as the book is
   const loaded = useLoad(chapter.id, async (signal) => {
@@ -36,7 +43,21 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
     return { segments, notes }
   }, changes)
   const segments: Segment[] = loaded.status === "ready" ? loaded.data.segments : []
-  const edits = useSegmentEdits({ side: "target", segments, setSegments: (s) => loaded.status === "ready" && loaded.set({ ...loaded.data, segments: s }), onChanged })
+  useEffect(() => {
+    onPlace?.({ chapterId: chapter.id, at: null })
+    return () => onPlace?.(null)
+  }, [chapter.id, onPlace])
+  const chose = useCallback(
+    ({ segmentId, side, words }: Chosen) => onPlace?.({ chapterId: chapter.id, at: { segmentId, side, words: words.slice(0, PLACE_WORDS) } }),
+    [chapter.id, onPlace],
+  )
+  const edits = useSegmentEdits({
+    side: "target",
+    segments,
+    setSegments: (s) => loaded.status === "ready" && loaded.set({ ...loaded.data, segments: s }),
+    onChanged,
+    onEditing: (segment) => onPlace?.({ chapterId: chapter.id, at: { segmentId: segment.id, side: "target", words: null } }),
+  })
   // where each note is in the translation as it is shown (a save on its way included), numbered across the chapter
   const notes = notesOf(segments.map((segment) => ({ id: segment.id, target: edits.sideOf(segment).shown })), loaded.status === "ready" ? loaded.data.notes : [])
 
@@ -74,6 +95,7 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged }: {
       ))}
       <SelectionBar
         root={rows}
+        onChoose={chose}
         offer={(chosen, bar) => {
           if (chosen.side === "source") return <AddToGlossary words={chosen.words} glossary={glossary} done={bar.done} onChanged={onChanged} />
           // in a translation: notes, at words within one block, counted in the version they were chosen in

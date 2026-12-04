@@ -63,8 +63,13 @@ export interface BarControl {
 
 /** One bar for all the paragraphs in `root`, over the words chosen in one of them once the choosing is done (the mouse
  *  let go): with what `offer` gives for them — nothing, and there is no bar. Pressing it keeps the words chosen; it goes
- *  with the choice (unless held), with Escape, with a press outside it, and when an action is done. */
-export function SelectionBar({ root, offer }: { root: RefObject<HTMLElement | null>; offer: (chosen: Chosen, bar: BarControl) => ReactNode }) {
+ *  with the choice (unless held), with Escape, with a press outside it, and when an action is done. `onChoose` hears of
+ *  each choice made, and not of its going: the words were chosen there, wherever the keys go next. */
+export function SelectionBar({ root, offer, onChoose }: {
+  root: RefObject<HTMLElement | null>
+  offer: (chosen: Chosen, bar: BarControl) => ReactNode
+  onChoose?: (chosen: Chosen) => void
+}) {
   const [chosen, setChosen] = useState<Chosen | null>(null)
   /** Something is being written in the bar: the choice is not looked at again until it is done. */
   const [held, setHeld] = useState(false)
@@ -88,6 +93,10 @@ export function SelectionBar({ root, offer }: { root: RefObject<HTMLElement | nu
       document.removeEventListener("selectionchange", gone)
     }
   }, [root, held])
+
+  useEffect(() => {
+    if (chosen) onChoose?.(chosen)
+  }, [chosen, onChoose])
 
   const close = () => {
     setHeld(false)

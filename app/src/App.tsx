@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
 
+import type { Place } from "@shared/live-protocol.ts"
 import type { Book, Page, Settings } from "@shared/protocol.ts"
 
 import { AppSidebar, type Stage } from "@/components/app-sidebar"
 import { Boundary } from "@/components/boundary"
-import { ChapterView } from "@/components/chapter-view"
+import { ChapterView, type ChapterPlace } from "@/components/chapter-view"
 import { ClaudePanel } from "@/components/claude-panel"
 import { GlossaryView } from "@/components/glossary-view"
 import { LoadError } from "@/components/load-error"
@@ -23,6 +24,7 @@ import { useBookUndo } from "@/hooks/use-book-undo"
 import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
+import { onScreen } from "@/lib/on-screen"
 
 const CLAUDE_OPEN = "fitz:claude-open"
 /** How wide Claude's panel is until it is dragged. */
@@ -76,6 +78,11 @@ export function App() {
   // where the chapter scrolls; the window itself never does
   const body = useRef<HTMLDivElement>(null)
   useScrollKeys(body)
+  // where the translator is, as the chapter tells it: said to Claude with each message (docs/assistant.md §13). Kept
+  // aside, not drawn: choosing words does not draw the window again
+  const place = useRef<ChapterPlace | null>(null)
+  const onPlace = useCallback((now: ChapterPlace | null) => { place.current = now }, [])
+  const placeNow = useCallback((): Place | null => place.current && { ...place.current, onScreen: onScreen(body.current) }, [])
   // the conversation with Claude, beside the book: open or not is the window's own, kept through a reload
   const [claudeOpen, setClaudeOpen] = useState(() => sessionStorage.getItem(CLAUDE_OPEN) === "1")
   const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
@@ -195,7 +202,7 @@ export function App() {
                 />
               ) : chapter ? (
                 <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                  <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} />
+                  <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} onPlace={onPlace} />
                 </div>
               ) : (
                 <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
@@ -208,7 +215,7 @@ export function App() {
               <ResizableHandle className="app-no-drag" />
               <ResizablePanel id="claude" panelRef={claude} defaultSize={`${claudeWidth}px`} minSize="320px" maxSize="50%" groupResizeBehavior="preserve-pixel-size">
                 <Boundary name="claude" what="Claude's panel could not be shown">
-                  <ClaudePanel changes={changes} />
+                  <ClaudePanel changes={changes} place={placeNow} />
                 </Boundary>
               </ResizablePanel>
             </>
