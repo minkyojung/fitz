@@ -14,7 +14,7 @@ test("declined, nothing is written and Claude says so; a turn stopped while it a
   await expect(ask).toHaveCount(0)
   await expect(panel.locator("[data-item=tool][data-status=error]")).toHaveCount(1)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
-  await expect(panel.getByRole("button", { name: "Undo from here" })).toHaveCount(0)
+  await expect(panel.getByRole("button", { name: "Undo changes" })).toHaveCount(0)
 
   // asked again, and stopped instead of answered
   await composer.fill("다시 넣어 줘.")

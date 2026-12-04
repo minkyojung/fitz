@@ -1,15 +1,13 @@
 import { Add01Icon, ArrowUp02Icon, Clock01Icon, StopIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Fragment, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
-import type { Item } from "@shared/fold.ts"
-import { WRITE_TOOLS, type Ask } from "@shared/live-protocol.ts"
+import { emptyConversation } from "@shared/fold.ts"
+import { WRITE_TOOLS } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
-import { errorSaid } from "@/components/agent/turn-end"
-import { askLabel, WriteShown } from "@/components/agent/write-preview"
-import { TurnVerdict } from "@/components/turn-verdict"
+import { ConversationView } from "@/components/agent/conversation-view"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
@@ -17,54 +15,10 @@ import { request } from "@/data/api"
 import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
-import { cn } from "@/lib/utils"
-
-/** What a tool is, in a word or two. Names come as Claude Code knows them: mcp__fitz__read. */
-const toolLabel = (name: string) => name.replace(/^mcp__fitz__/, "")
 
 const NO_CHANGES: AgentChange[] = []
 /** Claude Code's errors of a sign-in: the panel asks after it again. */
 const SIGN_IN_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed"])
-
-/** A write Claude asks to make: what it would do, and the translator's answer. */
-function AskCard({ ask, onAnswer }: { ask: Ask; onAnswer: (decision: "allow" | "always" | "deny") => void }) {
-  return (
-    <div data-ask role="group" aria-label={askLabel(ask.preview)} className="flex flex-col gap-2 rounded-2xl border p-3">
-      <WriteShown tool={ask.tool} preview={ask.preview} />
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => onAnswer("allow")}>Allow</Button>
-        <Button size="sm" variant="outline" onClick={() => onAnswer("always")}>Always allow</Button>
-        <Button size="sm" variant="ghost" onClick={() => onAnswer("deny")}>Deny</Button>
-      </div>
-    </div>
-  )
-}
-
-function ConversationItem({ item, undone }: { item: Item; /** A write whose change was taken back. */ undone: boolean }) {
-  switch (item.type) {
-    case "user":
-      return <div data-item="user" className="ml-8 self-end rounded-2xl bg-muted px-3 py-2 whitespace-pre-wrap">{item.text}</div>
-    case "text":
-      return <div data-item="text" lang="ko" className="leading-relaxed break-keep whitespace-pre-wrap">{item.text}</div>
-    case "thinking":
-      return item.text ? <div data-item="thinking" className="line-clamp-2 text-xs text-muted-foreground italic">{item.text}</div> : null
-    case "tool":
-      return (
-        <div data-item="tool" data-status={item.status} data-undone={undone || undefined} className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className={cn("size-1.5 rounded-full", item.status === "running" ? "animate-pulse bg-primary" : item.status === "error" ? "bg-destructive" : "bg-border")} />
-          <span className={cn(undone && "line-through")}>{toolLabel(item.name)}</span>
-          {undone && <span>undone</span>}
-        </div>
-      )
-    case "turn":
-      // a turn that simply ended says nothing; one that was stopped, or failed, says so
-      return item.reason === "stopped" ? (
-        <div data-item="turn" className="text-xs text-muted-foreground">Stopped</div>
-      ) : item.isError ? (
-        <div data-item="turn" role="alert" className="text-xs text-destructive">{errorSaid(item.reason)}</div>
-      ) : null
-  }
-}
 
 /** When a conversation was last used, as the list says it: the server's time is UTC. */
 const usedOn = (usedAt: string) => new Date(`${usedAt.replace(" ", "T")}Z`).toLocaleDateString(undefined, { month: "short", day: "numeric" })
@@ -137,32 +91,19 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
   const [draft, setDraft] = useState("")
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
-  const liveText = conversation?.live?.kind === "text" ? conversation.live.text : null
 
   // Claude's writes in this conversation, and which of their changes still stand in the book
   const wrote = items.flatMap((item) => (item.type === "tool" && WRITE_TOOLS.includes(item.name) && item.status === "done" ? [item.id] : []))
   const loaded = useLoad(wrote.join(" "), (signal) => (wrote.length ? request("agentChanges", { toolUseIds: wrote }, signal) : Promise.resolve(NO_CHANGES)), changes)
   const made = loaded.status === "ready" ? loaded.data : NO_CHANGES
-  const undone = new Set(made.filter((change) => change.undone).map((change) => change.toolUseId))
-  const standing = new Set(made.filter((change) => !change.undone).map((change) => change.toolUseId))
-  /** The writes still standing from the item at `from` on: what "Undo from here" takes back. */
-  const standingFrom = (from: number) => items.slice(from).flatMap((item) => (item.type === "tool" && standing.has(item.id) ? [item.id] : []))
-  /** Whether the turn that begins at `at` wrote something that still stands. */
-  const turnWrote = (at: number) => {
-    const next = items.findIndex((item, i) => i > at && item.type === "user")
-    return items.slice(at, next === -1 ? undefined : next).some((item) => item.type === "tool" && standing.has(item.id))
+  const writes = {
+    standing: new Set(made.filter((change) => !change.undone).map((change) => change.toolUseId)),
+    undone: new Set(made.filter((change) => change.undone).map((change) => change.toolUseId)),
   }
-  /** Whether the turn that ends at `at` wrote, and all it wrote was taken back: its verdict is on what is in the book no
-   *  more. (A turn from before this app has no changes known here, and keeps its verdict.) */
-  const turnUndone = (at: number) => {
-    const begun = items.findLastIndex((item, i) => i < at && item.type === "turn")
-    const writes = items.slice(begun + 1, at).flatMap((item) => (item.type === "tool" ? [item.id] : []))
-    return writes.some((id) => undone.has(id)) && !writes.some((id) => standing.has(id))
-  }
-  const undoFrom = async (from: number) => {
+  /** Take back these writes of Claude's: the server says the book changed, and everything on screen is asked for again. */
+  const undo = async (toolUseIds: string[]) => {
     try {
-      // the server says the book changed, and everything on screen is asked for again
-      await request("undoAgent", { toolUseIds: standingFrom(from) })
+      await request("undoAgent", { toolUseIds })
     } catch (e) {
       toast.error("Claude's changes were not taken back", { description: e instanceof Error ? e.message : String(e) })
     }
@@ -170,6 +111,7 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
 
   // what is newest stays in view — a verdict too, which comes to the last item once it is there
   const newest = items.at(-1)
+  const liveText = conversation?.live?.text
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" })
   }, [newest, liveText, asks.length])
@@ -189,24 +131,14 @@ function Thread({ convId, changes }: { convId: string; changes: number }) {
     <>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
         {items.length === 0 && !working && <p className="text-muted-foreground">Ask about a paragraph, a phrase, or the book.</p>}
-        {items.map((item, i) => (
-          <Fragment key={i}>
-            <ConversationItem item={item} undone={item.type === "tool" && undone.has(item.id)} />
-            {item.type === "turn" && item.checks && !turnUndone(i) && <TurnVerdict checks={item.checks} />}
-            {item.type === "user" && !working && turnWrote(i) && (
-              <Button variant="ghost" size="xs" className="-mt-2 self-end text-muted-foreground" onClick={() => void undoFrom(i)}>
-                Undo from here
-              </Button>
-            )}
-          </Fragment>
-        ))}
-        {liveText !== null && (
-          <div data-live lang="ko" className="leading-relaxed break-keep whitespace-pre-wrap">{liveText}</div>
-        )}
-        {asks.map((ask) => (
-          <AskCard key={ask.toolUseId} ask={ask} onAnswer={(decision) => answer(ask.toolUseId, decision)} />
-        ))}
-        {working && liveText === null && asks.length === 0 && <div className="text-xs text-muted-foreground">Working…</div>}
+        <ConversationView
+          conversation={conversation ?? emptyConversation}
+          working={working}
+          asks={asks}
+          changes={writes}
+          onAnswer={answer}
+          onUndo={(toolUseIds) => void undo(toolUseIds)}
+        />
         {error && <div role="alert" className="text-xs text-destructive">{error}</div>}
         <div ref={end} />
       </div>

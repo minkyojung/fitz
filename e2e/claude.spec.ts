@@ -31,7 +31,7 @@ test("a question is asked and answered: what was said, the tools Claude used, an
   // while Claude works there is a way to stop it
   await expect(panel.getByRole("button", { name: "Stop" })).toBeVisible()
   await expect(panel.locator("[data-item=tool]")).toHaveCount(2)
-  await expect(panel.locator("[data-item=tool]").first()).toContainText("book")
+  await expect(panel.locator("[data-item=tool]").first()).toHaveAttribute("data-tool", "book")
   await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
   await expect(panel.locator("[data-live]")).toHaveCount(0)

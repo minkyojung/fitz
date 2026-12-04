@@ -19,7 +19,7 @@ const ERRORS: Record<string, string> = {
 }
 
 /** A turn's error in the translator's terms. */
-export const errorSaid = (code: string) => ERRORS[code] ?? `The turn ended with an error (${code})`
+const errorSaid = (code: string) => ERRORS[code] ?? `The turn ended with an error (${code})`
 
 /** What is said under Claude's message once its turn has ended, in shadcn's message footer: an error in a destructive
  *  bubble, as errors in a conversation are; the app's verdict on what was written; and, quietly, that the translator

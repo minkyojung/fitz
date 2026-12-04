@@ -31,8 +31,8 @@ test("what is wrong goes back to Claude, whose fix is asked about in the same tu
   await page.reload()
   await expect(verdict).toHaveText("Checked ¶5 · sent back once")
   // both writes are of the one turn, and go back with it — and with them the verdict on what is no longer in the book
-  await expect(panel.getByRole("button", { name: "Undo from here" })).toHaveCount(1)
-  await panel.getByRole("button", { name: "Undo from here" }).click()
+  await expect(panel.getByRole("button", { name: "Undo changes" })).toHaveCount(1)
+  await panel.getByRole("button", { name: "Undo changes" }).click()
   await expect(target(page, 5)).toContainText("Not translated")
   await expect(panel.locator("[data-item=tool][data-undone]")).toHaveCount(2)
   await expect(verdict).toHaveCount(0)

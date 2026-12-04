@@ -29,10 +29,10 @@ test("the card marks only the words that change; allowed, the paragraph shows th
   await expect(ask).toHaveCount(0)
   await expect(target(page, 2)).toContainText(after)
   expect(text()).toBe(after)
-  await expect(panel.locator("[data-item=tool][data-status=done]").filter({ hasText: "edit_translation" })).toHaveCount(1)
+  await expect(panel.locator("[data-item=tool][data-tool=edit_translation][data-status=done]")).toHaveCount(1)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
 
-  await panel.getByRole("button", { name: "Undo from here" }).click()
+  await panel.getByRole("button", { name: "Undo changes" }).click()
   await expect(target(page, 2)).toContainText(before)
   expect(text()).toBe(before)
   await expect(panel.locator("[data-item=tool][data-undone]")).toHaveCount(1)
