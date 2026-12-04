@@ -10,7 +10,7 @@ import { foldAll } from "../../shared/fold.ts"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
 import type { Checks } from "../../shared/checks.ts"
-import { WRITE_TOOLS, type Ask } from "../../shared/live-protocol.ts"
+import { WRITE_TOOLS, type Ask, type Place } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
@@ -115,6 +115,84 @@ describe("the host of the conversations", () => {
     await assert.rejects(broken.host.send("conv-unkept", "보내지 않을 말"), /disk full/)
     assert.deepEqual(broken.sessions.opened.map((s) => s.sent), [[]])
     await broken.host.close()
+  })
+
+  /** Places in the invented book, and the notes describePlace makes of them (place.test.ts). */
+  const AT_3: Place = { chapterId: 1, onScreen: [1, 5], at: { segmentId: 3, side: "target", words: null } }
+  const NOTE_3 = "The translator is in the chapter “1: The Harbor” (chapterId 1), with ¶1–¶5 on screen.\nThey are at ¶3, in its translation, which is empty so far."
+  const AT_5: Place = { chapterId: 1, onScreen: null, at: { segmentId: 5, side: "source", words: "the inspector finally came" } }
+  const NOTE_5 = "The translator is in the chapter “1: The Harbor” (chapterId 1).\nThey chose these words in ¶5's source: “the inspector finally came”"
+
+  test("where the translator is goes with their message as a note, recorded as it goes; a place the book does not have adds none", async () => {
+    const kept: Sent[] = []
+    const { host, sessions } = make("talk", { egress: (sent) => { kept.push(sent) } })
+    await host.start("conv-place")
+    await host.send("conv-place", "이거 무슨 뜻이야?", AT_3)
+    await settle()
+    await host.send("conv-place", "고마워")
+    await settle()
+    await host.send("conv-place", "여기는?", { chapterId: 99, onScreen: null, at: null })
+    await settle()
+    assert.deepEqual(sessions.opened[0]!.notes, [NOTE_3, null, null])
+    // the message first, then its note as Claude Code takes it
+    assert.deepEqual(kept.filter((k) => k.kind !== "tool"), [
+      { convId: "conv-place", kind: "message", text: "이거 무슨 뜻이야?" },
+      { convId: "conv-place", kind: "context", text: NOTE_3 },
+      { convId: "conv-place", kind: "message", text: "고마워" },
+      { convId: "conv-place", kind: "message", text: "여기는?" },
+    ])
+    await host.close()
+  })
+
+  test("each note goes with its own message — the same words twice too, in the order sent — and only once", async () => {
+    const kept: Sent[] = []
+    // Claude Code asks for the note when it takes the message, which may be later (mid-turn): here, when the test says
+    let context: SessionConfig["context"]
+    const sessions = stubSessions("talk")
+    const host = createAgentHost({
+      book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), egress: (sent) => { kept.push(sent) },
+      openSession: (config) => {
+        context = config.context
+        return sessions.open({ ...config, context: undefined })
+      },
+    })
+    await host.start("conv-notes")
+    await host.send("conv-notes", "이것도", AT_3)
+    await host.send("conv-notes", "이것도", AT_5)
+    await host.send("conv-notes", "그리고", AT_3)
+    assert.equal(context!("그리고"), NOTE_3)
+    assert.equal(context!("이것도"), NOTE_3)
+    assert.equal(context!("이것도"), NOTE_5)
+    assert.equal(context!("이것도"), null, "taken once")
+    assert.equal(context!("보낸 적 없는 말"), null)
+    assert.deepEqual(kept.filter((k) => k.kind === "context").map((k) => k.text), [NOTE_3, NOTE_3, NOTE_5])
+    await host.close()
+  })
+
+  test("a note that cannot be recorded does not go; notes not taken when Claude Code goes go with it", async () => {
+    let context: SessionConfig["context"]
+    const sessions = stubSessions("talk")
+    const host = createAgentHost({
+      book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"),
+      egress: (sent) => { if (sent.kind === "context") throw new Error("disk full") },
+      openSession: (config) => {
+        context = config.context
+        return sessions.open({ ...config, context: undefined })
+      },
+    })
+    await host.start("conv-unnoted")
+    await host.send("conv-unnoted", "이거", AT_3)
+    // the session's hook lets the message go without it (session.test.ts)
+    assert.throws(() => context!("이거"), /disk full/)
+    await settle()
+    await host.send("conv-unnoted", "이거", AT_5)
+    sessions.opened[0]!.die()
+    await settle()
+    await host.send("conv-unnoted", "저거")
+    await settle()
+    assert.equal(sessions.opened.length, 2)
+    assert.equal(context!("이거"), null, "the note of the Claude Code that went is gone with it")
+    await host.close()
   })
 
   test("the conversation's session id and each turn's end are kept in the book's records", async () => {

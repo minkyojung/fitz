@@ -56,7 +56,7 @@ export function attachLive(server: Server, o: { writer: Writer; host: AgentHost;
           const snapshot = await o.host.open(said.convId)
           return say(ws, snapshot ? { type: "snapshot", ...snapshot } : { type: "error", convId: said.convId, message: `no conversation ${said.convId}` })
         }
-        if (said.type === "send") return o.host.send(said.convId, said.text)
+        if (said.type === "send") return o.host.send(said.convId, said.text, said.place ?? null)
         if (said.type === "answer") {
           if (!o.host.answer(said.convId, said.toolUseId, said.decision)) say(ws, { type: "error", convId: said.convId, message: "that question is no longer open" })
           return

@@ -1,6 +1,7 @@
 // The live channel as a page meets it: a real WebSocket to the real HTTP server on 127.0.0.1.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -17,6 +18,7 @@ import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
 import { createAgentHost, type AgentHost } from "./agent/host.ts"
+import { describePlace } from "./agent/place.ts"
 import { openRecords, type Records } from "./agent/records.ts"
 import { fixtureBook } from "./agent/fixture-book.ts"
 import { recording, stubSessions, stubStore } from "./agent/stub-session.ts"
@@ -176,6 +178,28 @@ describe("the live channel", () => {
     await until(() => follow("conv-a", page.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives")
     assert.deepEqual(follow("conv-a", page.heard), foldAll(firstTurn()))
     assert.deepEqual(follow("conv-a", page.heard), (await host.open("conv-a"))?.state, "the page ends where the server is")
+  })
+
+  test("where the translator is, sent with a message, goes to Claude beside it: recorded as it went", async () => {
+    const chapter = book.listChapters()[0]!
+    const [first] = book.listSegments(chapter.id)
+    const place = { chapterId: chapter.id, onScreen: null, at: { segmentId: first!.id, side: "source" as const, words: null } }
+    const page = connect()
+    await page.next()
+    tell(page.ws, { type: "start", convId: "conv-place" })
+    tell(page.ws, { type: "send", convId: "conv-place", text: "이거 무슨 뜻이야?", place })
+    await until(() => follow("conv-place", page.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives")
+    // what went is recorded by its hash: the note describePlace makes of that place
+    const sent = readFileSync(join(dir, "agent", "egress.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((r) => r.convId === "conv-place")
+    const note = describePlace(book, place)!
+    assert.deepEqual(sent.filter((r) => r.kind !== "tool").map((r) => [r.kind, r.sha256]), [
+      ["message", createHash("sha256").update("이거 무슨 뜻이야?").digest("hex")],
+      ["context", createHash("sha256").update(note).digest("hex")],
+    ])
+    // a place that is not one is not taken, and nothing of the message goes
+    page.ws.send(JSON.stringify({ type: "send", convId: "conv-place", text: "여기는?", place: { ...place, at: { ...place.at, side: "page" } } }))
+    await until(() => page.heard.some((m) => m.type === "error"), "it is refused")
+    assert.equal(readFileSync(join(dir, "agent", "egress.jsonl"), "utf8").split("\n").filter((line) => line.includes("conv-place") && line.includes('"message"')).length, 1)
   })
 
   test("a page that opens the conversation in the middle of a turn ends where the server is", async () => {

@@ -9,12 +9,13 @@ import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sd
 
 import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
 import type { Checks, Failure } from "../../shared/checks.ts"
-import { DECLINED, UNANSWERED, WRITE_TOOL_NAMES, type Ask } from "../../shared/live-protocol.ts"
+import { DECLINED, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type Place } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import { checkTranslations, reasonFor } from "./checks.ts"
 import { egressLog, type Sent } from "./egress.ts"
 import type { SessionStore } from "./keep.ts"
+import { describePlace } from "./place.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
 import { previewWrite } from "./tools.ts"
@@ -127,8 +128,11 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     idle: ReturnType<typeof setTimeout> | null
     /** Its idle Claude Code is being ended: done once it has gone and been seen to. A message waits for it. */
     ending: Promise<void> | null
+    /** The notes of where the translator was, each with the message it goes with, in the order sent: Claude Code asks
+     *  for one as it takes the message (docs/assistant.md §13). */
+    notes: { text: string; note: string }[]
   }
-  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null })
+  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [] })
   const restless = (held: Held) => {
     if (held.idle) clearTimeout(held.idle)
     held.idle = null
@@ -194,6 +198,16 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       signal.addEventListener("abort", () => settle("cancelled"), { once: true })
       if (signal.aborted) settle("cancelled")
     })
+  }
+
+  /** The note to go with a message Claude Code is taking: the first one sent with those words, taken once and recorded
+   *  as it goes. One that cannot be recorded throws, and goes without it. */
+  const noteFor = (convId: string, held: Held, prompt: string): string | null => {
+    const at = held.notes.findIndex((n) => n.text === prompt)
+    if (at === -1) return null
+    const { note } = held.notes.splice(at, 1)[0]!
+    egress({ convId, kind: "context", text: note })
+    return note
   }
 
   const wrote = (held: Held, segmentId: number, before: string, version: number) => {
@@ -317,6 +331,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
         conversation.session = null
         restless(conversation)
         withdrawAsks(conversation)
+        // what it did not take is not the next one's to take
+        conversation.notes = []
         conversation.turn = newTurn()
         conversation.state = { ...conversation.state, status: "idle", live: null }
         say({ type: "snapshot", ...snapshot(convId, conversation) })
@@ -344,9 +360,9 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     },
     /** The conversations something was said in, the one used last first. */
     list: () => records.list(),
-    /** Say something to Claude. Claude Code is started if it is not running — going on with the conversation's
-     *  session, if it had one. */
-    async send(convId: string, text: string): Promise<void> {
+    /** Say something to Claude, with a note of where in the book the translator is, if the page said. Claude Code is
+     *  started if it is not running — going on with the conversation's session, if it had one. */
+    async send(convId: string, text: string, place: Place | null = null): Promise<void> {
       const conversation = find(convId)
       if (!conversation) throw new Error(`no conversation ${convId}`)
       restless(conversation)
@@ -363,12 +379,16 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
           wrote: (segmentId, before, version) => wrote(conversation, segmentId, before, version),
           sent: (tool, toolUseId, text) => egress({ convId, kind: "tool", tool, toolUseId, text }),
           stop: (signal) => checkTurn(conversation, signal),
+          context: (prompt) => noteFor(convId, conversation, prompt),
         })
         conversation.session = session
         conversation.following = follow(convId, session)
       }
       // recorded before it goes: if it cannot be, it does not go
       egress({ convId, kind: "message", text })
+      // the note waits for Claude Code to take the message; what the book does not bear out is left out of it
+      const note = place && describePlace(book, place)
+      if (note) conversation.notes.push({ text, note })
       conversation.session.send(text)
     },
     /** The translator's answer to a write Claude asked to make. False when no such write is waiting (answered

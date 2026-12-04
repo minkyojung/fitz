@@ -106,7 +106,7 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 |---|---|---|
 | 서버 → 화면 | `hello {protocol, bootId}` | 1 |
 | 서버 → 화면 | `changed {opId, name, segmentIds, kind: do / undo / redo, actor}` | 1 |
-| 화면 → 서버 | `start {convId}`, `open {convId}`, `send {convId, text}`, `stop {convId}` | 3 |
+| 화면 → 서버 | `start {convId}`, `open {convId}`, `send {convId, text, place?}`, `stop {convId}` (`place`: 번역가가 있는 곳, §13) | 3 |
 | 서버 → 화면 | `snapshot {convId, state, …}`, `message {convId, message}`, `error {convId?, message}` | 3 |
 | 서버 → 화면 | `ask {convId, ask: {toolUseId, tool, preview}}`, `asked {convId, toolUseId, decision}` (`cancelled`: 턴이 멈춰 물음이 거둬짐) | 4 |
 | 화면 → 서버 | `answer {convId, toolUseId, decision: allow / always / deny}` | 4 |
@@ -235,11 +235,11 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 |---|---|---|---|
 | ① 능력 | Claude Code의 도구는 없고(`tools: []`), MCP 서버는 `fitz` 하나뿐이다. 사람의 `~/.claude`, claude.ai 커넥터, 자동 메모리, 내장 스킬은 꺼져 있다. Claude Code의 트래픽은 대화에 필요한 것뿐이다(`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`: 텔레메트리, 오류 보고, 업데이트 없음) | `session.ts`의 `sessionOptions` | `session.test.ts`가 설정을 고정한다 |
 | ② 형태 | 도구 9개의 답은 저마다 정해진 필드(`OUTPUTS`, zod `strictObject`, 글자와 수만)로만 나간다. 내용 블록은 `text` 하나뿐이다. 맞지 않는 답과 뜻하지 않은 실패는 나가지 않고, 늘 같은 문구("fitz could not answer this…")만 간다. 실패의 내용(경로가 들어 있을 수 있다)은 로그로만 간다. `RequestError`는 fitz가 Claude에게 일부러 하는 말이라 그대로 간다 | `tools.ts`의 `result()`, `answer()` | 읽기·쓰기 도구의 실제 답이 통과하고, 좌표·경로 필드는 거절된다 |
-| ③ 기록 | 번역가의 메시지와 도구의 답은 나가기 전에 책의 `agent/egress.jsonl`에 한 줄씩 남는다: 시각, 대화, 종류, 도구, 도구 호출 id, 바이트 수, SHA-256. 글은 남기지 않는다(Claude Code의 대화 파일에 있고, 해시로 맞춰 본다). 기록하지 못하면 보내지 않는다 | `egress.ts`, `host.ts`의 `send`, `tools.ts`의 `answer()` | `egress.test.ts`, 호스트와 도구 테스트 |
+| ③ 기록 | 번역가의 메시지, 그와 함께 가는 있는 곳의 메모(§13), 도구의 답은 나가기 전에 책의 `agent/egress.jsonl`에 한 줄씩 남는다: 시각, 대화, 종류, 도구, 도구 호출 id, 바이트 수, SHA-256. 글은 남기지 않는다(Claude Code의 대화 파일에 있고, 해시로 맞춰 본다). 기록하지 못하면 보내지 않는다 | `egress.ts`, `host.ts`의 `send`, `tools.ts`의 `answer()` | `egress.test.ts`, 호스트와 도구 테스트 |
 
 메시지는 SDK hook(`UserPromptSubmit`)이 아니라 `host.send()`에서 기록한다. 번역가의 말은 그 한 곳으로만 들어가고, 그곳은 이 앱의 코드다.
 
-나가는 것(의도한 것): 문단의 원문과 번역, 주석, 용어집, 책·장 제목, 쪽 번호, 문단 id와 버전, 검색 결과 앞뒤 40자, 번역가의 메시지, 시스템 프롬프트.
+나가는 것(의도한 것): 문단의 원문과 번역, 주석, 용어집, 책·장 제목, 쪽 번호, 문단 id와 버전, 검색 결과 앞뒤 40자, 번역가의 메시지, 번역가가 있는 곳의 메모(장 제목과 id, 화면의 단락 범위, 있는 단락, 그 단락에 실제로 있는 고른 글자, §13), 시스템 프롬프트.
 
 막지 않는 것: 번역가가 메시지에 직접 붙여 넣은 글(기록은 된다). Anthropic에 닿은 뒤의 처리는 사용자 구독의 약관을 따른다.
 
@@ -279,5 +279,5 @@ Claude Code: UserPromptSubmit hook ─▶ 대기열에서 같은 글의 메모�
 | 0 | 실측과 이 절 | 위 표. **끝남(2026-12-04)** |
 | 1 | 메모: `shared/live-protocol.ts`의 `Place`, `server/agent/place.ts`의 `describePlace` | 단위 테스트. **끝남(2026-12-04)**: 모르는 장은 메모 없음, 장에 없는 단락은 그 줄을 뺌, 그 쪽 글에 없는 글자는 글자만 뺌. 고른 글자는 1000자까지(`PLACE_WORDS`) |
 | 2 | 세션: `session.ts`의 `context` 콜백과 hook, 시스템 프롬프트 한 줄, 가짜 세션이 hook을 부름, 녹화 `place` | `session.test.ts`, 녹화. **끝남(2026-12-04)**: 녹화 `place`(Haiku)에서 Claude가 묻지 않고 ¶3을 읽어 답하고, 고른 글자로 ¶5를 답했다. 메모는 스트림에도 다시 읽은 대화에도 나오지 않는다(`fold.test.ts`) |
-| 3 | 서버: `send`의 `place`, `host.ts`의 대기열과 기록(`egress` 종류 `context`), §6·§12 | 호스트·live 테스트 |
+| 3 | 서버: `send`의 `place`, `host.ts`의 대기열과 기록(`egress` 종류 `context`), §6·§12 | 호스트·live 테스트. **끝남(2026-12-04)**: 메모는 메시지를 기록한 뒤 대기열에 들어가고, Claude Code가 그 메시지를 받을 때 꺼내져 기록된 뒤 간다. 같은 글은 보낸 순서대로, 한 번만. Claude Code가 끝나면 남은 메모는 버린다. `place`는 선택 항목이라 `PROTOCOL_VERSION`은 그대로다 |
 | 4 | 화면: `selection-bar`의 `onChoose`, `chapter-view`의 `onPlace`, `App`이 쥐고 패널이 보낸다 | e2e 하나: 편집한 단락의 id가 나간다 |

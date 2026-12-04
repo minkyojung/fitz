@@ -125,8 +125,8 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("start"), convId: ConvId }),
   /** Ask for a conversation as it stands: answered with its snapshot, or an error if there is none. */
   z.strictObject({ type: z.literal("open"), convId: ConvId }),
-  /** Say something to Claude. */
-  z.strictObject({ type: z.literal("send"), convId: ConvId, text: z.string().min(1).max(20_000) }),
+  /** Say something to Claude, and where in the book the translator is as they say it: told to Claude beside it. */
+  z.strictObject({ type: z.literal("send"), convId: ConvId, text: z.string().min(1).max(20_000), place: Place.nullable().optional() }),
   /** Stop the turn under way. */
   z.strictObject({ type: z.literal("stop"), convId: ConvId }),
   /** Ask for the conversations there are: answered with `conversations`. */

@@ -1,4 +1,5 @@
-// What left for the model: a line for each message the translator sent and each answer a fitz tool gave Claude —
+// What left for the model: a line for each message the translator sent, each note of where they were that went with
+// one (docs/assistant.md §13), and each answer a fitz tool gave Claude —
 // when, in which conversation, how many bytes, and their SHA-256. Not the words: those are in Claude Code's own file of
 // the conversation, on this machine, and the hash says which of them went (docs/assistant.md §12).
 import { createHash } from "node:crypto"
@@ -7,7 +8,7 @@ import { dirname } from "node:path"
 
 export interface Sent {
   convId: string
-  kind: "message" | "tool"
+  kind: "message" | "context" | "tool"
   /** For a tool's answer: which tool, and the call it answered. */
   tool?: string
   toolUseId?: string
