@@ -3,6 +3,7 @@ import type { Ask } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
 import { blocksOf, type Changes } from "@/components/agent/blocks"
+import { Compaction } from "@/components/agent/compaction"
 import { partialJson } from "@/components/agent/partial-json"
 import { Reasoning } from "@/components/agent/reasoning"
 import { ToolCall } from "@/components/agent/tool-call"
@@ -22,7 +23,7 @@ export function ConversationView({
   onAnswer,
   onUndo,
 }: {
-  conversation: Pick<Conversation, "items" | "live">
+  conversation: Pick<Conversation, "items" | "live" | "compacting">
   working: boolean
   asks?: readonly Ask[]
   changes?: Changes
@@ -31,9 +32,11 @@ export function ConversationView({
   onUndo?: (toolUseIds: string[]) => void
 }) {
   const undone = changes?.undone ?? new Set<string>()
-  return blocksOf({ items: conversation.items, live: conversation.live, working, asks, changes }).map((block) =>
+  return blocksOf({ items: conversation.items, live: conversation.live, working, compacting: conversation.compacting, asks, changes }).map((block) =>
     block.type === "user" ? (
       <UserMessage key={block.key} text={block.text} onUndo={onUndo && block.undo.length ? () => onUndo(block.undo) : undefined} />
+    ) : block.type === "compact" ? (
+      <Compaction key={block.key} item={block.item} />
     ) : (
       <Message key={block.key}>
         <MessageContent className="gap-3">

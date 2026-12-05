@@ -26,11 +26,13 @@ const Item = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   z.strictObject({ type: z.literal("tool"), id: z.string(), name: z.string(), input: z.unknown(), status: z.enum(["running", "done", "error"]), result: z.unknown() }),
   z.strictObject({ type: z.literal("turn"), userUuid: z.string().nullable(), reason: z.string(), isError: z.boolean(), ms: z.number().nullable(), cost: z.number().nullable(), checks: Checks.nullable() }),
+  z.strictObject({ type: z.literal("compact"), trigger: z.enum(["auto", "manual"]).nullable(), before: z.number().nullable(), after: z.number().nullable(), ms: z.number().nullable(), summary: z.string().nullable(), error: z.string().nullable() }),
 ])
 export const ConversationState = z.strictObject({
   sessionId: z.string().nullable(),
   model: z.string().nullable(),
   status: z.enum(["idle", "running"]),
+  compacting: z.boolean(),
   items: z.array(Item),
   live: z.union([z.strictObject({ kind: z.enum(["text", "thinking"]), text: z.string() }), z.strictObject({ kind: z.literal("tool"), id: z.string(), name: z.string(), text: z.string() })]).nullable(),
   spent: z.number(),

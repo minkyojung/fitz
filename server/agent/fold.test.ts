@@ -166,6 +166,41 @@ describe("the fold", () => {
     }
   })
 
+  test("a compaction is one item where it was done, with its summary — never the translator's words, nor the command's", () => {
+    const sayings = (items: Item[]) => items.flatMap((i) => (i.type === "user" ? [i.text] : []))
+    // live: what Claude Code says of it, all of it
+    let state: Conversation = emptyConversation
+    const compacting: boolean[] = []
+    for (const message of live("compact")) {
+      state = applyMessage(state, message)
+      if (compacting.at(-1) !== state.compacting) compacting.push(state.compacting)
+    }
+    assert.deepEqual(compacting, [false, true, false])
+    const compacted = state.items.filter((i) => i.type === "compact")
+    assert.equal(compacted.length, 1)
+    assert.deepEqual({ ...compacted[0]!, summary: null }, { type: "compact", trigger: "manual", before: 7030, after: 1459, ms: 8860, summary: null, error: null })
+    assert.match(compacted[0]!.summary!, /^This session is being continued from a previous conversation/)
+    assert.deepEqual(sayings(state.items), ["이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.", "앞에서 내가 물어본 단락이 몇 번이었지?"])
+    // it stands between the turn before and the one after
+    assert.deepEqual(state.items.map((i) => i.type).slice(5, 8), ["turn", "compact", "turn"])
+
+    // read back: the file begins at the compaction, keeps no figures of it, and marks the summary instead
+    const read = foldAll(stored("compact")).items
+    assert.equal(read[0]?.type, "compact")
+    assert.deepEqual({ ...read[0]!, summary: null }, { type: "compact", trigger: null, before: null, after: null, ms: null, summary: null, error: null })
+    assert.equal((read[0] as Extract<Item, { type: "compact" }>).summary, compacted[0]!.summary)
+    assert.deepEqual(sayings(read), ["앞에서 내가 물어본 단락이 몇 번이었지?"])
+  })
+
+  test("a compaction that fails says so, and why", () => {
+    const failed = foldAll([
+      { type: "system", subtype: "status", status: "compacting" },
+      { type: "system", subtype: "status", status: null, compact_result: "failed", compact_error: "Conversation too long to summarize" },
+    ])
+    assert.equal(failed.compacting, false)
+    assert.deepEqual(failed.items, [{ type: "compact", trigger: null, before: null, after: null, ms: null, summary: null, error: "Conversation too long to summarize" }])
+  })
+
   test("folding changes nothing it was given, and skips what it does not know", () => {
     let state = deepFreeze(emptyConversation)
     for (const message of live("stop")) state = deepFreeze(applyMessage(state, deepFreeze(message)))

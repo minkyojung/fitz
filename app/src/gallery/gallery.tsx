@@ -6,6 +6,7 @@ import type { Item } from "@shared/fold.ts"
 import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
+import { Compaction } from "@/components/agent/compaction"
 import type { End } from "@/components/agent/blocks"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { Reasoning } from "@/components/agent/reasoning"
@@ -96,6 +97,9 @@ const ENDED: { label: string; end: End }[] = [
   { label: "From before times were kept", end: { ms: null, verdict: { checked: [3], rounds: [[]] }, stopped: false, error: null } },
 ]
 
+/** The compaction in the recording of one (compact.jsonl): its real summary. */
+const compacted = recordings.find((r) => r.name === "compact")?.end.items.find((i) => i.type === "compact") as Extract<Item, { type: "compact" }> | undefined
+
 /** Each piece in every state it has, made by hand where the recordings do not have it. */
 function Pieces() {
   return (
@@ -138,6 +142,13 @@ function Pieces() {
           <ToolCall tool={tool("set_note", "done", { noteId: 2, body: "…", expectBody: null })} />
         </Trace>
       </Panel>
+      <Panel title="Compaction">
+        <Compaction item={null} />
+        {compacted && <Compaction item={compacted} />}
+        {compacted && <Compaction item={{ ...compacted, trigger: null, before: null, after: null, ms: null }} />}
+        <Compaction item={{ type: "compact", trigger: "auto", before: 201_334, after: 18_250, ms: 41_200, summary: null, error: null }} />
+        <Compaction item={{ type: "compact", trigger: null, before: null, after: null, ms: null, summary: null, error: "Conversation too long to summarize" }} />
+      </Panel>
       {ENDED.map(({ label, end }) => (
         <Panel key={label} title={`TurnEnd: ${label}`}>
           <Message>
@@ -177,6 +188,11 @@ function Recordings() {
             <Panel title="Ended">
               <ConversationView conversation={recorded.end} working={false} changes={{ standing: new Set(writes(recorded)), undone: NONE }} onUndo={() => {}} />
             </Panel>
+            {recorded.readBack && (
+              <Panel title="Opened again, from Claude Code's file">
+                <ConversationView conversation={recorded.readBack} working={false} />
+              </Panel>
+            )}
             {writes(recorded).length > 0 && (
               <Panel title="Ended, its writes taken back">
                 <ConversationView conversation={recorded.end} working={false} changes={{ standing: NONE, undone: new Set(writes(recorded)) }} onUndo={() => {}} />

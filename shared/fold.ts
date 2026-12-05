@@ -19,12 +19,18 @@ export type Item =
    *  long it took and what it cost. Not in Claude Code's file: kept by the app. `checks` is the app's own verdict on
    *  what was written in it — nothing Claude Code says, so the fold leaves it empty and the host puts it in. */
   | { type: "turn"; userUuid: string | null; reason: string; isError: boolean; ms: number | null; cost: number | null; checks: Checks | null }
+  /** Claude Code compacted the conversation: what came before is, to Claude, its summary from here on. How it was done
+   *  (by itself as the window filled, or asked) and the tokens before and after, as it said them live — the file keeps
+   *  none of that, only the summary, so read back they are null. `error`: the compaction failed, and why. */
+  | { type: "compact"; trigger: "auto" | "manual" | null; before: number | null; after: number | null; ms: number | null; summary: string | null; error: string | null }
 
 export interface Conversation {
   /** Claude Code's id for the conversation; null before its first word. */
   sessionId: string | null
   model: string | null
   status: "idle" | "running"
+  /** Claude Code is compacting the conversation right now. */
+  compacting: boolean
   items: Item[]
   /** What is being written right now, as far as it has come: Claude's words or thinking, or what it is giving a tool —
    *  the tool call's id and name, and its input as far as it has come (JSON, not yet whole). */
@@ -36,11 +42,16 @@ export interface Conversation {
   error: string | null
 }
 
-export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", items: [], live: null, spent: 0, error: null }
+export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", compacting: false, items: [], live: null, spent: 0, error: null }
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value)
 const text = (value: unknown) => (typeof value === "string" ? value : "")
+const count = (value: unknown) => (typeof value === "number" ? value : null)
+/** A compaction, as far as what says it goes. */
+const compaction = (more: Partial<Extract<Item, { type: "compact" }>>): Item => ({ type: "compact", trigger: null, before: null, after: null, ms: null, summary: null, error: null, ...more })
+/** What Claude Code writes of a slash command run in the conversation (/compact): the command, and what it printed. */
+const COMMAND = /^<(command-name|local-command-)/
 
 /** What a tool answered: its text, read as JSON where it is JSON. The same from the stream and from the file — the
  *  stream's structured copy is not used, since the file has none. */
@@ -60,6 +71,17 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
     case "system": {
       if (message.subtype === "init") return { ...state, sessionId: text(message.session_id) || state.sessionId, model: text(message.model) || state.model }
       if (message.subtype === "session_state_changed" && (message.state === "running" || message.state === "idle")) return { ...state, status: message.state }
+      // compacting starts with a status, and ends with another that says how it went: on success, the boundary follows
+      if (message.subtype === "status") {
+        const compacting = message.status === "compacting"
+        if (message.compact_result === "failed") return { ...state, compacting, items: [...state.items, compaction({ error: text(message.compact_error) || "it failed" })] }
+        return compacting === state.compacting ? state : { ...state, compacting }
+      }
+      if (message.subtype === "compact_boundary") {
+        const meta = isObject(message.compact_metadata) ? message.compact_metadata : {}
+        const trigger = meta.trigger === "auto" || meta.trigger === "manual" ? meta.trigger : null
+        return { ...state, compacting: false, items: [...state.items, compaction({ trigger, before: count(meta.pre_tokens), after: count(meta.post_tokens), ms: count(meta.duration_ms) })] }
+      }
       return state
     }
 
@@ -106,7 +128,18 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
       const content = message.message.content
       // what the translator said: a string. (Claude Code's own notes to itself — "[Request interrupted by user]" — come
       // as blocks of text, and are not the translator's words.)
-      if (typeof content === "string") return { ...state, items: [...state.items, { type: "user", uuid: text(message.uuid), text: content }] }
+      if (typeof content === "string") {
+        // a compaction's summary, written by Claude Code: live it comes marked synthetic after the boundary, and goes
+        // with it; read back, the file has no boundary of use and marks the summary, which stands for the compaction
+        if (message.isCompactSummary === true || message.isSynthetic === true) {
+          const last = state.items.at(-1)
+          if (last?.type === "compact" && last.summary === null) return { ...state, items: state.items.with(-1, { ...last, summary: content }) }
+          return message.isCompactSummary === true ? { ...state, items: [...state.items, compaction({ summary: content })] } : state
+        }
+        // a slash command, and what it printed: Claude Code's record of it, not words for anyone
+        if (COMMAND.test(content)) return state
+        return { ...state, items: [...state.items, { type: "user", uuid: text(message.uuid), text: content }] }
+      }
       if (!Array.isArray(content)) return state
       let items = state.items
       for (const block of content) {

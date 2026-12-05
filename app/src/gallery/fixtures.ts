@@ -1,13 +1,17 @@
-import { applyMessage, emptyConversation, type Conversation } from "@shared/fold.ts"
+import { applyMessage, emptyConversation, foldAll, type Conversation } from "@shared/fold.ts"
 import type { Ask } from "@shared/live-protocol.ts"
 
 // Conversations with the real Claude Code, as it said them (server/agent/fixtures, recorded for the server's tests).
 const files = import.meta.glob<string>("../../../server/agent/fixtures/*.jsonl", { query: "?raw", import: "default", eager: true })
+// the same conversations as the SDK reads them back from Claude Code's file: what opening one again shows
+const storedFiles = import.meta.glob<string>("../../../server/agent/fixtures/*.stored.json", { query: "?raw", import: "default", eager: true })
 
 export interface Recorded {
   name: string
   /** Where it ended. */
   end: Conversation
+  /** The conversation opened again, from Claude Code's file (the turns' ends the app keeps are not in it). */
+  readBack: Conversation | null
   /** Where it was at moments worth seeing, as the page saw them then: the first of each. */
   moments: { label: string; state: Conversation; asks?: Ask[] }[]
 }
@@ -16,6 +20,7 @@ export interface Recorded {
 const MOMENTS: { label: string; is: (state: Conversation) => boolean }[] = [
   { label: "Waiting for the first word", is: (s) => s.status === "running" && s.live === null && s.items.at(-1)?.type === "user" },
   { label: "Thinking", is: (s) => s.live?.kind === "thinking" && s.live.text.length > 80 },
+  { label: "Compacting", is: (s) => s.compacting },
   { label: "Writing a tool's input", is: (s) => s.live?.kind === "tool" && s.live.text.length > 30 },
   { label: "Using a tool", is: (s) => s.items.at(-1)?.type === "tool" && s.items.some((i) => i.type === "tool" && i.status === "running") },
   { label: "Writing", is: (s) => s.live?.kind === "text" && s.live.text.length > 40 },
@@ -41,7 +46,8 @@ function fold(name: string, text: string): Recorded {
     const asks = moments.some((m) => m.asks) ? null : asking(state)
     if (asks) moments.push({ label: "Asking to write (the question made up from the call)", state, asks })
   }
-  return { name, end: state, moments }
+  const stored = Object.entries(storedFiles).find(([path]) => path.endsWith(`/${name}.stored.json`))?.[1]
+  return { name, end: state, readBack: stored ? foldAll(JSON.parse(stored) as unknown[]) : null, moments }
 }
 
 export const recordings: Recorded[] = Object.entries(files)

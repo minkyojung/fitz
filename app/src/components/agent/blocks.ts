@@ -33,6 +33,8 @@ export interface End {
 export type Block =
   | { type: "user"; key: string; text: string; /** What "Undo from here" takes back: Claude's writes that stand, from here on. */ undo: string[] }
   | { type: "claude"; key: string; runs: Run[]; end: End | null }
+  /** Claude Code compacted the conversation here — or, with no item, is compacting it now. */
+  | { type: "compact"; key: string; item: Extract<Item, { type: "compact" }> | null }
 
 /** Claude's writes in the conversation as the book has them now (`agentChanges`): standing, or taken back. */
 export interface Changes {
@@ -43,18 +45,21 @@ const NO_CHANGES: Changes = { standing: new Set(), undone: new Set() }
 
 /** The conversation as it is drawn: each thing the translator said, and between them Claude's message, its words and
  *  its runs of thinking and tools as shadcn's trace pattern groups them, with how it ended under it. A tool waiting for
- *  the translator's answer is its question, in its place. What is being written goes at the end, and so does Claude's
- *  thinking before anything of it has come. */
+ *  the translator's answer is its question, in its place. A compaction stands between messages, ending the one before.
+ *  What is being written goes at the end, and so does Claude's thinking before anything of it has come — or, while
+ *  Claude Code compacts the conversation, that it does. */
 export function blocksOf({
   items,
   live = null,
   working = false,
+  compacting = false,
   asks = [],
   changes = NO_CHANGES,
 }: {
   items: Item[]
   live?: Conversation["live"]
   working?: boolean
+  compacting?: boolean
   asks?: readonly Ask[]
   changes?: Changes
 }): Block[] {
@@ -80,6 +85,9 @@ export function blocksOf({
     if (item.type === "user") {
       open = null
       blocks.push({ type: "user", key, text: item.text, undo: working ? [] : undoFrom(items, i, changes.standing) })
+    } else if (item.type === "compact") {
+      open = null
+      blocks.push({ type: "compact", key, item })
     } else if (item.type === "turn") {
       claude(key)
       const allUndone = tools.some((id) => changes.undone.has(id)) && !tools.some((id) => changes.standing.has(id))
@@ -104,10 +112,12 @@ export function blocksOf({
   if (live?.kind === "text") runs.push({ type: "text", key: "live", text: live.text, live: true })
   else if (live?.kind === "thinking") activity("live", runs).thinking = live.text
   else if (live?.kind === "tool") activity("live", runs).writing = { id: live.id, name: live.name, text: live.text }
-  // working, and nothing of it to show yet: not while a tool runs, nor while the translator is asked
-  else if (working && !asks.length && !items.some((item) => item.type === "tool" && item.status === "running")) activity("live", runs).thinking = ""
+  // working, and nothing of it to show yet: not while a tool runs, nor while the translator is asked, nor while the
+  // conversation is compacted (which says so itself, below)
+  else if (working && !compacting && !asks.length && !items.some((item) => item.type === "tool" && item.status === "running")) activity("live", runs).thinking = ""
+  if (compacting) blocks.push({ type: "compact", key: "compacting", item: null })
   // a message with nothing in it is not drawn — unless how it ended has something to say (a turn that failed at once)
-  return blocks.filter((block) => block.type === "user" || block.runs.length || block.end?.verdict || block.end?.stopped || block.end?.error)
+  return blocks.filter((block) => block.type !== "claude" || block.runs.length || block.end?.verdict || block.end?.stopped || block.end?.error)
 }
 
 /** Claude's writes that still stand from the thing said at `at` on, if the turn it began wrote one of them: "Undo from

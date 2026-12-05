@@ -16,16 +16,20 @@ const tool = (id: string, status: "running" | "done" | "error" = "done"): Item =
 const ended = (more: Partial<Extract<Item, { type: "turn" }>> = {}): Item => ({ type: "turn", userUuid: null, reason: "completed", isError: false, ms: 1000, cost: null, checks: null, ...more })
 const turn = ended()
 const passed: Checks = { checked: [3], rounds: [[]] }
+const compacted: Item = { type: "compact", trigger: "manual", before: 7030, after: 1459, ms: 8860, summary: "This session is being continued…", error: null }
 const ask = (toolUseId: string): Ask => ({ toolUseId, tool: "set_translation", preview: { kind: "translation", segmentId: 5, before: "", after: "번역", status: "untranslated", demoted: false } })
 const changes = (standing: string[], undone: string[] = []) => ({ standing: new Set(standing), undone: new Set(undone) })
 
 /** A layout in brief: u:what was said, then each message's runs — t:words, a[...]:a trace of t(hinking) and tool ids
- *  (… for thinking still being written, id… for a tool call whose input is), ?id: a write asked about. */
+ *  (… for thinking still being written, id… for a tool call whose input is), ?id: a write asked about; c: a compaction
+ *  (c… while it is under way). */
 const brief = (blocks: Block[]) =>
   blocks.map((block) =>
     block.type === "user"
       ? `u:${block.text}`
-      : block.runs
+      : block.type === "compact"
+        ? (block.item ? "c" : "c…")
+        : block.runs
           .map((run) =>
             run.type === "text"
               ? `t:${run.text}${run.live ? "…" : ""}`
@@ -94,6 +98,33 @@ describe("blocksOf: what goes where", () => {
 
   test("after a turn's end, what comes now is a message of its own", () => {
     assert.deepEqual(brief(blocksOf({ items: [user("q"), said("a"), turn, user("q2")], working: true })), ["u:q", "t:a", "u:q2", "a[…]"])
+  })
+})
+
+describe("blocksOf: a compaction", () => {
+  test("between turns it stands between the messages, as the recording has it", () => {
+    // compact.jsonl: a question answered, /compact (a turn of its own, with nothing of Claude's in it), a question
+    const items = [user("q1"), tool("r1"), said("a1"), turn, compacted, turn, user("q2"), said("a2"), turn]
+    assert.deepEqual(brief(blocksOf({ items })), ["u:q1", "a[r1] t:a1", "c", "u:q2", "t:a2"])
+  })
+
+  test("in the middle of a turn it ends Claude's message there, and the turn's end goes under what comes after", () => {
+    const items = [user("q"), tool("w1"), compacted, tool("w2"), said("done"), ended({ checks: { checked: [3], rounds: [[]] } })]
+    const blocks = blocksOf({ items, changes: changes(["w1", "w2"]) })
+    assert.deepEqual(brief(blocks), ["u:q", "a[w1]", "c", "a[w2] t:done"])
+    assert.deepEqual(claudes(blocks).map((message) => message.end?.verdict ?? null), [null, { checked: [3], rounds: [[]] }])
+    // the turn is still one: Undo from its question takes both writes
+    assert.deepEqual(users(blocks)[0]!.undo, ["w1", "w2"])
+  })
+
+  test("while it is under way it says so at the end, and Claude is not said to be thinking", () => {
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), said("a"), turn], working: true, compacting: true })), ["u:q", "t:a", "c…"])
+  })
+
+  test("read back, a conversation begins with the compaction its file begins with", () => {
+    // compact.stored.json: the summary, then what the compaction kept, then the question after it
+    const items = [compacted, thought("x"), said("a1"), user("q2"), said("a2")]
+    assert.deepEqual(brief(blocksOf({ items })), ["c", "a[t] t:a1", "u:q2", "t:a2"])
   })
 })
 
