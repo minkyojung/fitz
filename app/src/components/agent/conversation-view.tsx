@@ -6,6 +6,7 @@ import { blocksOf, type Changes } from "@/components/agent/blocks"
 import { Compaction } from "@/components/agent/compaction"
 import { partialJson } from "@/components/agent/partial-json"
 import { Reasoning } from "@/components/agent/reasoning"
+import { Retrying } from "@/components/agent/retrying"
 import { ToolCall } from "@/components/agent/tool-call"
 import { TurnEnd } from "@/components/agent/turn-end"
 import { UserMessage } from "@/components/agent/user-message"
@@ -23,7 +24,7 @@ export function ConversationView({
   onAnswer,
   onUndo,
 }: {
-  conversation: Pick<Conversation, "items" | "live" | "compacting">
+  conversation: Pick<Conversation, "items" | "live" | "compacting" | "retry">
   working: boolean
   asks?: readonly Ask[]
   changes?: Changes
@@ -32,11 +33,13 @@ export function ConversationView({
   onUndo?: (toolUseIds: string[]) => void
 }) {
   const undone = changes?.undone ?? new Set<string>()
-  return blocksOf({ items: conversation.items, live: conversation.live, working, compacting: conversation.compacting, asks, changes }).map((block) =>
+  return blocksOf({ items: conversation.items, live: conversation.live, working, compacting: conversation.compacting, retry: conversation.retry, asks, changes }).map((block) =>
     block.type === "user" ? (
       <UserMessage key={block.key} text={block.text} onUndo={onUndo && block.undo.length ? () => onUndo(block.undo) : undefined} />
     ) : block.type === "compact" ? (
       <Compaction key={block.key} item={block.item} />
+    ) : block.type === "retry" ? (
+      <Retrying key={block.key} retry={block.retry} />
     ) : (
       <Message key={block.key}>
         <MessageContent className="gap-3">

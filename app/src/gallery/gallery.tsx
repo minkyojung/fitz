@@ -7,6 +7,8 @@ import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask } from "@shared/live-protoc
 
 import { AssistantText } from "@/components/agent/assistant-text"
 import { Compaction } from "@/components/agent/compaction"
+import { Retrying } from "@/components/agent/retrying"
+import { UsageLimit } from "@/components/agent/usage-limit"
 import type { End } from "@/components/agent/blocks"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { Reasoning } from "@/components/agent/reasoning"
@@ -19,6 +21,7 @@ import { useTheme } from "@/components/theme-provider"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import { Message, MessageContent } from "@/components/ui/message"
+import { Textarea } from "@/components/ui/textarea"
 import { Trace } from "@/components/ui/trace"
 import { recordings, type Recorded } from "@/gallery/fixtures"
 
@@ -97,6 +100,9 @@ const ENDED: { label: string; end: End }[] = [
   { label: "From before times were kept", end: { ms: null, verdict: { checked: [3], rounds: [[]] }, stopped: false, error: null } },
 ]
 
+/** The moment the limits are said from, in seconds since 1970. */
+const NOW = Math.floor(Date.now() / 1000)
+
 /** The compaction in the recording of one (compact.jsonl): its real summary. */
 const compacted = recordings.find((r) => r.name === "compact")?.end.items.find((i) => i.type === "compact") as Extract<Item, { type: "compact" }> | undefined
 
@@ -141,6 +147,28 @@ function Pieces() {
           <ToolCall tool={tool("add_translator_note", "running", { id: 9, quote: "저울", body: "…", expectVersion: 1 })} />
           <ToolCall tool={tool("set_note", "done", { noteId: 2, body: "…", expectBody: null })} />
         </Trace>
+      </Panel>
+      <Panel title="UsageLimit">
+        <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />
+        <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "seven_day", resetsAt: NOW + 117_457, utilization: null }} />
+        <UsageLimit now={NOW} limit={{ status: "rejected", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: null }} />
+        <UsageLimit now={NOW} limit={{ status: "rejected", window: null, resetsAt: null, utilization: null }} />
+        <p className="text-xs text-muted-foreground">While the limit allows (as on 2026-12-05: weekly, 27% used), nothing is said.</p>
+      </Panel>
+      <Panel title="UsageLimit: where it goes in the panel">
+        <ConversationView conversation={{ items: [{ type: "user", uuid: "u1", text: "¶6도 옮겨 줘." }], live: null, compacting: false, retry: null }} working={false} />
+        <div className="-mx-3 -mb-3 flex flex-col gap-2 border-t p-3">
+          <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />
+          <Textarea rows={2} placeholder="Message Claude" className="resize-none" />
+        </div>
+      </Panel>
+      <Panel title="Retrying">
+        <Retrying retry={{ attempt: 2, max: 10, delayMs: 4000, error: "overloaded" }} />
+        <Retrying retry={{ attempt: 1, max: 10, delayMs: 500, error: "unknown" }} />
+        <ConversationView
+          conversation={{ items: [{ type: "user", uuid: "u2", text: "¶5를 옮겨 줘." }, { type: "tool", id: "t1", name: "mcp__fitz__read", input: { ids: [5] }, status: "done", result: {} }], live: null, compacting: false, retry: { attempt: 3, max: 10, delayMs: 8000, error: "overloaded" } }}
+          working
+        />
       </Panel>
       <Panel title="Compaction">
         <Compaction item={null} />

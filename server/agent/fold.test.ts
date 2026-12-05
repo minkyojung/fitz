@@ -201,6 +201,31 @@ describe("the fold", () => {
     assert.deepEqual(failed.items, [{ type: "compact", trigger: null, before: null, after: null, ms: null, summary: null, error: "Conversation too long to summarize" }])
   })
 
+  test("the plan's limit is the last said of it: allowed, nearing it, reached — and what the SDK does not name is not read", () => {
+    // as Claude Code said it on 2026-12-05 (one turn, nothing kept): the use of the window only in unifiedWindows, a
+    // field the SDK's types do not have
+    const said = { type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: 1796598000, rateLimitType: "seven_day", overageStatus: "rejected", isUsingOverage: false, unifiedWindows: { seven_day: { utilization: 0.27, resetsAt: 1796598000, status: "allowed" } } } }
+    assert.deepEqual(foldAll([said]).limit, { status: "allowed", window: "seven_day", resetsAt: 1796598000, utilization: null })
+    const nearing = { type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "five_hour", resetsAt: 1796500000, utilization: 0.8 } }
+    const reached = { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1796500000 } }
+    assert.deepEqual(foldAll([said, nearing]).limit, { status: "allowed_warning", window: "five_hour", resetsAt: 1796500000, utilization: 0.8 })
+    assert.deepEqual(foldAll([said, nearing, reached]).limit, { status: "rejected", window: "five_hour", resetsAt: 1796500000, utilization: null })
+    // a status the SDK does not name changes nothing
+    assert.deepEqual(foldAll([nearing, { type: "rate_limit_event", rate_limit_info: { status: "paused" } }]).limit?.status, "allowed_warning")
+  })
+
+  test("a request tried again is the state while it is, and goes when anything more of the turn comes", () => {
+    const retry = { type: "system", subtype: "api_retry", attempt: 2, max_retries: 10, retry_delay_ms: 4000, error_status: 529, error: "overloaded" }
+    assert.deepEqual(foldAll([retry]).retry, { attempt: 2, max: 10, delayMs: 4000, error: "overloaded" })
+    // a connection that gave no answer has no status, and its error is the SDK's
+    assert.deepEqual(foldAll([{ ...retry, error_status: null, error: "unknown" }]).retry?.error, "unknown")
+    const after = live("talk").find((m) => (m as { type: string }).type === "stream_event")
+    assert.equal(foldAll([retry, after]).retry, null)
+    assert.equal(foldAll([retry, { type: "result", subtype: "success", terminal_reason: "completed" }]).retry, null)
+    // what the turn shows is otherwise as it was
+    assert.deepEqual(foldAll([retry, after]).items, foldAll([after]).items)
+  })
+
   test("folding changes nothing it was given, and skips what it does not know", () => {
     let state = deepFreeze(emptyConversation)
     for (const message of live("stop")) state = deepFreeze(applyMessage(state, deepFreeze(message)))

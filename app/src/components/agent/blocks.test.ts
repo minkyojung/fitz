@@ -29,6 +29,8 @@ const brief = (blocks: Block[]) =>
       ? `u:${block.text}`
       : block.type === "compact"
         ? (block.item ? "c" : "c…")
+        : block.type === "retry"
+          ? `r${block.retry.attempt}`
         : block.runs
           .map((run) =>
             run.type === "text"
@@ -125,6 +127,15 @@ describe("blocksOf: a compaction", () => {
     // compact.stored.json: the summary, then what the compaction kept, then the question after it
     const items = [compacted, thought("x"), said("a1"), user("q2"), said("a2")]
     assert.deepEqual(brief(blocksOf({ items })), ["c", "a[t] t:a1", "u:q2", "t:a2"])
+  })
+})
+
+describe("blocksOf: a request tried again", () => {
+  const retry = { attempt: 2, max: 10, delayMs: 4000, error: "overloaded" }
+  test("is said last, while it is, and Claude is not said to be thinking meanwhile", () => {
+    assert.deepEqual(brief(blocksOf({ items: [user("q")], working: true, retry })), ["u:q", "r2"])
+    // after what Claude did so far in the turn
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], working: true, retry })), ["u:q", "a[r1]", "r2"])
   })
 })
 

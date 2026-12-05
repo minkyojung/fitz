@@ -1,7 +1,7 @@
 // How a conversation with Claude is laid out on the page, worked out apart from drawing it so that it can be tested
 // alone (blocks.test.ts). Types only from elsewhere: Node runs the test without the page's import aliases.
 import type { Checks } from "@shared/checks.ts"
-import type { Conversation, Item } from "@shared/fold.ts"
+import type { Conversation, Item, Retry } from "@shared/fold.ts"
 import type { Ask } from "@shared/live-protocol.ts"
 
 export type Step = Extract<Item, { type: "thinking" | "tool" }>
@@ -35,6 +35,8 @@ export type Block =
   | { type: "claude"; key: string; runs: Run[]; end: End | null }
   /** Claude Code compacted the conversation here — or, with no item, is compacting it now. */
   | { type: "compact"; key: string; item: Extract<Item, { type: "compact" }> | null }
+  /** A request being tried again, while it is. */
+  | { type: "retry"; key: string; retry: Retry }
 
 /** Claude's writes in the conversation as the book has them now (`agentChanges`): standing, or taken back. */
 export interface Changes {
@@ -47,12 +49,13 @@ const NO_CHANGES: Changes = { standing: new Set(), undone: new Set() }
  *  its runs of thinking and tools as shadcn's trace pattern groups them, with how it ended under it. A tool waiting for
  *  the translator's answer is its question, in its place. A compaction stands between messages, ending the one before.
  *  What is being written goes at the end, and so does Claude's thinking before anything of it has come — or, while
- *  Claude Code compacts the conversation, that it does. */
+ *  Claude Code compacts the conversation or tries a request again, that it does. */
 export function blocksOf({
   items,
   live = null,
   working = false,
   compacting = false,
+  retry = null,
   asks = [],
   changes = NO_CHANGES,
 }: {
@@ -60,6 +63,7 @@ export function blocksOf({
   live?: Conversation["live"]
   working?: boolean
   compacting?: boolean
+  retry?: Retry | null
   asks?: readonly Ask[]
   changes?: Changes
 }): Block[] {
@@ -114,8 +118,10 @@ export function blocksOf({
   else if (live?.kind === "tool") activity("live", runs).writing = { id: live.id, name: live.name, text: live.text }
   // working, and nothing of it to show yet: not while a tool runs, nor while the translator is asked, nor while the
   // conversation is compacted (which says so itself, below)
-  else if (working && !compacting && !asks.length && !items.some((item) => item.type === "tool" && item.status === "running")) activity("live", runs).thinking = ""
+  else if (working && !compacting && !retry && !asks.length && !items.some((item) => item.type === "tool" && item.status === "running")) activity("live", runs).thinking = ""
   if (compacting) blocks.push({ type: "compact", key: "compacting", item: null })
+  // a request tried again is what is happening now, said last
+  if (retry) blocks.push({ type: "retry", key: "retry", retry })
   // a message with nothing in it is not drawn — unless how it ended has something to say (a turn that failed at once)
   return blocks.filter((block) => block.type !== "claude" || block.runs.length || block.end?.verdict || block.end?.stopped || block.end?.error)
 }

@@ -24,6 +24,25 @@ export type Item =
    *  none of that, only the summary, so read back they are null. `error`: the compaction failed, and why. */
   | { type: "compact"; trigger: "auto" | "manual" | null; before: number | null; after: number | null; ms: number | null; summary: string | null; error: string | null }
 
+/** The plan's limit as Claude Code last said it (claude.ai subscriptions): allowed, nearing it, or reached. `window`:
+ *  which limit ("five_hour", "seven_day"…); `resetsAt`: when it resets, in seconds since 1970; `utilization`: how much of
+ *  it is used, 0 to 1 — each when said. */
+export interface Limit {
+  status: "allowed" | "allowed_warning" | "rejected"
+  window: string | null
+  resetsAt: number | null
+  utilization: number | null
+}
+
+/** A request to the API that failed and is tried again: which try this is, of how many, after how long, and why (the
+ *  SDK's error code, "overloaded"…). */
+export interface Retry {
+  attempt: number
+  max: number
+  delayMs: number
+  error: string | null
+}
+
 export interface Conversation {
   /** Claude Code's id for the conversation; null before its first word. */
   sessionId: string | null
@@ -31,6 +50,10 @@ export interface Conversation {
   status: "idle" | "running"
   /** Claude Code is compacting the conversation right now. */
   compacting: boolean
+  /** The plan's limit as last said; null until it is. */
+  limit: Limit | null
+  /** A request being tried again right now; gone once anything more of the turn comes. */
+  retry: Retry | null
   items: Item[]
   /** What is being written right now, as far as it has come: Claude's words or thinking, or what it is giving a tool —
    *  the tool call's id and name, and its input as far as it has come (JSON, not yet whole). */
@@ -42,7 +65,7 @@ export interface Conversation {
   error: string | null
 }
 
-export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", compacting: false, items: [], live: null, spent: 0, error: null }
+export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", compacting: false, limit: null, retry: null, items: [], live: null, spent: 0, error: null }
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value)
@@ -65,9 +88,20 @@ function toolResult(block: Json): unknown {
   }
 }
 
+const LIMIT_STATUSES = ["allowed", "allowed_warning", "rejected"] as const
+
 export function applyMessage(state: Conversation, message: unknown): Conversation {
   if (!isObject(message)) return state
+  // a request tried again is over once anything more of the turn comes
+  if (state.retry && (message.type === "stream_event" || message.type === "assistant" || message.type === "result")) state = { ...state, retry: null }
   switch (message.type) {
+    case "rate_limit_event": {
+      const info = isObject(message.rate_limit_info) ? message.rate_limit_info : {}
+      const status = LIMIT_STATUSES.find((s) => s === info.status)
+      if (!status) return state
+      return { ...state, limit: { status, window: text(info.rateLimitType) || null, resetsAt: count(info.resetsAt), utilization: count(info.utilization) } }
+    }
+
     case "system": {
       if (message.subtype === "init") return { ...state, sessionId: text(message.session_id) || state.sessionId, model: text(message.model) || state.model }
       if (message.subtype === "session_state_changed" && (message.state === "running" || message.state === "idle")) return { ...state, status: message.state }
@@ -77,6 +111,7 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
         if (message.compact_result === "failed") return { ...state, compacting, items: [...state.items, compaction({ error: text(message.compact_error) || "it failed" })] }
         return compacting === state.compacting ? state : { ...state, compacting }
       }
+      if (message.subtype === "api_retry") return { ...state, retry: { attempt: count(message.attempt) ?? 1, max: count(message.max_retries) ?? 0, delayMs: count(message.retry_delay_ms) ?? 0, error: text(message.error) || null } }
       if (message.subtype === "compact_boundary") {
         const meta = isObject(message.compact_metadata) ? message.compact_metadata : {}
         const trigger = meta.trigger === "auto" || meta.trigger === "manual" ? meta.trigger : null

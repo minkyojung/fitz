@@ -33,6 +33,8 @@ export const ConversationState = z.strictObject({
   model: z.string().nullable(),
   status: z.enum(["idle", "running"]),
   compacting: z.boolean(),
+  limit: z.strictObject({ status: z.enum(["allowed", "allowed_warning", "rejected"]), window: z.string().nullable(), resetsAt: z.number().nullable(), utilization: z.number().nullable() }).nullable(),
+  retry: z.strictObject({ attempt: z.number(), max: z.number(), delayMs: z.number(), error: z.string().nullable() }).nullable(),
   items: z.array(Item),
   live: z.union([z.strictObject({ kind: z.enum(["text", "thinking"]), text: z.string() }), z.strictObject({ kind: z.literal("tool"), id: z.string(), name: z.string(), text: z.string() })]).nullable(),
   spent: z.number(),

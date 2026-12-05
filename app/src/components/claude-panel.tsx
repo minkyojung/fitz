@@ -8,6 +8,7 @@ import { WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
 import { ConversationView } from "@/components/agent/conversation-view"
+import { UsageLimit } from "@/components/agent/usage-limit"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
@@ -15,6 +16,7 @@ import { request } from "@/data/api"
 import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
+import { useNow } from "@/hooks/use-now"
 
 const NO_CHANGES: AgentChange[] = []
 /** Claude Code's errors of a sign-in: the panel asks after it again. */
@@ -91,6 +93,8 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
   // signed out, nothing is sent: what is sent then is refused, and the refusal kept in the conversation's file for good
   const signedOut = auth?.loggedIn === false
   const [draft, setDraft] = useState("")
+  // what the plan's limit is said from: when it resets is said again as time passes
+  const now = useNow()
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
 
@@ -153,6 +157,12 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
             </span>
           </div>
           <Button size="xs" className="shrink-0" onClick={() => void signIn()}>Sign in</Button>
+        </div>
+      )}
+      {/* the plan's limit, as it nears and once it is reached: seen before a message is sent */}
+      {conversation?.limit && conversation.limit.status !== "allowed" && (
+        <div className="shrink-0 px-3 pt-3">
+          <UsageLimit limit={conversation.limit} now={now} />
         </div>
       )}
       <div className="flex shrink-0 items-end gap-2 border-t p-3">
