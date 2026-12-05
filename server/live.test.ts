@@ -237,6 +237,20 @@ describe("the live channel", () => {
     assert.deepEqual(page.heard.find((m) => m.type === "usage"), { type: "usage", convId: "conv-a", ...(await host.usage("conv-a")) })
   })
 
+  test("the models offered can be asked for, and a model and effort chosen is said to every page", async () => {
+    const page = connect()
+    const other = connect()
+    await page.next()
+    await other.next()
+    tell(page.ws, { type: "models", convId: "conv-a" })
+    await until(() => page.heard.some((m) => m.type === "models"), "the models arrive")
+    assert.deepEqual(page.heard.find((m) => m.type === "models"), { type: "models", convId: "conv-a", models: await host.models("conv-a") })
+    tell(page.ws, { type: "choose", convId: "conv-a", choice: { model: "claude-haiku-5-5", effort: "low" } })
+    const chosen = (m: { type: string }) => m.type === "snapshot" && (m as { choice?: { model: string } }).choice?.model === "claude-haiku-5-5"
+    await until(() => page.heard.some(chosen) && other.heard.some(chosen), "every page hears the choice")
+    assert.deepEqual((await host.open("conv-a"))?.choice, { model: "claude-haiku-5-5", effort: "low" })
+  })
+
   test("stop reaches Claude Code; a conversation that is not there, or words that are not a message, get an error", async () => {
     const page = connect()
     await page.next()

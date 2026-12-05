@@ -9,10 +9,11 @@ import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sd
 
 import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
 import type { Checks, Failure } from "../../shared/checks.ts"
-import { DECLINED, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type ContextUsage, type Place, type PlanUsage } from "../../shared/live-protocol.ts"
+import { DECLINED, Effort, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type Choice, type ContextUsage, type ModelChoice, type Place, type PlanUsage } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import { checkTranslations, reasonFor } from "./checks.ts"
+import { fitEffort } from "./models.ts"
 import { egressLog, type Sent } from "./egress.ts"
 import type { SessionStore } from "./keep.ts"
 import { describePlace } from "./place.ts"
@@ -28,6 +29,8 @@ export interface Snapshot {
   working: boolean
   /** The writes Claude is waiting to be allowed. */
   asks: Ask[]
+  /** The model and effort the conversation's Claude is run at, as chosen for it. */
+  choice: Choice
 }
 
 export type HostEvent =
@@ -131,8 +134,14 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     /** The notes of where the translator was, each with the message it goes with, in the order sent: Claude Code asks
      *  for one as it takes the message (docs/assistant.md §13). */
     notes: { text: string; note: string }[]
+    /** The model and effort chosen for it, as kept: read once, when it is held, and kept with it as it is chosen —
+     *  saying the conversation never reads the book (it is said as the host closes, too). */
+    choice: Choice
   }
-  const hold = (state: Conversation, read: boolean): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [] })
+  /** The model and effort chosen for a conversation, from what is kept: an effort the prototype kept that is no level
+   *  now is the default. */
+  const choiceOf = (kept: { model: string; effort: string } | null): Choice => ({ model: kept?.model ?? DEFAULTS.model, effort: Effort.catch(DEFAULTS.effort).parse(kept?.effort) })
+  const hold = (state: Conversation, read: boolean, choice: Choice): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [], choice })
   const restless = (held: Held) => {
     if (held.idle) clearTimeout(held.idle)
     held.idle = null
@@ -158,6 +167,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   const conversations = new Map<string, Held>()
   /** How much of the plan's limits is used, as any conversation's Claude Code last said. */
   let lastPlan: PlanUsage | null = null
+  /** The models Claude Code offers, as any last said. */
+  let lastModels: ModelChoice[] | null = null
   const watchers = new Set<(event: HostEvent) => void>()
   const say = (event: HostEvent) => {
     for (const heard of watchers) {
@@ -168,7 +179,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       }
     }
   }
-  const snapshot = (convId: string, held: Held): Snapshot => ({ convId, state: held.state, working: held.state.status === "running", asks: [...held.asks.values()].map((a) => a.ask) })
+  const snapshot = (convId: string, held: Held): Snapshot => ({ convId, state: held.state, working: held.state.status === "running", asks: [...held.asks.values()].map((a) => a.ask), choice: held.choice })
   /** Nobody is left to answer: the turn stopped, or its Claude Code has gone. */
   const withdrawAsks = (held: Held) => {
     for (const { settle } of [...held.asks.values()]) settle("cancelled")
@@ -247,7 +258,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     const record = records.conversation(convId)
     if (!record) return null
     // one from before this run: its session id is what the next message goes on with
-    const conversation = hold({ ...emptyConversation, sessionId: record.sessionId, model: record.model }, record.sessionId === null)
+    const conversation = hold({ ...emptyConversation, sessionId: record.sessionId, model: record.model }, record.sessionId === null, choiceOf(record))
     conversations.set(convId, conversation)
     return conversation
   }
@@ -347,7 +358,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     async start(convId: string): Promise<Snapshot> {
       if (!find(convId)) {
         records.create(convId, DEFAULTS.model, DEFAULTS.effort)
-        conversations.set(convId, hold(emptyConversation, true))
+        conversations.set(convId, hold(emptyConversation, true, choiceOf(null)))
       }
       const conversation = find(convId)!
       await readBack(convId, conversation)
@@ -362,6 +373,40 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     },
     /** The conversations something was said in, the one used last first. */
     list: () => records.list(),
+    /** The models Claude Code offers, asked of the conversation's while it runs — never started to be asked — and as
+     *  any last said otherwise. */
+    async models(convId: string): Promise<ModelChoice[] | null> {
+      const session = conversations.get(convId)?.session
+      if (session) {
+        try {
+          lastModels = (await session.models()) ?? lastModels
+        } catch (e) {
+          console.error(`The models of conversation ${convId} could not be asked:`, e instanceof Error ? e.message : String(e))
+        }
+      }
+      return lastModels
+    },
+    /** Run the conversation's Claude at this model and effort from now on: kept, so that a Claude Code started for it
+     *  later is, and said to the one running now, if one is. A model not offered is refused (when what is offered is
+     *  known); an effort the model cannot run at is the nearest it can (fitEffort). Every page hears the choice. */
+    async choose(convId: string, choice: Choice): Promise<void> {
+      const conversation = find(convId)
+      if (!conversation) throw new Error(`no conversation ${convId}`)
+      const offered = lastModels?.find((m) => m.value === choice.model)
+      if (lastModels && !offered) throw new Error(`${choice.model} is not a model Claude Code offers`)
+      const effort = fitEffort(offered?.efforts ?? [], choice.effort)
+      conversation.choice = { model: choice.model, effort }
+      record(convId, "The conversation's model", () => records.choose(convId, choice.model, effort))
+      if (conversation.session) {
+        try {
+          await conversation.session.choose(choice.model, effort)
+        } catch (e) {
+          // kept all the same: the next Claude Code started for it is run so
+          console.error(`The model of conversation ${convId} could not be changed in its running Claude Code:`, e instanceof Error ? e.message : String(e))
+        }
+      }
+      say({ type: "snapshot", ...snapshot(convId, conversation) })
+    },
     /** How much the conversation's context and the plan's limits are used, asked of its Claude Code while it runs. The
      *  plan's limits are the account's: as last said by any, so they can be shown while none runs. Never started to
      *  be asked; what cannot be answered is none. */
@@ -395,7 +440,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
         const kept = records.conversation(convId)
         if (kept && kept.title === null) record(convId, "The conversation's name", () => records.setTitle(convId, titleOf(text)))
         const session = openSession({
-          cwd: agentDir, book, writer, model: kept?.model ?? DEFAULTS.model, effort: (kept?.effort ?? DEFAULTS.effort) as SessionConfig["effort"], resume: conversation.state.sessionId ?? undefined,
+          cwd: agentDir, book, writer, model: conversation.choice.model, effort: conversation.choice.effort, resume: conversation.state.sessionId ?? undefined,
           ask: asking(convId, conversation),
           wrote: (segmentId, before, version) => wrote(conversation, segmentId, before, version),
           sent: (tool, toolUseId, text) => egress({ convId, kind: "tool", tool, toolUseId, text }),

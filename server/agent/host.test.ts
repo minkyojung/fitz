@@ -19,7 +19,7 @@ import { createAgentHost, type HostEvent } from "./host.ts"
 import { FIXTURE_PARAGRAPHS } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
 import { DEFAULTS, type Session, type SessionConfig } from "./session.ts"
-import { STUB_CONTEXT, STUB_PLAN, recording, stubSessions, stubStore } from "./stub-session.ts"
+import { STUB_CONTEXT, STUB_MODELS, STUB_PLAN, recording, stubSessions, stubStore } from "./stub-session.ts"
 import { makeWrite } from "./tools.ts"
 
 /** The preview of a write of a translation, as these tests expect it to be. */
@@ -372,6 +372,33 @@ describe("the host of the conversations", () => {
     await host.start("use-2")
     assert.deepEqual(await host.usage("use-2"), { context: null, plan: STUB_PLAN })
     assert.equal(sessions.opened.length, 1, "nothing was started to be asked")
+    await host.close()
+  })
+
+  test("a conversation's model and effort: as kept, chosen before Claude Code runs and when it does, heard by every page", async () => {
+    const { host, sessions, heard } = make("talk")
+    const begun = await host.start("pick-1")
+    assert.deepEqual(begun.choice, { model: DEFAULTS.model, effort: DEFAULTS.effort })
+    // which models there are is not known until a Claude Code has said: nothing is started to ask
+    assert.equal(await host.models("pick-1"), null)
+    assert.equal(sessions.opened.length, 0)
+
+    // chosen before any runs: kept, said, and the Claude Code started next is run so
+    await host.choose("pick-1", { model: "claude-haiku-5-5", effort: "low" })
+    assert.deepEqual(heard.filter((e) => e.type === "snapshot" && e.convId === "pick-1").at(-1)?.type === "snapshot" && (heard.filter((e) => e.type === "snapshot").at(-1) as { choice: unknown }).choice, { model: "claude-haiku-5-5", effort: "low" })
+    assert.deepEqual({ ...sql.prepare("SELECT model, effort FROM agent_conversation WHERE id = 'pick-1'").get() }, { model: "claude-haiku-5-5", effort: "low" })
+    await host.send("pick-1", "하나")
+    await settle()
+    assert.deepEqual([sessions.opened[0]!.config.model, sessions.opened[0]!.config.effort], ["claude-haiku-5-5", "low"])
+    assert.deepEqual(await host.models("pick-1"), STUB_MODELS)
+
+    // chosen while it runs: said to it at once; an effort the model cannot run at is the nearest it can
+    await host.choose("pick-1", { model: "claude-haiku-5-5", effort: "max" })
+    assert.deepEqual(sessions.opened[0]!.chosen, [{ model: "claude-haiku-5-5", effort: "high" }])
+    assert.deepEqual((await host.open("pick-1"))!.choice, { model: "claude-haiku-5-5", effort: "high" })
+    // a model Claude Code does not offer is refused, and nothing changes
+    await assert.rejects(host.choose("pick-1", { model: "claude-nothing-1", effort: "low" }), /not a model Claude Code offers/)
+    assert.deepEqual((await host.open("pick-1"))!.choice, { model: "claude-haiku-5-5", effort: "high" })
     await host.close()
   })
 

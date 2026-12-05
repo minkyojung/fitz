@@ -35,6 +35,7 @@ export function openRecords(path: string) {
   const create = db.prepare("INSERT OR IGNORE INTO agent_conversation(id, model, effort) VALUES (?, ?, ?)")
   const setSession = db.prepare("UPDATE agent_conversation SET session_id = ?, used_at = datetime('now') WHERE id = ?")
   const setTitle = db.prepare("UPDATE agent_conversation SET title = ? WHERE id = ? AND title IS NULL")
+  const choose = db.prepare("UPDATE agent_conversation SET model = ?, effort = ? WHERE id = ?")
   const used = db.prepare("UPDATE agent_conversation SET used_at = datetime('now') WHERE session_id = ?")
   const turns = db.prepare("SELECT user_uuid, reason, is_error, ms, cost, checks FROM agent_turn WHERE session_id = ?")
   // the free conversations something was said in, the one used last first. (The prototype's task conversations —
@@ -61,6 +62,10 @@ export function openRecords(path: string) {
     /** The turns' ends kept for a session. */
     turns(sessionId: string): KeptTurn[] {
       return turns.all(sessionId).map((r) => ({ userUuid: String(r.user_uuid), reason: String(r.reason), isError: r.is_error === 1, ms: r.ms === null ? null : Number(r.ms), cost: r.cost === null ? null : Number(r.cost), checks: readChecks(r.checks === null ? null : String(r.checks)) }))
+    },
+    /** The model and effort the conversation's Claude is run at from now on. */
+    choose(id: string, model: string, effort: string): void {
+      choose.run(model, effort, id)
     },
     /** Name a conversation that has no name yet. */
     setTitle(id: string, title: string): void {

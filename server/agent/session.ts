@@ -10,7 +10,8 @@ import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMess
 
 import type { BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
-import type { ContextUsage, PlanUsage } from "../../shared/live-protocol.ts"
+import type { ContextUsage, ModelChoice, PlanUsage } from "../../shared/live-protocol.ts"
+import { modelsFrom } from "./models.ts"
 import { READ_TOOLS, fitzServer } from "./tools.ts"
 import { contextFrom, planFrom } from "./usage.ts"
 
@@ -198,6 +199,14 @@ export function openSession(config: SessionConfig, sdk: { query: typeof query } 
     /** How much of the context window the conversation uses, counted by category (measured 2026-12-05: 315 ms, adds
      *  nothing to what is spent). Null when the answer cannot be read. */
     contextUsage: async (): Promise<ContextUsage | null> => contextFrom(await q.getContextUsage({ detail: "full" })),
+    /** The models Claude Code offers, one a family (models.ts). Null when the answer cannot be read. */
+    models: async (): Promise<ModelChoice[] | null> => modelsFrom(await q.supportedModels()),
+    /** Run the turns from now on at this model and effort (measured 2026-12-05: 873 ms and 4–9 ms; the model reaches
+     *  the next turn's init, the effort is not said back). */
+    async choose(model: string, effort: Effort): Promise<void> {
+      await q.setModel(model)
+      await q.applyFlagSettings({ effortLevel: effort })
+    },
     /** How much of the plan's limits is used, as /usage says it — an API the SDK marks experimental: read in usage.ts
      *  alone, and none when it is not as it was. */
     planUsage: async (): Promise<PlanUsage | null> => planFrom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })),

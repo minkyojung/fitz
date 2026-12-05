@@ -12,7 +12,7 @@ import { join } from "node:path"
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
-import type { ContextUsage, PlanUsage } from "../../shared/live-protocol.ts"
+import type { ContextUsage, Effort, ModelChoice, PlanUsage } from "../../shared/live-protocol.ts"
 import type { ClaudeAccount } from "./auth.ts"
 import type { SessionStore } from "./keep.ts"
 import type { Session, SessionConfig } from "./session.ts"
@@ -33,13 +33,17 @@ const ranToItsEnd = (message: SDKMessage): boolean => message.type === "result" 
 
 /** How much is used, as a stand-in session says it. */
 export const STUB_CONTEXT: ContextUsage = { used: 35246, max: 1000000, percent: 4, rows: [{ id: "messages", name: "Messages", tokens: 35246, kind: "used" }, { id: "free_space", name: "Free space", tokens: 964754, kind: "free" }] }
+export const STUB_MODELS: ModelChoice[] = [
+  { value: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "claude-haiku-5-5", name: "Haiku 5.5", efforts: ["low", "medium", "high"] },
+]
 export const STUB_PLAN: PlanUsage = { windows: [{ label: "Current week (all models)", percent: 28, resetsAt: "2026-12-06T23:00:00+00:00" }] }
 
 /** What a test may look at and do to the sessions it stood in for. */
 export interface StubSessions {
   open: (config: SessionConfig) => Session
   /** Every session opened, with the config it was opened with. */
-  opened: { config: SessionConfig; sent: string[]; notes: (string | null)[]; interrupted: number; closed: boolean; usageAsked: number; die: (error?: Error) => void }[]
+  opened: { config: SessionConfig; sent: string[]; notes: (string | null)[]; interrupted: number; closed: boolean; usageAsked: number; chosen: { model: string; effort: Effort }[]; die: (error?: Error) => void }[]
 }
 
 export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {}): StubSessions {
@@ -58,7 +62,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         queue.push(item)
         wake?.()
       }
-      const record = { config, sent: [] as string[], notes: [] as (string | null)[], interrupted: 0, closed: false, usageAsked: 0, die: (error?: Error) => push(error ?? null) }
+      const record = { config, sent: [] as string[], notes: [] as (string | null)[], interrupted: 0, closed: false, usageAsked: 0, chosen: [] as { model: string; effort: Effort }[], die: (error?: Error) => push(error ?? null) }
       opened.push(record)
       let turn = 0
       /** The turn being replayed was stopped. */
@@ -132,6 +136,12 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         async planUsage() {
           record.usageAsked++
           return STUB_PLAN
+        },
+        async models() {
+          return STUB_MODELS
+        },
+        async choose(model: string, effort: Effort) {
+          record.chosen.push({ model, effort })
         },
       }
     },
