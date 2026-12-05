@@ -51,6 +51,7 @@ export function attachLive(server: Server, o: { writer: Writer; host: AgentHost;
       const said = parsed.data
       const act = async () => {
         if (said.type === "list") return say(ws, { type: "conversations", conversations: o.host.list() })
+        if (said.type === "usage") return say(ws, { type: "usage", convId: said.convId, ...(await o.host.usage(said.convId)) })
         if (said.type === "start") return say(ws, { type: "snapshot", ...(await o.host.start(said.convId)) })
         if (said.type === "open") {
           const snapshot = await o.host.open(said.convId)

@@ -120,6 +120,24 @@ export const Place = z.strictObject({
 })
 export type Place = z.infer<typeof Place>
 
+/** How much of the context window a conversation uses, as Claude Code counts it: in all, and by what fills it (its
+ *  system prompt, tools, the messages; the room kept for compacting; the space left). */
+export const ContextUsage = z.strictObject({
+  used: z.number(),
+  max: z.number(),
+  /** Of the window, 0 to 100. */
+  percent: z.number(),
+  rows: z.array(z.strictObject({ id: z.string(), name: z.string(), tokens: z.number(), kind: z.enum(["used", "free", "buffer", "deferred"]) })),
+})
+export type ContextUsage = z.infer<typeof ContextUsage>
+
+/** How much of the plan's limits is used, as claude.ai says it: each window (the current session, the week, a model's
+ *  week), its use 0 to 100, and when it resets (ISO 8601). */
+export const PlanUsage = z.strictObject({
+  windows: z.array(z.strictObject({ label: z.string(), percent: z.number(), resetsAt: z.string().nullable() })),
+})
+export type PlanUsage = z.infer<typeof PlanUsage>
+
 /** The page's id for a conversation: a uuid it made. */
 const ConvId = z.string().min(1).max(100)
 
@@ -135,6 +153,8 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("stop"), convId: ConvId }),
   /** Ask for the conversations there are: answered with `conversations`. */
   z.strictObject({ type: z.literal("list") }),
+  /** Ask how much the conversation's context and the plan's limits are used: answered with `usage`. */
+  z.strictObject({ type: z.literal("usage"), convId: ConvId }),
   /** The translator's answer to a write Claude asked to make. "always": this one, and every later one by the same
    *  tool in this conversation, unasked. */
   z.strictObject({ type: z.literal("answer"), convId: ConvId, toolUseId: z.string().min(1).max(200), decision: z.enum(["allow", "always", "deny"]) }),
@@ -156,6 +176,9 @@ export const ServerMessage = z.discriminatedUnion("type", [
   /** Claude asks to make a write: it waits until the translator answers, or the turn is stopped. */
   z.strictObject({ type: z.literal("ask"), convId: ConvId, ask: Ask }),
   /** A write that was asked about no longer is: answered, or withdrawn ("cancelled") when the turn stopped. */
+  /** How much is used: the context while the conversation's Claude Code runs (null when it does not), and the plan's
+   *  limits as last said (null when they never were, or cannot be read). */
+  z.strictObject({ type: z.literal("usage"), convId: ConvId, context: ContextUsage.nullable(), plan: PlanUsage.nullable() }),
   z.strictObject({ type: z.literal("asked"), convId: ConvId, toolUseId: z.string(), decision: z.enum(["allow", "always", "deny", "cancelled"]) }),
   /** What the page sent could not be taken, or a conversation's Claude Code failed. */
   z.strictObject({ type: z.literal("error"), convId: ConvId.optional(), message: z.string() }),

@@ -10,7 +10,9 @@ import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMess
 
 import type { BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
+import type { ContextUsage, PlanUsage } from "../../shared/live-protocol.ts"
 import { READ_TOOLS, fitzServer } from "./tools.ts"
+import { contextFrom, planFrom } from "./usage.ts"
 
 export const DEFAULTS = { model: "claude-opus-5-5", effort: "medium" } as const
 export type Effort = NonNullable<Options["effort"]>
@@ -193,6 +195,12 @@ export function openSession(config: SessionConfig, sdk: { query: typeof query } 
     },
     /** Stop the turn. The session stays. */
     interrupt: () => q.interrupt(),
+    /** How much of the context window the conversation uses, counted by category (measured 2026-12-05: 315 ms, adds
+     *  nothing to what is spent). Null when the answer cannot be read. */
+    contextUsage: async (): Promise<ContextUsage | null> => contextFrom(await q.getContextUsage({ detail: "full" })),
+    /** How much of the plan's limits is used, as /usage says it — an API the SDK marks experimental: read in usage.ts
+     *  alone, and none when it is not as it was. */
+    planUsage: async (): Promise<PlanUsage | null> => planFrom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })),
     /** End the session. return(), not close(): it resolves once Claude Code has exited, and on its way out Claude Code
      *  still writes to the conversation's file, so whatever follows must wait for this. */
     async close(): Promise<void> {

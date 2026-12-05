@@ -9,7 +9,7 @@ import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sd
 
 import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
 import type { Checks, Failure } from "../../shared/checks.ts"
-import { DECLINED, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type Place } from "../../shared/live-protocol.ts"
+import { DECLINED, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type ContextUsage, type Place, type PlanUsage } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import { checkTranslations, reasonFor } from "./checks.ts"
@@ -156,6 +156,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     held.idle.unref?.()
   }
   const conversations = new Map<string, Held>()
+  /** How much of the plan's limits is used, as any conversation's Claude Code last said. */
+  let lastPlan: PlanUsage | null = null
   const watchers = new Set<(event: HostEvent) => void>()
   const say = (event: HostEvent) => {
     for (const heard of watchers) {
@@ -360,6 +362,25 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     },
     /** The conversations something was said in, the one used last first. */
     list: () => records.list(),
+    /** How much the conversation's context and the plan's limits are used, asked of its Claude Code while it runs. The
+     *  plan's limits are the account's: as last said by any, so they can be shown while none runs. Never started to
+     *  be asked; what cannot be answered is none. */
+    async usage(convId: string): Promise<{ context: ContextUsage | null; plan: PlanUsage | null }> {
+      const session = conversations.get(convId)?.session ?? null
+      const asked = async <T,>(ask: (session: Session) => Promise<T | null>, what: string): Promise<T | null> => {
+        if (!session) return null
+        try {
+          return await ask(session)
+        } catch (e) {
+          console.error(`${what} of conversation ${convId} could not be asked:`, e instanceof Error ? e.message : String(e))
+          return null
+        }
+      }
+      const context = await asked((s) => s.contextUsage(), "How much of the context is used")
+      const plan = await asked((s) => s.planUsage(), "How much of the plan is used")
+      if (plan) lastPlan = plan
+      return { context, plan: plan ?? lastPlan }
+    },
     /** Say something to Claude, with a note of where in the book the translator is, if the page said. Claude Code is
      *  started if it is not running — going on with the conversation's session, if it had one. */
     async send(convId: string, text: string, place: Place | null = null): Promise<void> {

@@ -8,6 +8,7 @@ import { WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
 import { ConversationView } from "@/components/agent/conversation-view"
+import { UsageCard } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -182,6 +183,9 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
             submit()
           }}
         />
+        {/* how much of the context and the plan is used; and compacting, which is Claude Code's own /compact (a command,
+            so no note of where the translator is goes with it) */}
+        <UsageCard convId={convId} canCompact={items.length > 0 && !working && !signedOut} onCompact={() => send("/compact", null)} />
         {working ? (
           <Button variant="outline" size="icon" aria-label="Stop" onClick={stop}>
             <HugeiconsIcon icon={StopIcon} strokeWidth={2} />

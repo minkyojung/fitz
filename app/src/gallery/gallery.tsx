@@ -3,11 +3,12 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 
 import type { Item } from "@shared/fold.ts"
-import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask } from "@shared/live-protocol.ts"
+import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask, type ContextUsage, type PlanUsage } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
 import { Compaction } from "@/components/agent/compaction"
 import { Retrying } from "@/components/agent/retrying"
+import { UsageCard, UsageDetails } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import type { End } from "@/components/agent/blocks"
 import { ConversationView } from "@/components/agent/conversation-view"
@@ -100,6 +101,27 @@ const ENDED: { label: string; end: End }[] = [
   { label: "From before times were kept", end: { ms: null, verdict: { checked: [3], rounds: [[]] }, stopped: false, error: null } },
 ]
 
+/** What the usage card holds, in each state it has. */
+const WEEK = "2026-12-06T23:00:00.778780+00:00"
+const PLAN: PlanUsage = { windows: [{ label: "Current week (all models)", percent: 28, resetsAt: WEEK }, { label: "Current week (Fable)", percent: 39, resetsAt: WEEK }] }
+const row = (id: string, name: string, tokens: number, kind: "used" | "free" | "buffer" = "used") => ({ id, name, tokens, kind })
+const USAGES: { label: string; usage: { context: ContextUsage | null; plan: PlanUsage | null } | undefined }[] = [
+  {
+    label: "a long conversation (Octave's figures)",
+    usage: {
+      context: { used: 686500, max: 1000000, percent: 69, rows: [row("system_prompt", "System prompt", 3000), row("system_tools", "System tools", 8000), row("mcp_instructions", "MCP server instructions", 1000), row("skills", "Skills", 6000), row("messages", "Messages", 670000), row("autocompact_buffer", "Autocompact buffer", 33000, "buffer"), row("free_space", "Free space", 280000, "free")] },
+      plan: PLAN,
+    },
+  },
+  {
+    label: "after one answer (as measured 2026-12-05)",
+    usage: { context: { used: 35246, max: 1000000, percent: 4, rows: [row("mcp_tools", "MCP tools", 32957), row("mcp_instructions", "MCP server instructions", 767), row("messages", "Messages", 1522), row("autocompact_buffer", "Autocompact buffer", 33000, "buffer"), row("free_space", "Free space", 931754, "free")] }, plan: { windows: [{ label: "Current week (all models)", percent: 28, resetsAt: WEEK }, { label: "Current week (Fable)", percent: 40, resetsAt: WEEK }] } },
+  },
+  { label: "Claude Code not running", usage: { context: null, plan: PLAN } },
+  { label: "with an API key (no plan)", usage: { context: { used: 35246, max: 1000000, percent: 4, rows: [row("messages", "Messages", 35246), row("free_space", "Free space", 964754, "free")] }, plan: null } },
+  { label: "being asked", usage: undefined },
+]
+
 /** The moment the limits are said from, in seconds since 1970. */
 const NOW = Math.floor(Date.now() / 1000)
 
@@ -147,6 +169,22 @@ function Pieces() {
           <ToolCall tool={tool("add_translator_note", "running", { id: 9, quote: "저울", body: "…", expectVersion: 1 })} />
           <ToolCall tool={tool("set_note", "done", { noteId: 2, body: "…", expectBody: null })} />
         </Trace>
+      </Panel>
+      {USAGES.map(({ label, usage }) => (
+        <Panel key={label} title={`UsageCard: ${label}`}>
+          <div className="rounded-xl border bg-popover p-4 shadow-md">
+            <UsageDetails usage={usage} canCompact onCompact={() => {}} />
+          </div>
+        </Panel>
+      ))}
+      <Panel title="UsageCard: where it opens from">
+        <div className="-mx-3 -mb-3 flex items-end gap-2 border-t p-3">
+          <Textarea rows={2} placeholder="Message Claude" className="resize-none" />
+          <UsageCard convId="gallery" canCompact onCompact={() => {}} />
+          <Button size="icon" aria-label="Send" disabled>
+            ↑
+          </Button>
+        </div>
       </Panel>
       <Panel title="UsageLimit">
         <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />

@@ -229,6 +229,14 @@ describe("the live channel", () => {
     assert.deepEqual(listed.conversations, host.list())
   })
 
+  test("how much is used can be asked for: the answer is the host's", async () => {
+    const page = connect()
+    await page.next()
+    tell(page.ws, { type: "usage", convId: "conv-a" })
+    await until(() => page.heard.some((m) => m.type === "usage"), "the answer arrives")
+    assert.deepEqual(page.heard.find((m) => m.type === "usage"), { type: "usage", convId: "conv-a", ...(await host.usage("conv-a")) })
+  })
+
   test("stop reaches Claude Code; a conversation that is not there, or words that are not a message, get an error", async () => {
     const page = connect()
     await page.next()

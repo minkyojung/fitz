@@ -19,7 +19,7 @@ import { createAgentHost, type HostEvent } from "./host.ts"
 import { FIXTURE_PARAGRAPHS } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
 import { DEFAULTS, type Session, type SessionConfig } from "./session.ts"
-import { recording, stubSessions, stubStore } from "./stub-session.ts"
+import { STUB_CONTEXT, STUB_PLAN, recording, stubSessions, stubStore } from "./stub-session.ts"
 import { makeWrite } from "./tools.ts"
 
 /** The preview of a write of a translation, as these tests expect it to be. */
@@ -349,6 +349,41 @@ describe("the host of the conversations", () => {
     assert.equal(sessions.opened[1]!.config.resume, sessionId)
     assert.deepEqual(sessions.opened[1]!.sent, ["둘"])
     assert.equal(await turns(host, "idle-1"), 2)
+    await host.close()
+  })
+
+  test("how much is used is asked of the conversation's Claude Code while it runs; the plan's limits as last said once it has gone", async () => {
+    const { host, sessions } = make("talk", { idleMs: 40 })
+    await host.start("use-1")
+    // nothing has run yet: nothing is asked, and nothing is started to ask it
+    assert.deepEqual(await host.usage("use-1"), { context: null, plan: null })
+    assert.equal(sessions.opened.length, 0)
+
+    await host.send("use-1", "하나")
+    await settle()
+    assert.deepEqual(await host.usage("use-1"), { context: STUB_CONTEXT, plan: STUB_PLAN })
+    assert.equal(sessions.opened[0]!.usageAsked, 2)
+
+    // gone idle: the context is that Claude Code's, gone with it; the plan's limits are the account's, and stay
+    await wait(100)
+    assert.equal(sessions.opened[0]!.closed, true)
+    assert.deepEqual(await host.usage("use-1"), { context: null, plan: STUB_PLAN })
+    // another conversation, never run, hears the account's limits too
+    await host.start("use-2")
+    assert.deepEqual(await host.usage("use-2"), { context: null, plan: STUB_PLAN })
+    assert.equal(sessions.opened.length, 1, "nothing was started to be asked")
+    await host.close()
+  })
+
+  test("what Claude Code cannot answer of how much is used is none, and the rest is answered", async () => {
+    const sessions = stubSessions("talk")
+    const store = stubStore("talk")
+    const openSession = (config: SessionConfig): Session => ({ ...sessions.open(config), planUsage: async () => { throw new Error("the usage endpoint is down") } })
+    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession })
+    await host.start("use-3")
+    await host.send("use-3", "하나")
+    await settle()
+    assert.deepEqual(await host.usage("use-3"), { context: STUB_CONTEXT, plan: null })
     await host.close()
   })
 
