@@ -8,6 +8,8 @@ import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask, type ContextUsage, type Pl
 import { AssistantText } from "@/components/agent/assistant-text"
 import { Compaction } from "@/components/agent/compaction"
 import { Retrying } from "@/components/agent/retrying"
+import { ModelEffort, type Effort, type ModelChoice } from "@/components/agent/model-effort"
+import { PromptInput } from "@/components/agent/prompt-input"
 import { UsageCard, UsageDetails } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import type { End } from "@/components/agent/blocks"
@@ -101,6 +103,39 @@ const ENDED: { label: string; end: End }[] = [
   { label: "From before times were kept", end: { ms: null, verdict: { checked: [3], rounds: [[]] }, stopped: false, error: null } },
 ]
 
+/** The models Claude Code offered as it might (supportedModels()): made up here until the server asks. */
+const MODELS: ModelChoice[] = [
+  { value: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: ["low", "medium", "high"] },
+  { value: "claude-haiku-5-5", name: "Haiku 5.5", efforts: ["low", "medium", "high"] },
+]
+
+/** The place to write, as the panel will have it: its model and effort chosen here, and kept while the gallery is open. */
+function Composer({ text: initial = "", working = false, disabled = false, startModel = "claude-opus-5-5" }: { text?: string; working?: boolean; disabled?: boolean; startModel?: string }) {
+  const [text, setText] = useState(initial)
+  const [model, setModel] = useState(startModel)
+  const [effort, setEffort] = useState<Effort>("medium")
+  return (
+    <div className="-mx-3 -mb-3 border-t p-3">
+      <PromptInput
+        value={text}
+        onChange={setText}
+        onSubmit={() => setText("")}
+        onStop={() => {}}
+        working={working}
+        disabled={disabled}
+        leading={<ModelEffort models={MODELS} model={model} effort={effort} disabled={disabled} onEffort={setEffort} onModel={(next) => {
+          setModel(next)
+          // a model that cannot run at the effort chosen takes its nearest
+          const efforts = MODELS.find((m) => m.value === next)?.efforts ?? []
+          if (!efforts.includes(effort)) setEffort(efforts.at(-1) ?? "medium")
+        }} />}
+        usage={<UsageCard convId="gallery" canCompact={!disabled && !working} onCompact={() => {}} />}
+      />
+    </div>
+  )
+}
+
 /** What the usage card holds, in each state it has. */
 const WEEK = "2026-12-06T23:00:00.778780+00:00"
 const PLAN: PlanUsage = { windows: [{ label: "Current week (all models)", percent: 28, resetsAt: WEEK }, { label: "Current week (Fable)", percent: 39, resetsAt: WEEK }] }
@@ -177,14 +212,23 @@ function Pieces() {
           </div>
         </Panel>
       ))}
-      <Panel title="UsageCard: where it opens from">
-        <div className="-mx-3 -mb-3 flex items-end gap-2 border-t p-3">
-          <Textarea rows={2} placeholder="Message Claude" className="resize-none" />
-          <UsageCard convId="gallery" canCompact onCompact={() => {}} />
-          <Button size="icon" aria-label="Send" disabled>
-            ↑
-          </Button>
-        </div>
+      <Panel title="Model and effort">
+        <Composer />
+      </Panel>
+      <Panel title="Model and effort: a model with fewer steps">
+        <Composer startModel="claude-sonnet-5-5" />
+      </Panel>
+      <Panel title="PromptInput: empty">
+        <Composer />
+      </Panel>
+      <Panel title="PromptInput: written">
+        <Composer text={"¶5를 옮겨서 번역문으로 넣어 줘.\n용어집의 표기를 지켜 줘."} />
+      </Panel>
+      <Panel title="PromptInput: Claude at work">
+        <Composer text="" working />
+      </Panel>
+      <Panel title="PromptInput: not signed in">
+        <Composer disabled />
       </Panel>
       <Panel title="UsageLimit">
         <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />

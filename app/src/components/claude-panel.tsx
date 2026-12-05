@@ -1,4 +1,4 @@
-import { Add01Icon, ArrowUp02Icon, Clock01Icon, StopIcon } from "@hugeicons/core-free-icons"
+import { Add01Icon, Clock01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -8,11 +8,11 @@ import { WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
 import { ConversationView } from "@/components/agent/conversation-view"
+import { PromptInput } from "@/components/agent/prompt-input"
 import { UsageCard } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Textarea } from "@/components/ui/textarea"
 import { request } from "@/data/api"
 import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
@@ -166,35 +166,19 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
           <UsageLimit limit={conversation.limit} now={now} />
         </div>
       )}
-      <div className="flex shrink-0 items-end gap-2 border-t p-3">
-        <Textarea
-          ref={input}
-          disabled={signedOut}
-          aria-label="Message Claude"
-          placeholder="Message Claude"
-          rows={2}
-          className="max-h-40 min-h-0 resize-none"
+      <div className="shrink-0 border-t p-3">
+        <PromptInput
+          inputRef={input}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            // Enter sends; Shift+Enter is a new line; while a syllable is being composed, Enter is the input method's
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
-            event.preventDefault()
-            submit()
-          }}
+          onChange={setDraft}
+          onSubmit={submit}
+          onStop={stop}
+          working={working}
+          disabled={signedOut}
+          // how much of the context and the plan is used; and compacting, which is Claude Code's own /compact (a command,
+          // so no note of where the translator is goes with it)
+          usage={<UsageCard convId={convId} canCompact={items.length > 0 && !working && !signedOut} onCompact={() => send("/compact", null)} />}
         />
-        {/* how much of the context and the plan is used; and compacting, which is Claude Code's own /compact (a command,
-            so no note of where the translator is goes with it) */}
-        <UsageCard convId={convId} canCompact={items.length > 0 && !working && !signedOut} onCompact={() => send("/compact", null)} />
-        {working ? (
-          <Button variant="outline" size="icon" aria-label="Stop" onClick={stop}>
-            <HugeiconsIcon icon={StopIcon} strokeWidth={2} />
-          </Button>
-        ) : (
-          <Button size="icon" aria-label="Send" disabled={!draft.trim() || signedOut} onClick={submit}>
-            <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} />
-          </Button>
-        )}
       </div>
       {auth?.method === "apiKey" && <p data-api-key className="shrink-0 px-3 pb-2 text-[11px] text-muted-foreground">Claude is used with an API key here: billed by use.</p>}
     </>

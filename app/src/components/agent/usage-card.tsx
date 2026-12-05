@@ -5,6 +5,7 @@ import { useState } from "react"
 import type { ContextUsage, PlanUsage } from "@shared/live-protocol.ts"
 
 import { Button } from "@/components/ui/button"
+import { InputGroupButton } from "@/components/ui/input-group"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Progress } from "@/components/ui/progress"
 import { useUsage } from "@/hooks/use-usage"
@@ -86,14 +87,14 @@ export function UsageDetails({
   )
 }
 
-/** The usage card, opened from beside the place to write: shadcn's context pattern (a card over a bar), as a popover
+/** The usage card, opened from the place to write's row, beside Send: shadcn's context pattern (a card over a bar), as a popover
  *  rather than its hover card — it holds a button, which a hover card is no place for. Asked for each time it opens. */
 export function UsageCard({ convId, onCompact, canCompact }: { convId: string; onCompact: () => void; canCompact: boolean }) {
   const [open, setOpen] = useState(false)
   const usage = useUsage(convId, open)
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="ghost" size="icon" aria-label="Context and plan usage" title="Context and plan usage" />}>
+      <PopoverTrigger render={<InputGroupButton size="icon-sm" variant="ghost" className="rounded-full" aria-label="Context and plan usage" title="Context and plan usage" />}>
         <HugeiconsIcon icon={DashboardSpeed02Icon} strokeWidth={2} />
       </PopoverTrigger>
       <PopoverContent side="top" align="end" className="w-72">
