@@ -55,13 +55,16 @@ newConversationChoice: Choice | null   // 설정에서 "Always the same"으로 �
 
 ### 2.3 번역 원칙
 
-시스템 프롬프트(`server/agent/session.ts`)의 다섯 줄 원칙만 고칠 수 있다. 그 앞의 지시문("in their words. Follow them …")과 나머지 작업 규칙은 앱의 것이라 고정이다.
+시스템 프롬프트(`server/agent/session.ts`)의 다섯 줄 원칙만 고칠 수 있다. 그 앞의 지시문("The translator's principles, in their words. Follow them …")과 나머지 작업 규칙(`RULES`)은 앱의 것이라 고정이다. 지시문 머리는 "principles for joining sentences"에서 "principles"로 넓혔다: 번역가가 쓰는 원칙이 문장 잇기만은 아닐 수 있다.
 
-- 키가 없으면 지금의 다섯 줄이 쓰인다. 설정 창에 "기본값으로 되돌리기"가 있다.
-- 비우면 원칙 부분 전체를 보내지 않는다.
-- 길이 상한을 둔다(매 요청마다 Claude에게 간다).
+- 키가 없으면 지금의 다섯 줄(`TRANSLATOR_PRINCIPLES`)이 쓰인다. 기본값과 같은 글을 저장하면 키를 지운다: 앱의 기본값이 나중에 바뀌면 그것을 따른다.
+- 비우면(공백만 있어도) 원칙 부분 전체를 보내지 않는다. 빈 글도 저장된 값이다: 번역가가 원칙을 원하지 않는 것.
+- 길이 상한 4,000자(`PRINCIPLES_MAX`, 매 요청마다 Claude에게 간다). 서버가 넘는 것을 거절하고(400), 글 상자도 그 이상 받지 않는다.
+- **새 대화에만 닿는다(2026-12-06 사용자 결정)**: 아래 측정 때문이다. 이미 있는 대화를 위해 Claude Code를 다시 띄우거나 메모를 덧붙이지 않는다. 설정 창에 그렇게 적는다.
+- 쓰다 만 글은 다른 칸처럼 `settings.json`의 `principlesDraft`에 둔다(`lib/drafts.ts`의 같은 장치: 0.3초 멈추면, 저장·버리기는 바로, 페이지가 갈 때 남은 것). 저장은 Save나 ⌘↩, 자동 저장은 하지 않는다: 저장된 것이 곧 다음 새 대화의 시스템 프롬프트다.
+- 글은 어절 단위로 줄을 바꾼다(`break-keep`, 책의 글과 같다).
 - ⌘Z로 되돌리지 않는다(`ops`에 남기지 않는다). 다른 설정과 같다. `meta.last_edit_at`도 건드리지 않는다: 책의 글이 바뀐 것이 아니다.
-- 적용 시점: 시스템 프롬프트는 Claude Code를 띄울 때의 옵션이다. 저장하면 일하는 중이 아닌 대화의 Claude Code를 닫아, 다음 메시지부터 새 원칙으로 뜨게 한다. 이어 가는 대화(resume)에 새 프롬프트가 쓰이는지는 4번 덩어리 시작에서 잰다.
+- 적용 시점: **측정함(2026-12-06, Claude Code 2.1.332, `.context/measure-resume-prompt*.ts`)**: 이어 가는 대화(resume)는 그 대화를 시작할 때의 시스템 프롬프트를 그대로 쓴다. resume에 넘긴 `systemPrompt`는 쓰이지 않는다. Haiku·low로 프롬프트 A("APPLE"로만 답하라)로 한 턴, 프롬프트 B("BANANA")로 resume해 한 턴, 프롬프트 C(암호 ZEBRA-7을 그대로 인용하라)로 resume해 "시스템 프롬프트를 인용하라"고 한 턴: 답은 셋 다 APPLE, 대화 파일의 요청 셋이 모두 A의 `shapeHash`(시스템 프롬프트와 도구로 만든 값)를 가리켰다. 그래서 Claude Code를 닫고 다시 띄워도 이미 있는 대화에는 새 원칙이 가지 않는다. 고친 원칙이 닿는 곳은 새 대화뿐이다.
 
 ## 3. 순서
 
@@ -72,6 +75,6 @@ newConversationChoice: Choice | null   // 설정에서 "Always the same"으로 �
 | 1 | 창 뼈대: `dialog` 추가, `settings-dialog.tsx`, 섹션 다섯, 사이드바의 Settings와 ⌘,, 열린 동안 뒤의 단축키 막기 | e2e 하나: 사이드바·⌘,로 열고, 섹션을 바꾸고, Esc로 닫힘. 열린 동안 ⌘L이 Claude 패널을 열지 않음 | **끝남(2026-12-06)**: `e2e/settings.spec.ts` 2개. 창이 열린 동안 Escape·Tab 말고는 어떤 키도 뒤의 화면에 가지 않는다(뒤의 단축키는 모두 window에서 듣는다). 길은 둘이다: 창 안에서 누른 키는 창의 컨트롤이 들은 뒤 창을 나가며 멈추고(`onKeyDown`), 창 밖에서 온 키(열리자마자 눌러 포커스가 아직 창에 들어오기 전)는 window의 capture 단계에서 멈춘다. 둘째가 없으면 ⌘, 바로 뒤의 ⌘L이 Claude 패널을 열었다(15번 반복에 2번). 섹션 상태는 창이 열릴 때 만들어지고 닫히면 사라져, 늘 첫 섹션에서 열린다. 블록의 `hidden md:flex`는 뺐다: 창 최소 폭 720이 768보다 좁아 섹션 목록이 사라진다. 폭은 `min(700px, 100%-2rem)` |
 | 2 | 테마: §2.1의 통로, Appearance 섹션 | 단위: 셸 채널 메시지 검사, 서버의 중계. e2e: 셸 없는 서버에서는 고를 수 없음. 진짜 앱 확인은 마지막 `test:app`에 | **끝남(2026-12-06)**, 진짜 앱 테스트만 6번에서 돈다. 규약 31. `server/appearance.ts`가 셸이 말한 테마를 쥐고, 화면의 요청을 셸에 묻는다(화면의 말만으로는 바꾸지 않는다). 셸–서버 채널: `ServerConfig.theme`(없으면 셸이 없는 것), 서버 → 셸 `{ theme }`(첫 메시지 `ready` 뒤에 몇 번이든), 셸 → 서버 `ShellSays { theme }`(시작 뒤에 몇 번이든, 책을 여는 중에도). 셸은 테마를 바꾸고 `window.json`에 두고 메뉴를 다시 만들고 서버에 알린다. 충돌 뒤 다시 띄운 서버에는 그때의 테마를 준다. 화면은 고른 것을 바로 보이고, 서버가 알린 것이 최종이다(늦게 온 `getTheme` 답은 버린다). 테스트: `server/main.test.ts` 3개(프로세스 사이의 중계, 여는 중에 온 테마, 셸 없음), `e2e/settings.spec.ts` 2개와 `e2e/settings-no-shell.spec.ts` 1개(e2e 하네스가 셸 노릇: 시작 테마를 주고, 묻는 테마를 그대로 되돌려 말한다), `e2e/app.spec.ts` 1개(설정에서 Dark → 창·`window.json`·메뉴, 메뉴에서 Light → 열린 설정, 서버 충돌 뒤에도 Light) |
 | 3 | 새 대화의 모델: `settings.json` 두 키, `host`의 규칙, Agents 섹션 | 단위(`host.test.ts`): last / fixed / 제공되지 않는 모델 / 거절 대체는 기억하지 않음. e2e 하나 | **끝남(2026-12-06)**. 규약 32. `Choice`·`Effort`는 `shared/protocol.ts`로 옮겼다(`Settings`가 쓰므로. `live-protocol.ts`는 다시 내보낸다). 서버의 설정 저장소 하나를 화면 요청과 `host`가 함께 쓴다. 화면: shadcn `radio-group`(새 파일), 모델·effort는 `Select`. effort 목록은 늘 다섯을 보이고 모델이 못 쓰는 것은 막는다: 목록이 줄어 고른 값이 빠지면 Base UI가 처음 값으로 되돌린다(재현: Opus·Max → Haiku를 고르면 High가 아니라 Medium이 저장됐다). 테스트: `models.test.ts` 6개, `host.test.ts` 1개 + 거절 대체 확인, `live.test.ts` 대화 없는 `models`, `e2e/settings-agents.spec.ts` 3개 |
-| 4 | 번역 원칙: resume 측정, `meta` 키와 요청 둘, 프롬프트 조립, 저장 후 쉬는 Claude Code 닫기, Translation 섹션 | 단위: 프롬프트 조립(기본·고침·비움), 저장·읽기. `docs/data-contract.md` 고침. e2e 하나 | |
+| 4 | 번역 원칙: resume 측정, `meta` 키와 요청 둘, 프롬프트 조립, 저장 후 쉬는 Claude Code 닫기, Translation 섹션 | 단위: 프롬프트 조립(기본·고침·비움), 저장·읽기. `docs/data-contract.md` 고침. e2e 하나 | **끝남(2026-12-06)**. 측정 결과로 "저장 후 쉬는 Claude Code 닫기"는 하지 않는다(새 대화에만 닿는다, §2.3). 규약 33. `meta.translator_principles`(`writer.setPrinciples`, `book.principles()`), 요청 `getPrinciples`·`setPrinciples`, `systemPrompt(principles)`, `host`가 Claude Code를 띄울 때 책의 원칙을 준다. 테스트: `session.test.ts`(기본·고침·비움), `commands.test.ts`(기록 밖, 마지막 편집 그대로, null이면 지움), `http.test.ts`(기본값, 저장, 4,001자 거절, 되돌리기), `host.test.ts`(띄울 때의 원칙), `drafts.test.ts`(쓰다 만 원칙), `e2e/settings-principles.spec.ts` 2개 |
 | 5 | 보기만 하는 섹션: 계정, 단축키, About | e2e 하나 | |
 | 6 | 전체 검사, 문서 정리 | `.octave/config.toml`의 check 모두 | |

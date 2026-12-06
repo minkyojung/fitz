@@ -6,17 +6,20 @@ import { toast } from "sonner"
 import { fitEffort } from "@shared/effort.ts"
 import type { ModelChoice } from "@shared/live-protocol.ts"
 import { modelName } from "@shared/model-name.ts"
-import { DEFAULT_CHOICE, EFFORTS, THEMES, type Choice, type Settings, type Theme } from "@shared/protocol.ts"
+import { DEFAULT_CHOICE, EFFORTS, PRINCIPLES_MAX, THEMES, type Choice, type Principles, type Settings, type Theme } from "@shared/protocol.ts"
 
 import { EFFORT_NAMES } from "@/components/agent/model-effort"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar"
+import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { request } from "@/data/api"
+import { useDrafts } from "@/hooks/use-drafts"
 import { useOfferedModels } from "@/hooks/use-models"
 import { useThemeChoice } from "@/hooks/use-theme-choice"
 
@@ -106,7 +109,7 @@ function Sections() {
           </Breadcrumb>
         </header>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 pt-0">
-          {section === "appearance" ? <Appearance /> : section === "agents" ? <Agents /> : <p className="text-muted-foreground">{shown.what}</p>}
+          {section === "appearance" ? <Appearance /> : section === "agents" ? <Agents /> : section === "translation" ? <Translation /> : <p className="text-muted-foreground">{shown.what}</p>}
         </div>
       </main>
     </SidebarProvider>
@@ -228,5 +231,71 @@ function Agents() {
         </Field>
       </RadioGroup>
     </FieldSet>
+  )
+}
+
+/** The translator's principles (docs/settings.md §2.3): the book's, or the app's own while it keeps none. Written here
+ *  and saved with Save (⌘↩); what is written and not yet saved is kept as other unsaved words are (lib/drafts.ts), and
+ *  opens again with the section. A new conversation is begun with what is saved; one begun before keeps its own. */
+function Translation() {
+  const drafts = useDrafts()
+  const [saved, setSaved] = useState<Principles>()
+  const [text, setText] = useState<string>()
+  useEffect(() => {
+    request("getPrinciples", {}).then(
+      (now) => {
+        setSaved(now)
+        setText(drafts.principles() ?? now.text ?? now.standard)
+      },
+      (e: unknown) => toast.error("The principles could not be read", { description: e instanceof Error ? e.message : String(e) }),
+    )
+  }, [drafts])
+  if (!saved || text === undefined) return null
+
+  const current = saved.text ?? saved.standard
+  const unsaved = text !== current
+  const write = (next: string) => {
+    setText(next)
+    drafts.setPrinciples(next === current ? null : next)
+  }
+  const save = () => {
+    if (!unsaved) return
+    // the app's own, written back: none kept, so that the app's own stand as they are
+    request("setPrinciples", { text: text === saved.standard ? null : text }).then(
+      (now) => {
+        setSaved(now)
+        drafts.setPrinciples(null)
+        toast.success("Principles saved", { description: "New conversations begin with them." })
+      },
+      (e: unknown) => toast.error("The principles were not saved", { description: e instanceof Error ? e.message : String(e) }),
+    )
+  }
+  return (
+    <Field data-principles>
+      <FieldLabel htmlFor="principles">Translation principles</FieldLabel>
+      <FieldDescription>Claude follows these in the Korean it writes, and judges translations by them. Conversations begun from now on use what is saved; those begun before keep the principles they began with.</FieldDescription>
+      <Textarea
+        id="principles"
+        lang="ko"
+        value={text}
+        maxLength={PRINCIPLES_MAX}
+        // Korean wraps between its words, as the book's text does (index.css)
+        className="min-h-48 break-keep"
+        onChange={(event) => write(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault()
+            save()
+          }
+        }}
+      />
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" size="sm" disabled={text === saved.standard} onClick={() => write(saved.standard)}>Restore default</Button>
+        <span className="flex-1" />
+        {unsaved && <span data-principles-unsaved className="text-xs text-muted-foreground">Unsaved</span>}
+        <Button variant="outline" size="sm" disabled={!unsaved} onClick={() => write(current)}>Discard</Button>
+        <Button size="sm" disabled={!unsaved} onClick={save}>Save</Button>
+      </div>
+    </Field>
   )
 }

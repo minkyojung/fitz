@@ -19,7 +19,7 @@ import { egressLog, type Sent } from "./egress.ts"
 import type { SessionStore } from "./keep.ts"
 import { describePlace } from "./place.ts"
 import type { Records } from "./records.ts"
-import { DEFAULTS, askModels as askClaudeCode, askPlan as askClaudeCodePlan, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
+import { DEFAULTS, TRANSLATOR_PRINCIPLES, askModels as askClaudeCode, askPlan as askClaudeCodePlan, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
 import { planOf, type Plan } from "./usage.ts"
 import { previewWrite } from "./tools.ts"
 
@@ -513,8 +513,10 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
           record(convId, "The conversation's name", () => records.setTitle(convId, conversation.title!))
           say({ type: "titled", convId, title: conversation.title })
         }
+        // the translator's principles as the book keeps them now: a new conversation is begun with them; one gone on
+        // with keeps those it was begun with (Claude Code's own rule, docs/settings.md §2.3)
         const session = openSession({
-          cwd: agentDir, book, writer, model: conversation.choice.model, effort: conversation.choice.effort, resume: conversation.state.sessionId ?? undefined,
+          cwd: agentDir, book, writer, model: conversation.choice.model, effort: conversation.choice.effort, principles: book.principles() ?? TRANSLATOR_PRINCIPLES, resume: conversation.state.sessionId ?? undefined,
           ask: asking(convId, conversation),
           wrote: (segmentId, before, version) => wrote(conversation, segmentId, before, version),
           sent: (tool, toolUseId, text) => egress({ convId, kind: "tool", tool, toolUseId, text }),

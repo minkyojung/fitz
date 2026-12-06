@@ -119,6 +119,7 @@ export function openBook(path: string) {
     const version = Number(Object.values(db.prepare("PRAGMA user_version").get() ?? {})[0])
     if (version !== LATEST) throw new Error(`${path} is at book version ${version}, and this app reads version ${LATEST}`)
     const bookRow = db.prepare("SELECT id, title, author FROM book ORDER BY id LIMIT 1")
+    const principlesRow = db.prepare("SELECT value FROM meta WHERE key = 'translator_principles'")
     const first = bookRow.get()
     if (!first) throw new Error(`${path} has no book in it`)
     const bookId = Number(first.id)
@@ -155,6 +156,12 @@ export function openBook(path: string) {
           const r = bookRow.get()
           return { id: r?.id, title: r?.title, author: r?.author }
         })
+      },
+
+      /** The translator's principles, as the book keeps them; null when it keeps none (docs/settings.md §2.3). */
+      principles(): string | null {
+        const r = principlesRow.get()
+        return r ? String(r.value) : null
       },
 
       /** Chapters in book order with their counts. */

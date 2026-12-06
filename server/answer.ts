@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { REQUESTS, isRequestName, type Params, type RequestName, type Result, type Segment } from "../shared/protocol.ts"
 import type { ClaudeAccount } from "./agent/auth.ts"
+import { TRANSLATOR_PRINCIPLES } from "./agent/session.ts"
 import type { Appearance } from "./appearance.ts"
 import { RequestError, type BookReader } from "./book.ts"
 import type { Writer } from "./commands.ts"
@@ -107,6 +108,11 @@ export function answer({ book, writer, settings, claude, appearance }: Desk, nam
       const { id, segmentId } = sent(name)
       return writer.execute("setNoteAnchor", { noteId: id, segmentId, anchored: true })
     }
+    case "getPrinciples":
+      return { text: book.principles(), standard: TRANSLATOR_PRINCIPLES }
+    case "setPrinciples":
+      writer.setPrinciples(sent(name).text)
+      return { text: book.principles(), standard: TRANSLATOR_PRINCIPLES }
     case "getTheme":
       return appearance.get()
     case "setTheme":

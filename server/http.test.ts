@@ -8,12 +8,13 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import { Hello, PROTOCOL_VERSION, type Note } from "../shared/protocol.ts"
+import { Hello, PRINCIPLES_MAX, PROTOCOL_VERSION, type Note } from "../shared/protocol.ts"
 import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
 import { openAppearance } from "./appearance.ts"
 import { NOTHING_SET, openSettings } from "./settings.ts"
+import { TRANSLATOR_PRINCIPLES } from "./agent/session.ts"
 import { stubAccount } from "./agent/stub-session.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
@@ -344,6 +345,20 @@ describe("the server over HTTP", () => {
     assert.equal((await api("saveSettings", { claudeWidth: -5 })).status, 400)
     // a view is saved whole or not at all
     assert.equal((await api("saveSettings", { view: { stage: "review", chapterId: 1 } })).status, 400)
+    assert.equal(writer.revision(), revision)
+  })
+
+  test("the translator's principles are kept in the book over HTTP: none kept, the app's own stand; too long, refused; no change of the book's text", async () => {
+    const revision = writer.revision()
+    const { standard } = (await api("getPrinciples", {})).json() as { standard: string }
+    assert.equal(standard, TRANSLATOR_PRINCIPLES)
+    assert.deepEqual((await api("getPrinciples", {})).json(), { text: null, standard })
+    const set = await api("setPrinciples", { text: "1. 존댓말로 옮긴다." })
+    assert.deepEqual([set.status, set.json()], [200, { text: "1. 존댓말로 옮긴다.", standard }])
+    assert.deepEqual((await api("getPrinciples", {})).json(), { text: "1. 존댓말로 옮긴다.", standard })
+    assert.equal((await api("setPrinciples", { text: "가".repeat(PRINCIPLES_MAX + 1) })).status, 400)
+    assert.deepEqual((await api("getPrinciples", {})).json(), { text: "1. 존댓말로 옮긴다.", standard })
+    assert.deepEqual((await api("setPrinciples", { text: null })).json(), { text: null, standard })
     assert.equal(writer.revision(), revision)
   })
 

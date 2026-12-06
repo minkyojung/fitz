@@ -19,7 +19,7 @@ import type { Sent } from "./egress.ts"
 import { createAgentHost, type HostEvent } from "./host.ts"
 import { FIXTURE_PARAGRAPHS } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
-import { DEFAULTS, type Session, type SessionConfig } from "./session.ts"
+import { DEFAULTS, TRANSLATOR_PRINCIPLES, type Session, type SessionConfig } from "./session.ts"
 import type { Plan } from "./usage.ts"
 import { STUB_CONTEXT, STUB_MODELS, STUB_PLAN, recording, stubSessions, stubStore } from "./stub-session.ts"
 import { makeWrite } from "./tools.ts"
@@ -432,6 +432,24 @@ describe("the host of the conversations", () => {
 
     // a conversation there already keeps its own
     assert.deepEqual((await host.start("start-2")).choice, { model: "claude-haiku-5-5", effort: "low" })
+    await host.close()
+  })
+
+  test("a Claude Code is started with the translator's principles as the book keeps them now, or with the app's own", async () => {
+    const { host, sessions } = make("talk")
+    await host.start("rules-1")
+    await host.send("rules-1", "하나")
+    await settle()
+    assert.equal(sessions.opened[0]!.config.principles, TRANSLATOR_PRINCIPLES)
+    writer.setPrinciples("1. 존댓말로 옮긴다.")
+    try {
+      await host.start("rules-2")
+      await host.send("rules-2", "둘")
+      await settle()
+      assert.equal(sessions.opened[1]!.config.principles, "1. 존댓말로 옮긴다.")
+    } finally {
+      writer.setPrinciples(null)
+    }
     await host.close()
   })
 

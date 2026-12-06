@@ -8,7 +8,7 @@ import { after, before, describe, test } from "node:test"
 import type { Settings } from "../shared/protocol.ts"
 import { openSettings } from "./settings.ts"
 
-const NOTHING: Settings = { claudeWidth: null, claudeOpen: null, sidebarOpen: null, scanSize: null, view: null, conversationId: null, claudeDraft: null, noteDrafts: null, newNoteDrafts: null, termDraft: null, lastChoice: null, newConversationChoice: null }
+const NOTHING: Settings = { claudeWidth: null, claudeOpen: null, sidebarOpen: null, scanSize: null, view: null, conversationId: null, claudeDraft: null, noteDrafts: null, newNoteDrafts: null, termDraft: null, lastChoice: null, newConversationChoice: null, principlesDraft: null }
 const SOME: Settings = {
   claudeWidth: 480,
   claudeOpen: true,
@@ -23,6 +23,7 @@ const SOME: Settings = {
   termDraft: { term: "Zemurray", values: { term: "Zemurray", translation: "제머레이", aliases: "샘", kind: "person" }, was: { translation: "", aliases: "", kind: "person" } },
   lastChoice: { model: "claude-haiku-5-5", effort: "high" },
   newConversationChoice: { model: "claude-opus-5-5", effort: "xhigh" },
+  principlesDraft: "1. 존댓말로 옮긴다.",
 }
 
 describe("the app's settings", () => {

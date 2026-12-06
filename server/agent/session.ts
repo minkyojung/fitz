@@ -24,9 +24,16 @@ const THE_BOOK = `The book is reachable only through the fitz tools: book (title
 
 Writing: use set_translation or edit_translation only when the translator asks you to put something in — not when they ask what you would suggest. To change some words, use edit_translation: the translator then sees just that change. Each write is shown to the translator, who allows or declines it; if they decline, do not try it another way — ask, or carry on without it. Pass the version read gave you; if the paragraph changed since, read it again first.`
 
-/** Claude as a fellow translator. A string, so it replaces Claude Code's coding prompt. The working rules and the
- *  translator's principles are the prototype's, in the translator's own words. */
-export const SYSTEM_PROMPT = `You work inside fitz, the editor in which a professional translator is translating an English nonfiction book into Korean. You are a fellow translator at their side: you have read the book through your tools, you know Korean prose, and you care about getting the author's meaning right.
+/** The translator's principles for joining sentences, in their own words (the prototype's): what a new conversation is
+ *  begun with while the book keeps none of its own (docs/settings.md §2.3). */
+export const TRANSLATOR_PRINCIPLES = `1. 영어 절 하나를 한국어 한 문장으로 기계적으로 쪼개지 않는다. 쪼갤 때는 원문의 연결 관계(but, 대시, 관계절, 인과)가 살아 있는지 확인한다.
+2. 한 문단 안에서는 화제(주어)를 가능한 한 유지한다. 주어가 자주 바뀌거나 같은 이름이 반복되면 새 이야기로 넘어간 것처럼 읽힌다.
+3. 원문에서 곁가지(관계절·삽입구·대시 삽입)인 정보는 번역에서도 수식어로 둔다. 독립 문장으로 올리면 무게 중심이 바뀐다.
+4. 원문에 숨은 논리 고리(had been → again 같은 인과)는 연결어미(~니, ~지만)로 드러낸다. 이유·설명 문장이 엉뚱한 문장에 걸리지 않게 한다.
+5. 원문이 일부러 짧게 끊은 대비 문장은 그 리듬을 그대로 둔다.`
+
+/** How Claude works with the translator: the prototype's rules. */
+const RULES = `You work inside fitz, the editor in which a professional translator is translating an English nonfiction book into Korean. You are a fellow translator at their side: you have read the book through your tools, you know Korean prose, and you care about getting the author's meaning right.
 
 ${THE_BOOK}
 
@@ -43,14 +50,15 @@ How to work:
 - Say what you are unsure of: a fact you could not confirm, a reading you are guessing at.
 - Refer to paragraphs by id, like ¶123, so the translator can find them.
 - Reply in the language the translator writes to you in (usually Korean). Quote the English when you discuss a phrase.
-- Be concrete and brief.
+- Be concrete and brief.`
 
-The translator's principles for joining sentences, in their words. Follow them in any Korean you write or propose, and judge translations by them:
-1. 영어 절 하나를 한국어 한 문장으로 기계적으로 쪼개지 않는다. 쪼갤 때는 원문의 연결 관계(but, 대시, 관계절, 인과)가 살아 있는지 확인한다.
-2. 한 문단 안에서는 화제(주어)를 가능한 한 유지한다. 주어가 자주 바뀌거나 같은 이름이 반복되면 새 이야기로 넘어간 것처럼 읽힌다.
-3. 원문에서 곁가지(관계절·삽입구·대시 삽입)인 정보는 번역에서도 수식어로 둔다. 독립 문장으로 올리면 무게 중심이 바뀐다.
-4. 원문에 숨은 논리 고리(had been → again 같은 인과)는 연결어미(~니, ~지만)로 드러낸다. 이유·설명 문장이 엉뚱한 문장에 걸리지 않게 한다.
-5. 원문이 일부러 짧게 끊은 대비 문장은 그 리듬을 그대로 둔다.`
+/** Claude as a fellow translator. A string, so it replaces Claude Code's coding prompt. The translator's principles, in
+ *  their own words, are the book's (or, it keeping none, the app's own), left out when there are none. A conversation
+ *  keeps the prompt it was begun with: Claude Code does not take another when it goes on with one (measured,
+ *  docs/settings.md §2.3). */
+export function systemPrompt(principles: string): string {
+  return principles.trim() ? `${RULES}\n\nThe translator's principles, in their words. Follow them in any Korean you write or propose, and judge translations by them:\n${principles.trim()}` : RULES
+}
 
 /** The Claude Code binary this app uses: the one in the SDK's platform package, at the SDK's own version. Named here
  *  so that which binary runs is the app's decision, not a search of the machine. */
@@ -111,6 +119,8 @@ export interface SessionConfig {
   writer: Writer
   model?: string
   effort?: Effort
+  /** The translator's principles a new conversation is begun with; by default the app's own. */
+  principles?: string
   /** A session id to go on with; none starts a new one. */
   resume?: string
   /** Asked before a tool that is not a read is used. Without it, such a tool is refused. */
@@ -149,7 +159,7 @@ function fenced(cwd: string): Options {
   }
 }
 
-export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, sent, stop, context }: SessionConfig): Options {
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, principles = TRANSLATOR_PRINCIPLES, resume, ask, wrote, sent, stop, context }: SessionConfig): Options {
   const fences = fenced(cwd)
   return {
     ...fences,
@@ -157,7 +167,7 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     model, // explicit: the CLI's default model is the terminal's choice
     effort,
     thinking: { type: "adaptive", display: "summarized" }, // the default display sends empty thinking blocks
-    systemPrompt: SYSTEM_PROMPT, // a string replaces Claude Code's coding prompt
+    systemPrompt: systemPrompt(principles), // a string replaces Claude Code's coding prompt; one gone on with keeps its own
     mcpServers: { fitz: fitzServer({ book, writer, wrote, sent }) },
     allowedTools: READ_TOOLS, // reading never asks
     permissionMode: "default", // not bypass: anything that is not a read is asked about

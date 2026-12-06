@@ -273,6 +273,12 @@ export function openWriter(path: string) {
       dropDraft(segmentId: number, side: Side): void {
         db.prepare("DELETE FROM draft WHERE segment_id = ? AND side = ?").run(segmentId, side)
       },
+      /** Keep the translator's principles in the book (meta.translator_principles); null takes them away, and the app's
+       *  own stand again. Not a change to the book's text: nothing is logged, and its last edit stays as it was. */
+      setPrinciples(text: string | null): void {
+        if (text === null) db.prepare("DELETE FROM meta WHERE key = 'translator_principles'").run()
+        else db.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('translator_principles', ?)").run(text)
+      },
       /** Hear of every change from now on. Returns what stops the hearing. */
       watch(heard: (change: BookChange) => void): () => void {
         watchers.add(heard)

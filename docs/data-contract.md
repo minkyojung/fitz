@@ -96,7 +96,7 @@
 - **단락에 딸린 행**: 단락을 가리키는 표는 9개다(`note`, `comment`, `relation`, `segment_version`, `agent_suggestion`, `drill_card`, `drill_pick`, `segment_box`, `draft`). 합치기는 뒤 단락의 행을 모두 앞 단락으로 옮기고(상자는 쪽별로 합치고, 임시본은 지운다), 되돌리기는 옮긴 행을 원래 단락으로 돌려놓는다. 원문 쪽 위치(`note.src_*`, 원문 쪽 `comment`)는 원문과 함께 옮겨진다. 나누기는 뒤쪽 글에 있는 주석과 원문 댓글을 새 단락으로 옮긴다. 지우기는 딸린 행이 있는 단락을 거절한다. ✅ `server/structure.test.ts`(실제 책의 사본에서 해당 단락을 모두 합쳤다 되돌려 모든 표가 그대로인지 확인)
 
 ## 6. 그 밖의 표
-- ✅ `meta`에는 `built_at`, `last_edit_at` 두 키가 있다. 쓰기마다 `last_edit_at`을 갱신한다(새 앱도 그대로). `schema.sql` 주석에는 "`last_edit_at`이 있으면 빌드가 DB를 덮어쓰지 않는다"고 되어 있다. 파이프라인 쪽 동작은 ❓(코드를 읽지 않았다).
+- ✅ `meta`에는 `built_at`, `last_edit_at` 두 키가 있다. 이 앱은 `undo_floor`(§5)와 `translator_principles`(번역가의 원칙, 설정 창에서 고친다. 없으면 앱의 기본 원칙. `docs/settings.md` §2.3)를 더한다. `translator_principles`는 책의 글이 아니라 ⌘Z 기록에 남지 않고 `last_edit_at`도 바꾸지 않는다. 판본 옮기기(`server/resync`)는 `meta`에서 `undo_floor`만 고치므로 그대로 남는다. 쓰기마다 `last_edit_at`을 갱신한다(새 앱도 그대로). `schema.sql` 주석에는 "`last_edit_at`이 있으면 빌드가 DB를 덮어쓰지 않는다"고 되어 있다. 파이프라인 쪽 동작은 ❓(코드를 읽지 않았다).
 - ✅ 책은 1권이다. `book.source_pdf`는 절대 경로(`/Users/williamjung/Developer/fitz/…pdf`)이고 그 파일이 있다.
 - ✅ `page.image_path` 294행은 모두 `out/pages/page-NNN.png`이다. 프로토타입 서버는 이 경로에서 **파일 이름만**(`basename`) 쓰고, 폴더는 서버 옵션 `--pages`로 정한다. 개발 사본은 riga와 같은 배치(`dev-data/out/pages/`)다.
 - ✅ 퀴즈 기록(`drill_*`)은 `ops`에 넣지 않는다(⌘Z에 섞이지 않게). 근거: `schema.sql` 주석.

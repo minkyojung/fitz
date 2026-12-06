@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 32
+export const PROTOCOL_VERSION = 33
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -162,6 +162,14 @@ export type Choice = z.infer<typeof Choice>
  *  terminal's choice. */
 export const DEFAULT_CHOICE: Choice = { model: "claude-opus-5-5", effort: "medium" }
 
+/** The most the translator's principles may hold: they go to Claude with every request of a new conversation. */
+export const PRINCIPLES_MAX = 4000
+/** The translator's principles, which Claude follows in the Korean it writes (docs/settings.md §2.3): as the book keeps
+ *  them (null: none kept, and the app's own stand), and the app's own. A new conversation is begun with them; one
+ *  begun before keeps those it began with (Claude Code's own rule, measured). */
+export const Principles = z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable(), standard: z.string() })
+export type Principles = z.infer<typeof Principles>
+
 /** The window's theme, as chosen in View ▸ Appearance or in the settings: the Mac's own, or one of them always. The
  *  shell's to keep and apply (electron/window-state.ts); the page asks for it to be changed (docs/settings.md §2.1). */
 export const THEMES = ["system", "light", "dark"] as const
@@ -222,6 +230,8 @@ export const Settings = z.strictObject({
   lastChoice: Choice.nullable(),
   /** What every new conversation starts at, chosen in the settings; null: the one chosen last. */
   newConversationChoice: Choice.nullable(),
+  /** The translator's principles being written in the settings and not yet saved. */
+  principlesDraft: z.string().max(PRINCIPLES_MAX).nullable(),
 })
 export type Settings = z.infer<typeof Settings>
 
@@ -291,6 +301,11 @@ export const REQUESTS = {
   claudeAuth: { params: none, result: ClaudeAuth.nullable() },
   /** Open Claude Code's own sign-in, in Terminal, for the translator to go through. The app sees no credential. */
   signInToClaude: { params: none, result: z.null() },
+  /** The translator's principles, as the book keeps them, and the app's own. */
+  getPrinciples: { params: none, result: Principles },
+  /** Keep the translator's principles in the book; null: none kept, the app's own stand again. Not a change of the
+   *  book's text: ⌘Z does not take it back. */
+  setPrinciples: { params: z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable() }), result: Principles },
   /** The window's theme; null when there is no shell to change it (the server run alone): the Mac's own is followed. */
   getTheme: { params: none, result: Theme.nullable() },
   /** Have the shell change the window's theme. Answered once it is asked: every page hears the theme it changed to over

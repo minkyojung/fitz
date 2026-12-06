@@ -11,7 +11,7 @@ import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
-import { askModels, askPlan, openSession, sessionOptions, type SessionConfig } from "./session.ts"
+import { TRANSLATOR_PRINCIPLES, askModels, askPlan, openSession, sessionOptions, systemPrompt, type SessionConfig } from "./session.ts"
 
 describe("the options a Claude Code is started with", () => {
   let dir: string
@@ -49,6 +49,23 @@ describe("the options a Claude Code is started with", () => {
     assert.ok(WRITE_TOOLS.every((name) => !o.allowedTools?.includes(name)), "a write is never allowed beforehand")
     const answer = await o.canUseTool!(WRITE_TOOLS[0]!, {}, { signal: new AbortController().signal, toolUseID: "t", requestId: "r" })
     assert.equal(answer?.behavior, "deny", "with nobody to ask, it is refused")
+  })
+
+  test("the system prompt: the app's rules, then the translator's principles — the app's own unless others are given, none when they are empty", () => {
+    const header = "The translator's principles, in their words."
+    const standard = options().systemPrompt
+    assert.equal(typeof standard, "string")
+    assert.ok(String(standard).startsWith("You work inside fitz"))
+    assert.ok(String(standard).endsWith(`${header} Follow them in any Korean you write or propose, and judge translations by them:\n${TRANSLATOR_PRINCIPLES}`))
+    const own = "1. 존댓말로 옮긴다."
+    assert.equal(options({ principles: own }).systemPrompt, systemPrompt(own))
+    assert.ok(String(systemPrompt(own)).endsWith(`by them:\n${own}`))
+    // what is only blank is none: the rules alone, no header with nothing under it
+    for (const none of ["", "  \n "]) {
+      const rules = systemPrompt(none)
+      assert.ok(!rules.includes(header))
+      assert.ok(String(standard).startsWith(rules))
+    }
   })
 
   test("a turn that would end is put to the app: what it says goes back to Claude, or nothing and the turn ends", async () => {

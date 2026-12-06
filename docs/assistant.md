@@ -48,7 +48,7 @@ SDK의 기본값은 터미널용이라 앱에 맞지 않는 것이 여럿이다.
 | 옵션 | 값 | 이유 |
 |---|---|---|
 | `pathToClaudeCodeExecutable` | SDK 플랫폼 패키지의 바이너리 | 어떤 바이너리를 쓰는지 앱이 정한다 |
-| `systemPrompt` | fitz의 글(문자열) | 코딩 조수용 기본 글을 쓰지 않는다. 번역 조수다 |
+| `systemPrompt` | fitz의 글(문자열): 앱의 규칙 + 번역가의 원칙(책의 `meta.translator_principles`, 없으면 앱의 기본) | 코딩 조수용 기본 글을 쓰지 않는다. 번역 조수다. 이어 가는 대화(resume)는 시작할 때의 프롬프트를 그대로 쓴다: resume에 준 `systemPrompt`는 쓰이지 않는다(2.1.332에서 측정, `docs/settings.md` §2.3) |
 | `tools` | `[]` (웹 검색은 뒤에) | 원칙 2: 파일 도구가 없다 |
 | `mcpServers` | `{ fitz: createSdkMcpServer(…) }` 프로세스 안 | 도구가 서버의 명령 층을 직접 부른다 |
 | `allowedTools` | 읽기 도구 | 읽기는 묻지 않는다 |
