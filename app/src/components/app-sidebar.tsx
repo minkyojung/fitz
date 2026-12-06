@@ -52,10 +52,12 @@ export function AppSidebar({
 }) {
   return (
     <Sidebar variant="inset" {...props}>
-      {/* the window's buttons stand here */}
+      {/* the window's buttons stand here. What is under them starts where they do (electron/main.ts, x 20): the inset
+          sidebar's own 8 px, then the 12 px shadcn's labels and buttons keep inside — so the header and the groups
+          keep none of their own at the sides */}
       <div className="h-(--header-height) shrink-0" />
-      <SidebarHeader className="pt-0">
-        <div className="flex items-center gap-2 p-2">
+      <SidebarHeader className="px-0 pt-0">
+        <div className="flex items-center gap-2 px-3 py-2">
           <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
             <HugeiconsIcon icon={Book02Icon} strokeWidth={2} className="size-4" />
           </div>
@@ -66,7 +68,7 @@ export function AppSidebar({
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
+        <SidebarGroup className="px-0">
           <SidebarGroupLabel>Stage</SidebarGroupLabel>
           <SidebarMenu>
             {STAGES.map((s) => (
@@ -79,7 +81,7 @@ export function AppSidebar({
             ))}
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarGroup>
+        <SidebarGroup className="px-0">
           <SidebarGroupLabel>Reference</SidebarGroupLabel>
           <SidebarMenu>
             <SidebarMenuItem>
@@ -91,7 +93,7 @@ export function AppSidebar({
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarGroup>
+        <SidebarGroup className="px-0">
           <SidebarGroupLabel>Claude</SidebarGroupLabel>
           <SidebarMenu>
             <SidebarMenuItem>
@@ -102,7 +104,7 @@ export function AppSidebar({
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarGroup>
+        <SidebarGroup className="px-0">
           <SidebarGroupLabel>Chapters</SidebarGroupLabel>
           <SidebarMenu>
             {chapters.map((chapter) => (

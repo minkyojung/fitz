@@ -1,6 +1,7 @@
 import { Add01Icon, Clock01Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
+import { cn } from "cn"
 
 import type { Item } from "@shared/fold.ts"
 import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask, type ContextUsage, type Effort, type ModelChoice, type PlanUsage } from "@shared/live-protocol.ts"
@@ -29,11 +30,13 @@ import { PanelButton } from "@/components/panel-button"
 import { useTheme } from "@/components/theme-provider"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
+import { AppSidebar } from "@/components/app-sidebar"
 import { Button } from "@/components/ui/button"
 import { Message, MessageContent } from "@/components/ui/message"
 import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
 import { Trace } from "@/components/ui/trace"
+import { SidebarProvider } from "@/components/ui/sidebar"
 import { recordings, type Recorded } from "@/gallery/fixtures"
 
 /** As wide as the panel opens (App.tsx's CLAUDE_WIDTH), with its type size. */
@@ -536,9 +539,36 @@ function ChatPage() {
 }
 
 /** The assistant panel's pieces, laid out to be looked at and changed: not part of the app (see gallery.html). */
+const SIDEBAR_BOOK = { id: 1, title: "The Fish That Ate the Whale", author: "Rich Cohen" }
+const SIDEBAR_CHAPTERS = [
+  ["Dedication", 1, 1, 0], ["Epigraph", 4, 2, 0], ["Preface", 7, 3, 0], ["Prologue", 33, 32, 8], ["1: Selma", 15, 15, 4], ["2: Ripes", 19, 19, 7], ["3: The Fruit Jobber", 9, 9, 5],
+].map(([title, segmentCount, translatedCount, sourceChangedCount], idx) => ({ id: idx + 1, idx, title: String(title), startPage: null, segmentCount: Number(segmentCount), translatedCount: Number(translatedCount), confirmedCount: 0, verifiedCount: 0, sourceChangedCount: Number(sourceChangedCount) }))
+
+/** The window's sidebar under the window's buttons, where Electron puts them (electron/main.ts: x 20, y 25), with a
+ *  line at their left edge: what is under them starts on it. */
+function SidebarAlign() {
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-xs font-medium text-muted-foreground">Under the window's buttons: everything starts at 20 px, as they do</h3>
+      <div className="relative h-[34rem] w-[17rem] overflow-hidden rounded-xl border bg-sidebar">
+        <div aria-hidden className="pointer-events-none absolute top-[25px] left-[20px] z-20 flex gap-[9px]">
+          {["bg-[#ff5f57]", "bg-[#febc2e]", "bg-[#28c840]"].map((color) => <span key={color} className={cn("size-[14px] rounded-full", color)} />)}
+        </div>
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 left-[20px] z-20 w-px bg-red-500/40" />
+        <SidebarProvider className="h-full min-h-0">
+          {/* the inset sidebar's own frame (its container's p-2), which the static one has not */}
+          <div className="h-full p-2">
+            <AppSidebar collapsible="none" book={SIDEBAR_BOOK} stage="translate" onStage={() => {}} chapters={SIDEBAR_CHAPTERS} selectedId={2} onPick={() => {}} middle="chapter" glossary={{ undecided: 3, onOpen: () => {} }} onChat={() => {}} />
+          </div>
+        </SidebarProvider>
+      </div>
+    </section>
+  )
+}
+
 export function Gallery() {
   const { theme, setTheme } = useTheme()
-  const [tab, setTab] = useState<"pieces" | "recordings" | "chat">("pieces")
+  const [tab, setTab] = useState<"pieces" | "recordings" | "chat" | "sidebar">("pieces")
   const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
   return (
     <div className="flex min-h-svh flex-col gap-6 bg-muted/40 p-6">
@@ -547,11 +577,12 @@ export function Gallery() {
         <Button size="sm" variant={tab === "pieces" ? "secondary" : "ghost"} onClick={() => setTab("pieces")}>Pieces</Button>
         <Button size="sm" variant={tab === "recordings" ? "secondary" : "ghost"} onClick={() => setTab("recordings")}>Recordings</Button>
         <Button size="sm" variant={tab === "chat" ? "secondary" : "ghost"} onClick={() => setTab("chat")}>Chat page</Button>
+        <Button size="sm" variant={tab === "sidebar" ? "secondary" : "ghost"} onClick={() => setTab("sidebar")}>Sidebar</Button>
         <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label="Dark or light" onClick={() => setTheme(dark ? "light" : "dark")}>
           <HugeiconsIcon icon={dark ? Sun03Icon : Moon02Icon} strokeWidth={2} />
         </Button>
       </header>
-      {tab === "pieces" ? <Pieces /> : tab === "recordings" ? <Recordings /> : <ChatPage />}
+      {tab === "pieces" ? <Pieces /> : tab === "recordings" ? <Recordings /> : tab === "chat" ? <ChatPage /> : <SidebarAlign />}
     </div>
   )
 }
