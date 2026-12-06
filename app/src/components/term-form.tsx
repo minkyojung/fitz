@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent } from "@/components/ui/popover"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ApiError, request } from "@/data/api"
 import { useDrafts } from "@/hooks/use-drafts"
 
@@ -191,7 +191,7 @@ function TermForm({ ref, entry, onSaved, onDone }: {
           <FieldLabel htmlFor={`${id}-kind`}>Kind</FieldLabel>
           <Select value={draft.kind} onValueChange={(kind) => kind && fill({ ...draft, kind })}>
             <SelectTrigger id={`${id}-kind`} aria-label="Kind" className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>{GLOSSARY_KINDS.map((kind) => <SelectItem key={kind} value={kind}>{kind}</SelectItem>)}</SelectContent>
+            <SelectContent><SelectGroup>{GLOSSARY_KINDS.map((kind) => <SelectItem key={kind} value={kind}>{kind}</SelectItem>)}</SelectGroup></SelectContent>
           </Select>
         </Field>
         {error && <FieldError>{error}</FieldError>}

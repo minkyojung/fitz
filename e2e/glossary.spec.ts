@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 
 import type { Page } from "@playwright/test"
 
+import { expectItemsInset } from "./select-list.ts"
 import { expect, test } from "./server.ts"
 
 interface Term { term: string; translation: string; aliases: string; kind: string }
@@ -129,6 +130,7 @@ test("the kind is chosen from a list, which does not close the form; Enter while
   const was = termsOf(sql).find((t) => t.translation && t.kind === "other")!
   await open(was.term)
   await form.getByRole("combobox", { name: "Kind" }).click()
+  await expectItemsInset(page)
   await page.getByRole("option", { name: "place" }).click()
   await expect(form).toBeVisible()
   expect(rowOf(sql, was.term)).toEqual(was)

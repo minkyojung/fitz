@@ -14,7 +14,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbS
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar"
 import { Textarea } from "@/components/ui/textarea"
 import { request } from "@/data/api"
@@ -131,6 +131,9 @@ function Sections() {
   )
 }
 
+/** A list's items go in a SelectGroup, as shadcn's own examples have them: it alone holds the space between the items
+ *  and the list's edge (p-1.5); without it they lay against the edge, the chosen one's ground in the list's corner. */
+
 /** How a row's list opens: below its control, flush with the control's right edge, as a dropdown does — not laid over
  *  it with the chosen item where the control is (Base UI's default, a Mac pop-up menu's way, which covered the control
  *  and stood out past the card). The controls are at the rows' right, so the list opens leftward, inside the card. */
@@ -172,7 +175,7 @@ function Appearance() {
           }}
         >
           <SelectTrigger aria-label="Theme" className="w-32"><SelectValue /></SelectTrigger>
-          <SelectContent {...BELOW}>{THEMES.map((t) => <SelectItem key={t} value={t}>{THEME_NAMES[t]}</SelectItem>)}</SelectContent>
+          <SelectContent {...BELOW}><SelectGroup>{THEMES.map((t) => <SelectItem key={t} value={t}>{THEME_NAMES[t]}</SelectItem>)}</SelectGroup></SelectContent>
         </Select>
       </Row>
     </Group>
@@ -248,8 +251,10 @@ function Agents() {
             <Select items={STARTS} value={fixed ? "fixed" : "last"} onValueChange={(value) => choose(value === "fixed" ? shown : null)}>
               <SelectTrigger aria-label="New conversations start with" className="w-44"><SelectValue /></SelectTrigger>
               <SelectContent {...BELOW}>
-                <SelectItem value="last">{STARTS.last}</SelectItem>
-                <SelectItem value="fixed">{STARTS.fixed}</SelectItem>
+                <SelectGroup>
+                  <SelectItem value="last">{STARTS.last}</SelectItem>
+                  <SelectItem value="fixed">{STARTS.fixed}</SelectItem>
+                </SelectGroup>
               </SelectContent>
             </Select>
           </Row>
@@ -264,7 +269,7 @@ function Agents() {
                 }}
               >
                 <SelectTrigger aria-label="Model" className="w-36"><SelectValue /></SelectTrigger>
-                <SelectContent {...BELOW}>{listed.map((m) => <SelectItem key={m.value} value={m.value}>{m.name}</SelectItem>)}</SelectContent>
+                <SelectContent {...BELOW}><SelectGroup>{listed.map((m) => <SelectItem key={m.value} value={m.value}>{m.name}</SelectItem>)}</SelectGroup></SelectContent>
               </Select>
               <Select
                 items={EFFORT_NAMES}
@@ -276,7 +281,7 @@ function Agents() {
                 <SelectTrigger aria-label="Effort" className="w-32"><SelectValue /></SelectTrigger>
                 {/* every effort, those the model cannot run at not to be chosen: a list that changed under the one chosen
                     would have Base UI put back the one it began with, unasked */}
-                <SelectContent {...BELOW}>{EFFORTS.map((e) => <SelectItem key={e} value={e} disabled={efforts.length > 0 && !efforts.includes(e)}>{EFFORT_NAMES[e]}</SelectItem>)}</SelectContent>
+                <SelectContent {...BELOW}><SelectGroup>{EFFORTS.map((e) => <SelectItem key={e} value={e} disabled={efforts.length > 0 && !efforts.includes(e)}>{EFFORT_NAMES[e]}</SelectItem>)}</SelectGroup></SelectContent>
               </Select>
             </Row>
           )}

@@ -1,6 +1,7 @@
 // The settings dialog (docs/settings.md §1): opened from the sidebar or with ⌘,, on its first section; its sections
 // chosen down its side; closed with Escape. While it is open, the window's own keys do nothing behind it.
 import { expect, test } from "./server.ts"
+import { expectItemsInset } from "./select-list.ts"
 import { chooseTheme, openSettings, themeShown } from "./settings.ts"
 
 test("the settings open from the sidebar on their first section, show another section, and close with Escape", async ({ page, door }) => {
@@ -117,9 +118,10 @@ test("a setting's list opens below its control, its right edge on the control's 
     const box = (await list.boundingBox())!
     expect(box.y).toBeGreaterThanOrEqual(at.y + at.height)
     expect(Math.abs(box.x + box.width - (at.x + at.width))).toBeLessThan(1)
-    // and inside the dialog
+    // and inside the dialog, its items off its edge
     const dialog = (await settings.boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(dialog.x)
+    await expectItemsInset(page)
     await page.keyboard.press("Escape")
     await expect(list).toHaveCount(0)
     await expect(settings).toBeVisible()
