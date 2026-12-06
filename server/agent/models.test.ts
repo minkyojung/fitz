@@ -1,8 +1,10 @@
-// Which models are offered, from what Claude Code's supportedModels() answered on 2026-12-05 (Claude Code 2.1.332),
-// and the effort a model is run at.
+// Which models are offered, from what Claude Code's supportedModels() answers a Claude Code the app starts (fenced:
+// session.ts) — measured 2026-12-06, Claude Code 2.1.332 — the name a model's id is said by, and the effort a model is
+// run at.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
+import { modelName } from "../../shared/model-name.ts"
 import { fitEffort, modelsFrom } from "./models.ts"
 
 const ALL = ["low", "medium", "high", "xhigh", "max"]
@@ -10,45 +12,48 @@ const row = (value: string, resolvedModel: string, displayName: string, efforts?
 /** The answer, row for row (descriptions left out). */
 const ANSWERED = [
   row("default", "claude-opus-5-5", "Default (recommended)", ALL),
-  row("opus", "claude-opus-5-5", "Opus 5.5", ALL),
-  row("fable", "claude-fable-5-2", "Fable 5.2", ALL),
-  row("sonnet", "claude-sonnet-5-5", "Sonnet 5.5", ALL),
-  row("haiku", "claude-haiku-5-5", "Haiku 5.5", ALL),
-  row("claude-fable-5-1", "claude-fable-5-1", "Fable 5.1", ALL),
-  row("claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001", "Haiku 4.5"),
-  row("claude-sonnet-5", "claude-sonnet-5", "Sonnet 5", ALL),
-  row("claude-opus-5", "claude-opus-5", "Opus 5", ALL),
-  row("claude-fable-5", "claude-fable-5", "Fable 5", ALL),
-  row("claude-opus-4-8", "claude-opus-4-8", "Opus 4.8", ALL),
-  row("claude-opus-4-7", "claude-opus-4-7", "Opus 4.7", ALL),
-  row("claude-opus-4-6", "claude-opus-4-6", "Opus 4.6", ["low", "medium", "high", "max"]),
-  row("claude-sonnet-4-6", "claude-sonnet-4-6", "Sonnet 4.6", ["low", "medium", "high", "max"]),
+  row("opus", "claude-opus-5-5", "Opus", ALL),
+  row("claude-fable-5-2[1m]", "claude-fable-5-2", "Fable", ALL),
+  row("sonnet", "claude-sonnet-5-5", "Sonnet", ALL),
+  row("haiku", "claude-haiku-5-5", "Haiku", ALL),
 ]
 
 describe("the models offered", () => {
-  test("one a family, as /model lists them, each under the id it stands for; not the default again, nor the older ids", () => {
+  test("all Claude Code offers but its default, each named from its id, a family's under the id it stands for", () => {
     assert.deepEqual(modelsFrom(ANSWERED), [
       { value: "claude-opus-5-5", name: "Opus 5.5", efforts: ALL },
-      { value: "claude-fable-5-2", name: "Fable 5.2", efforts: ALL },
+      // named by id: kept under it, with its mark — the long context it is offered with
+      { value: "claude-fable-5-2[1m]", name: "Fable 5.2", efforts: ALL },
       { value: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: ALL },
       { value: "claude-haiku-5-5", name: "Haiku 5.5", efforts: ALL },
     ])
   })
 
-  test("its efforts in order, lowest first, and only those the SDK names", () => {
-    const [model] = modelsFrom([row("opus", "claude-opus-4-6", "Opus 4.6", ["max", "low", "turbo", "high"])])!
-    assert.deepEqual(model!.efforts, ["low", "high", "max"])
+  test("each model once; its efforts in order, lowest first, and only those the SDK names; none, a model that takes none", () => {
+    const offered = modelsFrom([row("opus", "claude-opus-4-6", "Opus", ["max", "low", "turbo", "high"]), row("claude-opus-4-6", "claude-opus-4-6", "Opus 4.6", ALL), row("claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001", "Haiku 4.5")])!
+    assert.deepEqual(offered.map((m) => [m.value, m.efforts]), [["claude-opus-4-6", ["low", "high", "max"]], ["claude-haiku-4-5-20251001", []]])
   })
 
-  test("no family named: every model named is offered, once; none at all, nothing", () => {
-    assert.deepEqual(modelsFrom(ANSWERED.slice(5, 8))?.map((m) => m.value), ["claude-fable-5-1", "claude-haiku-4-5-20251001", "claude-sonnet-5"])
-    assert.deepEqual(modelsFrom(ANSWERED.slice(6, 7))![0]!.efforts, [], "Haiku 4.5 takes no effort")
-    assert.deepEqual(modelsFrom([]), [])
+  test("a model whose id is of no known shape keeps Claude Code's name for it", () => {
+    assert.deepEqual(modelsFrom([row("best", "best-model", "Best")]), [{ value: "best-model", name: "Best", efforts: [] }])
   })
 
   test("an answer of another shape is none", () => {
     assert.equal(modelsFrom(null), null)
     assert.equal(modelsFrom([{ value: 3 }]), null)
+    assert.deepEqual(modelsFrom([]), [])
+  })
+})
+
+describe("a model's name, from its id", () => {
+  test("its family and version, and no mark or date", () => {
+    assert.deepEqual(
+      ["claude-opus-5-5", "claude-fable-5-2[1m]", "claude-sonnet-5", "claude-haiku-4-5-20251001", "claude-opus-4-8"].map(modelName),
+      ["Opus 5.5", "Fable 5.2", "Sonnet 5", "Haiku 4.5", "Opus 4.8"],
+    )
+  })
+  test("an id of another shape is said as it is", () => {
+    assert.deepEqual(["opus", "gpt-5", "claude-", ""].map(modelName), ["opus", "gpt-5", "claude-", ""])
   })
 })
 

@@ -126,15 +126,12 @@ export interface SessionConfig {
   context?: (prompt: string) => string | null
 }
 
-export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, sent, stop, context }: SessionConfig): Options {
+/** What every Claude Code the app starts is kept from, whatever it is started for: the person's own settings, their
+ *  claude.ai connectors, skills and memory, and every tool of Claude Code's own. Its traffic is only what it needs. */
+function fenced(cwd: string): Options {
   return {
     pathToClaudeCodeExecutable: claudeBinary(),
     cwd,
-    resume,
-    model, // explicit: the CLI's default model is the terminal's choice
-    effort,
-    thinking: { type: "adaptive", display: "summarized" }, // the default display sends empty thinking blocks
-    systemPrompt: SYSTEM_PROMPT, // a string replaces Claude Code's coding prompt
     settingSources: [], // the person's ~/.claude (CLAUDE.md, hooks, MCP servers) stays out
     // what settingSources does not reach (measured by the prototype, 2.1.302): the person's claude.ai connectors,
     // their skills, and auto memory
@@ -142,6 +139,23 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     skills: [],
     settings: { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true },
     tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened
+    // env replaces the whole environment. Only the traffic the conversation needs: no telemetry, error reports or
+    // updates of Claude Code's own (its "essential-traffic" mode, read in SDK 0.3.332); the binary is the app's, and
+    // nothing else of it needs to leave
+    env: { ...ownEnv(process.env), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+    stderr: (data) => process.stderr.write(`[claude] ${data}`),
+  }
+}
+
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, sent, stop, context }: SessionConfig): Options {
+  const fences = fenced(cwd)
+  return {
+    ...fences,
+    resume,
+    model, // explicit: the CLI's default model is the terminal's choice
+    effort,
+    thinking: { type: "adaptive", display: "summarized" }, // the default display sends empty thinking blocks
+    systemPrompt: SYSTEM_PROMPT, // a string replaces Claude Code's coding prompt
     mcpServers: { fitz: fitzServer({ book, writer, wrote, sent }) },
     allowedTools: READ_TOOLS, // reading never asks
     permissionMode: "default", // not bypass: anything that is not a read is asked about
@@ -169,11 +183,23 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     } }),
     includePartialMessages: true, // text as it is written
     extraArgs: { "replay-user-messages": null }, // the echo of what was sent, with its uuid: off by default
-    // env replaces the whole environment; the state events say when the session is idle or running. Only the traffic
-    // the conversation needs: no telemetry, error reports or updates of Claude Code's own (its "essential-traffic"
-    // mode, read in SDK 0.3.332); the binary is the app's, and nothing else of it needs to leave
-    env: { ...ownEnv(process.env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
-    stderr: (data) => process.stderr.write(`[claude] ${data}`),
+    // the state events say when the session is idle or running
+    env: { ...fences.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+  }
+}
+
+/** The models a Claude Code the app starts offers, asked of one started for that alone (models.ts): they come with its
+ *  first answer, before anything is sent, so nothing is spent and, kept from writing the conversation's file, it leaves
+ *  nothing behind (measured 2026-12-06: 351 ms). Null when the answer cannot be read. */
+export async function askModels(cwd: string, sdk: { query: typeof query } = { query }): Promise<ModelChoice[] | null> {
+  mkdirSync(cwd, { recursive: true })
+  const input = inbox()
+  const q = sdk.query({ prompt: input, options: { ...fenced(cwd), persistSession: false } })
+  try {
+    return modelsFrom(await q.supportedModels())
+  } finally {
+    input.close()
+    await q.return(undefined)
   }
 }
 

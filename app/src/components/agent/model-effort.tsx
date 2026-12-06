@@ -3,11 +3,11 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { useState } from "react"
 
 import type { Effort, ModelChoice } from "@shared/live-protocol.ts"
+import { modelName } from "@shared/model-name.ts"
 
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { modelName } from "@/lib/model-name"
 
 const EFFORTS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" }
 /** Effort as its step is short enough for a segment. */

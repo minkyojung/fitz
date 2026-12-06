@@ -42,6 +42,8 @@ export const STUB_PLAN: PlanUsage = { windows: [{ label: "Current week (all mode
 /** What a test may look at and do to the sessions it stood in for. */
 export interface StubSessions {
   open: (config: SessionConfig) => Session
+  /** The models, asked while no session runs, as a Claude Code started for that alone says them: as a session does. */
+  askModels: () => Promise<ModelChoice[] | null>
   /** Every session opened, with the config it was opened with. */
   opened: { config: SessionConfig; sent: string[]; notes: (string | null)[]; interrupted: number; closed: boolean; usageAsked: number; chosen: { model: string; effort: Effort }[]; die: (error?: Error) => void }[]
 }
@@ -50,6 +52,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
   const opened: StubSessions["opened"] = []
   return {
     opened,
+    askModels: async () => STUB_MODELS,
     open(config) {
       const turns: SDKMessage[][] = []
       for (const message of recording(name)) {

@@ -18,7 +18,7 @@ import { egressLog, type Sent } from "./egress.ts"
 import type { SessionStore } from "./keep.ts"
 import { describePlace } from "./place.ts"
 import type { Records } from "./records.ts"
-import { DEFAULTS, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
+import { DEFAULTS, askModels as askClaudeCode, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
 import { previewWrite } from "./tools.ts"
 
 /** A conversation as it stands. */
@@ -97,7 +97,7 @@ const IDLE_MS = 10 * 60_000
 /** Claude Code's errors of a sign-in (docs/assistant.md §8): signed in to nothing, or to an organization that may not. */
 const SIGN_IN_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed"])
 
-export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, idleMs = IDLE_MS, egress = egressLog(join(agentDir, "egress.jsonl")) }: {
+export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, askModels = openSession === startClaudeCode ? () => askClaudeCode(agentDir) : async () => null, idleMs = IDLE_MS, egress = egressLog(join(agentDir, "egress.jsonl")) }: {
   book: BookReader
   writer: Writer
   records: Records
@@ -107,6 +107,9 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   agentDir: string
   /** How a Claude Code is started: the real one, or a stand-in that replays a recording. */
   openSession?: (config: SessionConfig) => Session
+  /** How the models are asked while no conversation's Claude Code runs: of a Claude Code started for that alone — by
+   *  default with the real one, and with a stand-in, none (a stand-in's own, or none at all). */
+  askModels?: () => Promise<ModelChoice[] | null>
   /** How long one is left idle before it is ended. */
   idleMs?: number
   /** Where what goes to the model is recorded: by default beside Claude's working folder's files, in egress.jsonl. */
@@ -169,6 +172,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   let lastPlan: PlanUsage | null = null
   /** The models Claude Code offers, as any last said. */
   let lastModels: ModelChoice[] | null = null
+  /** The asking of a Claude Code started for that alone, while it is under way: one for all who ask meanwhile. */
+  let cataloguing: Promise<ModelChoice[] | null> | null = null
   const watchers = new Set<(event: HostEvent) => void>()
   const say = (event: HostEvent) => {
     for (const heard of watchers) {
@@ -373,8 +378,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     },
     /** The conversations something was said in, the one used last first. */
     list: () => records.list(),
-    /** The models Claude Code offers, asked of the conversation's while it runs — never started to be asked — and as
-     *  any last said otherwise. */
+    /** The models Claude Code offers, asked of the conversation's while it runs, and as any last said otherwise — or,
+     *  none having said, of a Claude Code started for that alone (askModels; nothing is spent), once. */
     async models(convId: string): Promise<ModelChoice[] | null> {
       const session = conversations.get(convId)?.session
       if (session) {
@@ -384,6 +389,15 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
           console.error(`The models of conversation ${convId} could not be asked:`, e instanceof Error ? e.message : String(e))
         }
       }
+      if (lastModels) return lastModels
+      cataloguing ??= askModels()
+        .catch((e: unknown) => {
+          console.error("The models could not be asked:", e instanceof Error ? e.message : String(e))
+          return null
+        })
+        .finally(() => { cataloguing = null })
+      const asked = await cataloguing
+      lastModels ??= asked
       return lastModels
     },
     /** Run the conversation's Claude at this model and effort from now on: kept, so that a Claude Code started for it

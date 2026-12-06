@@ -1,6 +1,6 @@
 // The model and effort a conversation's Claude is run at, chosen in the place to write: kept, and as the server says.
 // A recording answers in place of Claude Code; the models it offers are the stand-in's (server/agent/stub-session.ts:
-// Opus 5.5 at every effort, Haiku 5.5 up to high). Which models are offered, and how an effort is fitted to a model,
+// Opus 5.5 at every effort, Haiku 5.5 up to high), known before any turn, as a Claude Code started to ask says them. Which models are offered, and how an effort is fitted to a model,
 // are tested in models.test.ts; how the host keeps and applies a choice, in host.test.ts.
 import { openPanel } from "./claude-writes.ts"
 import { expect, test } from "./server.ts"
@@ -12,10 +12,10 @@ test("the model and effort are chosen in the place to write, kept, and as the se
   const button = panel.getByRole("button", { name: /^Model and effort/ })
   const popover = page.locator("[data-slot=popover-content]")
 
-  // a new conversation is at the defaults; before any Claude Code has said which models there are, the one chosen is named
+  // a new conversation is at the defaults, and every model offered is offered before anything is said
   await expect(button).toHaveAccessibleName("Model and effort: Opus 5.5, Medium")
   await button.click()
-  await expect(popover.getByRole("group", { name: "Model" }).getByRole("button")).toHaveText(["Opus 5.5"])
+  await expect(popover.getByRole("group", { name: "Model" }).getByRole("button")).toHaveText(["Opus 5.5", "Haiku 5.5"])
   await popover.getByRole("button", { name: "High", exact: true }).click()
   await expect(popover).toHaveCount(0)
   await expect(button).toHaveAccessibleName("Model and effort: Opus 5.5, High")
@@ -25,7 +25,7 @@ test("the model and effort are chosen in the place to write, kept, and as the se
   await expect(panel).toBeVisible()
   await expect(button).toHaveAccessibleName("Model and effort: Opus 5.5, High")
 
-  // once a Claude Code has run, the models it offers are offered
+  // a Claude Code run for the conversation offers the same
   await composer.fill("첫 장을 읽어 줘.")
   await composer.press("Enter")
   await expect(panel.locator("[data-item=text]")).toHaveCount(1)

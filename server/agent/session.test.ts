@@ -5,13 +5,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 
-import type { HookCallback, HookInput } from "@anthropic-ai/claude-agent-sdk"
+import type { HookCallback, HookInput, Options, query } from "@anthropic-ai/claude-agent-sdk"
 
 import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
-import { sessionOptions, type SessionConfig } from "./session.ts"
+import { askModels, sessionOptions, type SessionConfig } from "./session.ts"
 
 describe("the options a Claude Code is started with", () => {
   let dir: string
@@ -92,5 +92,35 @@ describe("the options a Claude Code is started with", () => {
     const { hooks } = options({ stop: () => null, context: () => null })
     assert.deepEqual(Object.keys(hooks ?? {}).sort(), ["Stop", "UserPromptSubmit"])
     assert.deepEqual(Object.keys(options({ context: () => null }).hooks ?? {}), ["UserPromptSubmit"])
+  })
+
+  test("the models are asked of a Claude Code fenced as a conversation's, that keeps nothing, sent nothing, and ended", async () => {
+    let started: { options: Options; prompt: AsyncIterable<unknown> } | null = null
+    let ended = false
+    const sdk = {
+      query: ((args: { prompt: AsyncIterable<unknown>; options: Options }) => {
+        started = args
+        return {
+          supportedModels: async () => [{ value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default", description: "" }, { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", description: "", supportedEffortLevels: ["low", "max"] }],
+          return: async () => { ended = true; return { done: true, value: undefined } },
+        }
+      }) as unknown as typeof query,
+    }
+    assert.deepEqual(await askModels(dir, sdk), [{ value: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "max"] }])
+    const { options: o, prompt } = started!
+    assert.deepEqual([o.cwd, o.tools, o.settingSources, o.skills, o.strictMcpConfig, o.persistSession, o.mcpServers], [dir, [], [], [], true, false, undefined])
+    assert.deepEqual(o.settings, { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true })
+    assert.ok(ended)
+    // nothing was sent: what it was given to read had ended, empty
+    const sent: unknown[] = []
+    for await (const message of prompt) sent.push(message)
+    assert.deepEqual(sent, [])
+  })
+
+  test("asked and not answered, the Claude Code started to ask is still ended", async () => {
+    let ended = false
+    const sdk = { query: (() => ({ supportedModels: async () => { throw new Error("gone") }, return: async () => { ended = true } })) as unknown as typeof query }
+    await assert.rejects(askModels(dir, sdk), /gone/)
+    assert.ok(ended)
   })
 })

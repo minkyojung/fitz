@@ -4,13 +4,13 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { after, before, describe, test } from "node:test"
+import { after, before, describe, mock, test } from "node:test"
 
 import { foldAll } from "../../shared/fold.ts"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
 import type { Checks } from "../../shared/checks.ts"
-import { WRITE_TOOLS, type Ask, type Place } from "../../shared/live-protocol.ts"
+import { WRITE_TOOLS, type Ask, type ModelChoice, type Place } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
@@ -51,7 +51,7 @@ describe("the host of the conversations", () => {
     sql?.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const make = (name = "talk", { idleMs, closingMs = 0, egress }: { idleMs?: number; closingMs?: number; egress?: (sent: Sent) => void } = {}) => {
+  const make = (name = "talk", { idleMs, closingMs = 0, egress, askModels }: { idleMs?: number; closingMs?: number; egress?: (sent: Sent) => void; askModels?: () => Promise<ModelChoice[] | null> } = {}) => {
     const sessions = stubSessions(name)
     const store = stubStore(name)
     // ending takes a while, as Claude Code's does (0.4–0.5 s): it writes its file on its way out
@@ -59,7 +59,7 @@ describe("the host of the conversations", () => {
       const session = sessions.open(config)
       return closingMs ? { ...session, close: async () => { await new Promise((r) => setTimeout(r, closingMs)); await session.close() } } : session
     }
-    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }), ...(egress && { egress }) })
+    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }), ...(egress && { egress }), ...(askModels && { askModels }) })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
     return { host, sessions, store, heard }
@@ -379,7 +379,7 @@ describe("the host of the conversations", () => {
     const { host, sessions, heard } = make("talk")
     const begun = await host.start("pick-1")
     assert.deepEqual(begun.choice, { model: DEFAULTS.model, effort: DEFAULTS.effort })
-    // which models there are is not known until a Claude Code has said: nothing is started to ask
+    // no Claude Code to ask which models there are (a stand-in session's host has none): not known until one has said
     assert.equal(await host.models("pick-1"), null)
     assert.equal(sessions.opened.length, 0)
 
@@ -399,6 +399,42 @@ describe("the host of the conversations", () => {
     // a model Claude Code does not offer is refused, and nothing changes
     await assert.rejects(host.choose("pick-1", { model: "claude-nothing-1", effort: "low" }), /not a model Claude Code offers/)
     assert.deepEqual((await host.open("pick-1"))!.choice, { model: "claude-haiku-5-5", effort: "high" })
+    await host.close()
+  })
+
+  test("which models there are, while no conversation's Claude Code runs: asked of one started for that alone, once for all who ask", async () => {
+    let asked = 0
+    let answer: (models: ModelChoice[] | null) => void = () => {}
+    const { host, sessions } = make("talk", { askModels: () => { asked++; return new Promise((resolve) => { answer = resolve }) } })
+    await host.start("cat-1")
+    // asked twice before it has answered: one asking
+    const both = Promise.all([host.models("cat-1"), host.models("cat-2")])
+    answer(STUB_MODELS)
+    assert.deepEqual(await both, [STUB_MODELS, STUB_MODELS])
+    assert.equal(asked, 1)
+    // known: not asked again, and no conversation's Claude Code was started to ask
+    assert.deepEqual(await host.models("cat-1"), STUB_MODELS)
+    assert.equal(asked, 1)
+    assert.equal(sessions.opened.length, 0)
+    // known, a model it does not offer is refused before any Claude Code has run
+    await assert.rejects(host.choose("cat-1", { model: "claude-nothing-1", effort: "low" }), /not a model Claude Code offers/)
+    await host.close()
+  })
+
+  test("which models there are, not answered or not read: none, said, and asked again the next time", async () => {
+    let asked = 0
+    const answers: (() => Promise<ModelChoice[] | null>)[] = [async () => { throw new Error("no Claude Code") }, async () => null, async () => STUB_MODELS]
+    const { host } = make("talk", { askModels: () => answers[asked++]!() })
+    const said = mock.method(console, "error", () => {})
+    try {
+      assert.equal(await host.models("cat-1"), null)
+      assert.match(String(said.mock.calls[0]?.arguments.join(" ")), /models could not be asked: no Claude Code/)
+      assert.equal(await host.models("cat-1"), null)
+      assert.deepEqual(await host.models("cat-1"), STUB_MODELS)
+      assert.equal(asked, 3)
+    } finally {
+      said.mock.restore()
+    }
     await host.close()
   })
 

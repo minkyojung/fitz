@@ -3,6 +3,7 @@
 import { z } from "zod"
 
 import { EFFORTS, type Effort, type ModelChoice } from "../../shared/live-protocol.ts"
+import { modelName } from "../../shared/model-name.ts"
 
 /** supportedModels()'s answer, as far as it is read. */
 const Answer = z.array(
@@ -14,22 +15,25 @@ const Answer = z.array(
   }),
 )
 
-/** The models to offer, one a family: Claude Code's own rows for each family (opus, sonnet…, as /model lists them),
- *  each kept and run under the id it stands for (claude-opus-5-5), so that a conversation stays on the model it was
- *  given when a family moves on. Its "default" is one of them again, and is left out; so are the older models it
- *  lists by their ids. Should it name no family, every model it names is offered. Null for an answer of another
- *  shape. Measured 2026-12-05 (Claude Code 2.1.332): 14 rows — default, opus, fable, sonnet, haiku, then nine ids. */
+/** The models to offer: every one Claude Code offers a Claude Code the app starts (fenced: session.ts), but its
+ *  "default", which is one of them again; each once. One it names by family (opus) is kept and run under the id it
+ *  stands for (claude-opus-5-5), so that a conversation stays on the model it was given when the family moves on; one
+ *  it names by id is kept under that id, with its mark (claude-fable-5-2[1m]: the long context). Each is named from its
+ *  id — Claude Code's names for them leave the version out. Null for an answer of another shape. Measured 2026-12-06
+ *  (Claude Code 2.1.332, fenced): default, opus, claude-fable-5-2[1m], sonnet, haiku. */
 export function modelsFrom(answer: unknown): ModelChoice[] | null {
   const read = Answer.safeParse(answer)
   if (!read.success) return null
-  const rows = read.data.filter((row) => row.value !== "default")
-  const families = rows.filter((row) => !row.value.startsWith("claude-") && row.resolvedModel)
   const offered: ModelChoice[] = []
-  for (const row of families.length ? families : rows) {
-    const value = row.resolvedModel ?? row.value
-    if (offered.some((m) => m.value === value)) continue
-    const efforts = EFFORTS.filter((e) => row.supportedEffortLevels?.includes(e))
-    offered.push({ value, name: row.displayName, efforts })
+  const seen = new Set<string>()
+  for (const row of read.data) {
+    if (row.value === "default") continue
+    const resolved = row.resolvedModel ?? row.value
+    if (seen.has(resolved)) continue
+    seen.add(resolved)
+    const value = row.value.startsWith("claude-") ? row.value : resolved
+    const name = modelName(value) === value ? row.displayName : modelName(value)
+    offered.push({ value, name, efforts: EFFORTS.filter((e) => row.supportedEffortLevels?.includes(e)) })
   }
   return offered
 }
