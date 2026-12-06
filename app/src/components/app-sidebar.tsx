@@ -16,7 +16,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
 /** What is not chosen is quieter than what is, as shadcn's sidebar has its groups' labels: the sidebar's colour at
  *  70%. Hovered or chosen, shadcn's menu button gives it its full colour again. Its icon follows its text. */
@@ -78,23 +77,18 @@ export function AppSidebar({
           </div>
         </div>
       </SidebarHeader>
-      {/* the stage: not a place but how the whole window works, so a switch under the book (as shadcn's sidebars keep
-          a version or team switcher in the head), right over the chapters whose counts it decides. Always says which
-          stage it is; the one it is, pressed from the glossary or the conversation, is back to the chapter */}
-      <div className="px-2 pb-1">
-        <ToggleGroup aria-label="Stage" variant="outline" size="sm" spacing={0} className="w-full" value={[stage]} onValueChange={(values) => onStage((values[0] as Stage | undefined) ?? stage)}>
-          {STAGES.map((s) => (
-            <ToggleGroupItem key={s.stage} value={s.stage} data-stage={s.stage} className="flex-1 font-normal">
-              <HugeiconsIcon icon={s.icon} strokeWidth={2} data-icon="inline-start" />
-              {s.label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      </div>
       <SidebarContent>
-        {/* the glossary and the conversation: places beside the chapters, one group, no label */}
+        {/* the stages, the glossary and the conversation: one group, no label, over the chapters */}
         <SidebarGroup className="px-0">
           <SidebarMenu>
+            {STAGES.map((s) => (
+              <SidebarMenuItem key={s.stage} data-stage={s.stage}>
+                <SidebarMenuButton className={QUIET} isActive={middle === "chapter" && s.stage === stage} aria-current={middle === "chapter" && s.stage === stage ? "true" : undefined} onClick={() => onStage(s.stage)}>
+                  <HugeiconsIcon icon={s.icon} strokeWidth={2} />
+                  <span>{s.label}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
             <SidebarMenuItem>
               <SidebarMenuButton className={QUIET} isActive={middle === "glossary"} aria-current={middle === "glossary" ? "true" : undefined} onClick={glossary.onOpen}>
                 <HugeiconsIcon icon={TextFontIcon} strokeWidth={2} />

@@ -71,7 +71,7 @@ for (const width of [1280, 900]) {
 test("opening a source to edit on the review stage moves none of its lines", async ({ page, door, sql }) => {
   const p = sql.prepare("SELECT id, chapter_id FROM segment ORDER BY length(source_text) DESC LIMIT 1").get()!
   await page.goto(door)
-  await page.locator("[data-stage=review]").click()
+  await page.locator("[data-stage=review] button").click()
   await page.locator(`[data-chapter-id="${p.chapter_id}"] button`).click()
   const row = page.locator(`[data-segment-id="${p.id}"]`)
   await row.scrollIntoViewIfNeeded()

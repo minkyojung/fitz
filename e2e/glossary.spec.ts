@@ -54,7 +54,7 @@ test("the glossary is in the sidebar: every term with its forms, its kind and ho
   await expect(page.locator("[data-slot=breadcrumb-page]")).toHaveText("Glossary")
   await page.locator("[data-chapter-id] button").nth(1).click()
   await expect(view).toHaveCount(0)
-  await expect(page.locator("[data-stage=translate]")).toHaveAttribute("aria-pressed", "true")
+  await expect(page.locator("[data-stage=translate] button")).toHaveAttribute("aria-current", "true")
   await expect(page.locator("[data-chapter-id] button").nth(1)).toHaveAttribute("aria-current", "true")
 })
 

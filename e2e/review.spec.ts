@@ -13,7 +13,7 @@ const chapters = (sql: DatabaseSync) => sql.prepare("SELECT id, title, start_pag
 /** The app on the review stage, on a chapter. */
 async function review(page: Page, door: string, chapterId?: number) {
   await page.goto(door)
-  await page.locator("[data-stage=review]").click()
+  await page.locator("[data-stage=review] button").click()
   if (chapterId !== undefined) await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
   const scan = page.locator("[data-scan]")
   await expect(scan).toBeVisible()
@@ -29,15 +29,15 @@ async function review(page: Page, door: string, chapterId?: number) {
 
 test("the review stage counts what is checked against the scan; translate counts what is translated", async ({ page, door, sql }) => {
   await page.goto(door)
-  await expect(page.locator("[data-stage=translate]")).toHaveAttribute("aria-pressed", "true")
+  await expect(page.locator("[data-stage=translate] button")).toHaveAttribute("aria-current", "true")
   const counts = (column: string) => sql.prepare(`SELECT sum(${column}) d, count(*) n FROM segment GROUP BY chapter_id ORDER BY (SELECT idx FROM chapter WHERE id = chapter_id)`).all().map((r) => `${r.d}/${r.n}`)
   const badges = page.locator("[data-chapter-id] [data-slot=sidebar-menu-badge]")
   await expect(badges).toHaveText(counts("target_doc IS NOT NULL"))
-  await page.locator("[data-stage=review]").click()
-  await expect(page.locator("[data-stage=review]")).toHaveAttribute("aria-pressed", "true")
+  await page.locator("[data-stage=review] button").click()
+  await expect(page.locator("[data-stage=review] button")).toHaveAttribute("aria-current", "true")
   await expect(badges).toHaveText(counts("verified"))
   await expect(page.locator("[data-scan]")).toBeVisible()
-  await page.locator("[data-stage=translate]").click()
+  await page.locator("[data-stage=translate] button").click()
   await expect(page.locator("[data-scan]")).toHaveCount(0)
   await expect(page.locator("[data-segment-id] [data-side=target]").first()).toBeVisible()
 })
@@ -179,7 +179,7 @@ test("a paragraph is verified with its checkbox or Space; the chapter's count fo
   await expect(page.locator(`[data-segment-id="${rows[3]!.id}"]`)).toHaveAttribute("data-verified", "false")
   // and it stays after a reload
   await page.reload()
-  await page.locator("[data-stage=review]").click()
+  await page.locator("[data-stage=review] button").click()
   await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
   await expect(page.locator(`[data-segment-id="${rows[2]!.id}"]`)).toHaveAttribute("data-verified", "true")
 })
@@ -265,7 +265,7 @@ test("an emptied source is refused and kept as a draft, which comes back after a
   await expect(row.locator("[data-draft]")).toContainText("Unsaved draft")
 
   await page.reload()
-  await page.locator("[data-stage=review]").click()
+  await page.locator("[data-stage=review] button").click()
   await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
   const again = page.locator(`[data-segment-id="${id}"]`)
   await expect(again.locator("[data-draft]")).toContainText("Unsaved draft")

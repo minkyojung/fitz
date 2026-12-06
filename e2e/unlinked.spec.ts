@@ -13,7 +13,7 @@ const panel = (page: Page) => page.locator("[data-unlinked-notes]")
 
 async function reviewChapter(page: Page, door: string, chapterId: number) {
   await page.goto(door)
-  await page.locator("[data-stage=review]").click()
+  await page.locator("[data-stage=review] button").click()
   await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
   await expect(page.locator("[data-scan]")).toBeVisible()
 }
@@ -50,7 +50,7 @@ test("an author's note is tied to the paragraph chosen; it leaves the list, is l
   await expect(panel(page).locator("summary")).toContainText(before > 1 ? `${before - 1} author's note` : "")
 
   // under that paragraph now, where its translation is written
-  await page.locator("[data-stage=translate]").click()
+  await page.locator("[data-stage=translate] button").click()
   await expect(page.locator(`[data-segment-id="${target.id}"] [data-notes] [data-note-id="${note!.id}"]`)).toBeVisible()
 
   await page.locator("header").click()
