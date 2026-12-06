@@ -24,17 +24,25 @@ async function openPanel(page: Page, door: string) {
 test("a question is asked and answered: what was said, the tools Claude used, and its answer as it comes", async ({ page, door }) => {
   const { panel, composer, items } = await openPanel(page, door)
   await expect(items).toHaveCount(0)
+  // the head says which conversation this is and what Claude is doing: nothing said yet, nothing doing
+  const status = panel.locator("[role=status][title^=Claude]")
+  await expect(panel.getByText("New conversation")).toBeVisible()
+  await expect(status).toHaveAttribute("title", "Claude is idle")
   await composer.fill("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
   await composer.press("Enter")
   await expect(composer).toHaveValue("")
+  // named from what was sent (the recording answers its own words)
+  await expect(panel.locator("[data-conversation-title]")).toHaveText("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
   await expect(panel.locator("[data-item=user]")).toHaveText("이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.")
-  // while Claude works there is a way to stop it
+  // while Claude works there is a way to stop it, and the head says it is at work
   await expect(panel.getByRole("button", { name: "Stop" })).toBeVisible()
+  await expect(status).toHaveAttribute("data-conversation-status", "working")
   await expect(panel.locator("[data-item=tool]")).toHaveCount(2)
   await expect(panel.locator("[data-item=tool]").first()).toHaveAttribute("data-tool", "book")
   await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
   await expect(panel.locator("[data-live]")).toHaveCount(0)
+  await expect(status).toHaveAttribute("title", "Claude is idle")
 
   // nothing was written: there is nothing to say of it
   await expect(panel.locator("[data-verdict]")).toHaveCount(0)

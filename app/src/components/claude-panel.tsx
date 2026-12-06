@@ -1,12 +1,13 @@
 import { Add01Icon, Clock01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { useEffect, useEffectEvent, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 
 import { emptyConversation } from "@shared/fold.ts"
 import { EFFORTS, WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
+import { ConversationHeader } from "@/components/agent/conversation-header"
 import { ConversationLog } from "@/components/agent/conversation-log"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { ModelEffort } from "@/components/agent/model-effort"
@@ -21,6 +22,7 @@ import { request } from "@/data/api"
 import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
+import { conversationStatus } from "@/lib/conversation-status"
 import { modelKey, nextEffort } from "@/lib/model-keys"
 import { writesLostSaid } from "@/lib/notices"
 import { useModels } from "@/hooks/use-models"
@@ -80,21 +82,28 @@ export function ClaudePanel({ changes, place }: {
   const [convId, setConvId] = useState(windowConversation)
   return (
     <aside data-claude className="flex h-full flex-col text-sm">
-      <div className="flex h-(--header-height) shrink-0 items-center gap-1 border-b pr-1 pl-3 font-medium">
-        <span className="flex-1">Claude</span>
-        <ConversationList current={convId} onPick={(id) => setConvId(chooseConversation(id))} />
-        <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="New conversation" title="New conversation" onClick={() => setConvId(chooseConversation(crypto.randomUUID()))}>
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
-        </Button>
-      </div>
-      <Thread key={convId} convId={convId} changes={changes} place={place} />
+      <Thread
+        key={convId}
+        convId={convId}
+        changes={changes}
+        place={place}
+        actions={
+          <>
+            <ConversationList current={convId} onPick={(id) => setConvId(chooseConversation(id))} />
+            <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="New conversation" title="New conversation" onClick={() => setConvId(chooseConversation(crypto.randomUUID()))}>
+              <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
+            </Button>
+          </>
+        }
+      />
     </aside>
   )
 }
 
-/** One conversation: what was said, what Claude is doing, and a place to write. */
-function Thread({ convId, changes, place }: { convId: string; changes: number; place: () => Place | null }) {
-  const { conversation, asks, error, working, send, stop, answer, choice, choose } = useClaude(convId)
+/** One conversation: its name and what Claude is doing, what was said, and a place to write. `actions`: what is done
+ *  with conversations, at the head beside its name. */
+function Thread({ convId, changes, place, actions }: { convId: string; changes: number; place: () => Place | null; actions: ReactNode }) {
+  const { conversation, asks, error, working, send, stop, answer, choice, choose, title } = useClaude(convId)
   // the models offered, asked for as the panel opens, each time the model's popover opens and after each turn: a
   // Claude Code started since knows them
   const [choosing, setChoosing] = useState(false)
@@ -163,6 +172,9 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
 
   return (
     <>
+      <ConversationHeader title={title} status={conversationStatus({ working, asking: asks.length })}>
+        {actions}
+      </ConversationHeader>
       <ConversationLog className="min-h-0 flex-1">
         {items.length === 0 && !working && (
           <MessageScrollerItem>

@@ -1,4 +1,4 @@
-import { Moon02Icon, Sun03Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, Clock01Icon, Moon02Icon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 
@@ -15,6 +15,7 @@ import { PromptInput } from "@/components/agent/prompt-input"
 import { UsageCard, UsageDetails } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import type { End } from "@/components/agent/blocks"
+import { ConversationHeader } from "@/components/agent/conversation-header"
 import { ConversationLog } from "@/components/agent/conversation-log"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { Reasoning } from "@/components/agent/reasoning"
@@ -172,6 +173,30 @@ const compacted = recordings.find((r) => r.name === "compact")?.end.items.find((
 function Pieces() {
   return (
     <div className="flex flex-wrap gap-6">
+      <Panel title="ConversationHeader">
+        {/* the panel's own buttons, as they stand beside it */}
+        {([
+          [null, null, "a new conversation"],
+          ["Octopus 문단 수정", null, "named, Claude at rest"],
+          ["238 번역문", "working", "at work"],
+          ["¶5를 옮겨서 번역문으로 넣어 줘", "waiting", "waiting for the translator's answer"],
+          ["the octopus 문단을 다른 방식으로 맥락을 담아 수정해 줘. 용어집의 표기를 지켜 줘.", "working", "a long name, cut short"],
+        ] as const).map(([title, status, label]) => (
+          <div key={label} className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{label}</span>
+            <div className="-mx-3 border-y bg-background">
+              <ConversationHeader title={title} status={status}>
+                <Button variant="ghost" size="icon-sm" aria-label="Conversations">
+                  <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} />
+                </Button>
+                <Button variant="ghost" size="icon-sm" aria-label="New conversation">
+                  <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
+                </Button>
+              </ConversationHeader>
+            </div>
+          </div>
+        ))}
+      </Panel>
       <Panel title="UserMessage">
         <UserMessage text="이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘." />
         <UserMessage text="짧은 말" />

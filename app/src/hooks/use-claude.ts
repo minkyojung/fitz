@@ -52,6 +52,8 @@ export function useClaude(convId: string) {
   const [pending, setPending] = useState(false)
   // the model and effort chosen for it, as the server says: null until the first snapshot
   const [choice, setChoice] = useState<Choice | null>(null)
+  // its name, as the server says: null until something is said in it
+  const [title, setTitle] = useState<string | null>(null)
 
   useEffect(
     () =>
@@ -62,11 +64,14 @@ export function useClaude(convId: string) {
             setConversation(message.state)
             setAsks(message.asks)
             setChoice(message.choice)
+            setTitle(message.title)
             setPending(false)
           } else if (message.type === "message" && message.convId === convId) {
             // before the snapshot there is nothing to fold onto: the snapshot will hold what these said
             setConversation((state) => (state ? applyMessage(state, message.message) : state))
             setPending(false)
+          } else if (message.type === "titled" && message.convId === convId) {
+            setTitle(message.title)
           } else if (message.type === "ask" && message.convId === convId) {
             setAsks((asks) => [...asks.filter((ask) => ask.toolUseId !== message.ask.toolUseId), message.ask])
           } else if (message.type === "asked" && message.convId === convId) {
@@ -95,6 +100,7 @@ export function useClaude(convId: string) {
       live().send({ type: "stop", convId })
     },
     choice,
+    title,
     /** Run its Claude at this model and effort from now on. What is shown is what the server says back (it may bring
      *  an effort the model cannot run at to the nearest it can), so nothing is changed here until it does. */
     choose(next: Choice) {

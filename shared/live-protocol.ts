@@ -190,7 +190,10 @@ export const ServerMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("hello"), protocol: z.int(), bootId: z.string().min(1) }),
   z.strictObject({ type: z.literal("changed"), change: BookChange }),
   /** A conversation as it stands. What the page held of it is replaced; messages for it before this one are in it. */
-  z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean(), asks: z.array(Ask), choice: Choice }),
+  z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean(), asks: z.array(Ask), choice: Choice, title: z.string().nullable() }),
+  /** A conversation's name, given as something is first said in it: only that — what it is doing is the snapshot's and
+   *  the messages' to say. */
+  z.strictObject({ type: z.literal("titled"), convId: ConvId, title: z.string() }),
   /** The models Claude Code offers, as last said by any (null when none has said yet). */
   z.strictObject({ type: z.literal("models"), convId: ConvId, models: z.array(ModelChoice).nullable() }),
   /** One message from Claude Code, as it came, to be folded onto the conversation's snapshot. */

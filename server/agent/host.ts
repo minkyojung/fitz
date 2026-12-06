@@ -31,6 +31,8 @@ export interface Snapshot {
   asks: Ask[]
   /** The model and effort the conversation's Claude is run at, as chosen for it. */
   choice: Choice
+  /** The conversation's name; null until something is said in it. */
+  title: string | null
 }
 
 export type HostEvent =
@@ -42,6 +44,9 @@ export type HostEvent =
   /** A write asked about no longer is: answered, or withdrawn. */
   | { type: "asked"; convId: string; toolUseId: string; decision: Decision }
   | { type: "error"; convId: string; message: string }
+  /** The conversation's name, as it is given. Not a snapshot: said before Claude Code has begun, a snapshot would say it
+   *  is not at work. */
+  | { type: "titled"; convId: string; title: string }
 
 /** How many times what Claude wrote in a turn is sent back to it; then what is left wrong is the translator's. */
 const TRIES = 3
@@ -149,11 +154,13 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     /** The model and effort chosen for it, as kept: read once, when it is held, and kept with it as it is chosen —
      *  saying the conversation never reads the book (it is said as the host closes, too). */
     choice: Choice
+    /** Its name, as kept: read when it is held, and kept with it as it is given one. Null until something is said. */
+    title: string | null
   }
   /** The model and effort chosen for a conversation, from what is kept: an effort the prototype kept that is no level
    *  now is the default. */
   const choiceOf = (kept: { model: string; effort: string } | null): Choice => ({ model: kept?.model ?? DEFAULTS.model, effort: Effort.catch(DEFAULTS.effort).parse(kept?.effort) })
-  const hold = (state: Conversation, read: boolean, choice: Choice): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [], choice })
+  const hold = (state: Conversation, read: boolean, choice: Choice, title: string | null): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [], choice, title })
   const restless = (held: Held) => {
     if (held.idle) clearTimeout(held.idle)
     held.idle = null
@@ -193,7 +200,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       }
     }
   }
-  const snapshot = (convId: string, held: Held): Snapshot => ({ convId, state: held.state, working: held.state.status === "running", asks: [...held.asks.values()].map((a) => a.ask), choice: held.choice })
+  const snapshot = (convId: string, held: Held): Snapshot => ({ convId, state: held.state, working: held.state.status === "running", asks: [...held.asks.values()].map((a) => a.ask), choice: held.choice, title: held.title })
   /** Nobody is left to answer: the turn stopped, or its Claude Code has gone. */
   const withdrawAsks = (held: Held) => {
     for (const { settle } of [...held.asks.values()]) settle("cancelled")
@@ -272,7 +279,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     const record = records.conversation(convId)
     if (!record) return null
     // one from before this run: its session id is what the next message goes on with
-    const conversation = hold({ ...emptyConversation, sessionId: record.sessionId, model: record.model }, record.sessionId === null, choiceOf(record))
+    const conversation = hold({ ...emptyConversation, sessionId: record.sessionId, model: record.model }, record.sessionId === null, choiceOf(record), record.title)
     conversations.set(convId, conversation)
     return conversation
   }
@@ -381,7 +388,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     async start(convId: string): Promise<Snapshot> {
       if (!find(convId)) {
         records.create(convId, DEFAULTS.model, DEFAULTS.effort)
-        conversations.set(convId, hold(emptyConversation, true, choiceOf(null)))
+        conversations.set(convId, hold(emptyConversation, true, choiceOf(null), null))
       }
       const conversation = find(convId)!
       await readBack(convId, conversation)
@@ -470,7 +477,12 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       await readBack(convId, conversation)
       if (!conversation.session) {
         const kept = records.conversation(convId)
-        if (kept && kept.title === null) record(convId, "The conversation's name", () => records.setTitle(convId, titleOf(text)))
+        // named from how it begins, and every page told: the panel's header says it
+        if (kept && kept.title === null) {
+          conversation.title = titleOf(text)
+          record(convId, "The conversation's name", () => records.setTitle(convId, conversation.title!))
+          say({ type: "titled", convId, title: conversation.title })
+        }
         const session = openSession({
           cwd: agentDir, book, writer, model: conversation.choice.model, effort: conversation.choice.effort, resume: conversation.state.sessionId ?? undefined,
           ask: asking(convId, conversation),

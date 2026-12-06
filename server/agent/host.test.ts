@@ -469,6 +469,21 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
+  test("a conversation is named from how it begins: told as it is given, without saying it is not at work, and kept", async () => {
+    const { host, heard } = make("talk")
+    assert.equal((await host.start("name-1")).title, null)
+    await host.send("name-1", "첫 장을 읽어 줘.\n둘째 줄")
+    await settle()
+    // only the name: a snapshot said before Claude Code has begun would say it is not at work
+    assert.deepEqual(heard.filter((e) => e.type === "titled"), [{ type: "titled", convId: "name-1", title: "첫 장을 읽어 줘." }])
+    assert.equal((await host.open("name-1"))!.title, "첫 장을 읽어 줘.")
+    // named once: what is said next does not rename it
+    await host.send("name-1", "다음")
+    await settle()
+    assert.equal(heard.filter((e) => e.type === "titled").length, 1)
+    await host.close()
+  })
+
   test("what Claude Code cannot answer of how much is used is none, and the rest is answered", async () => {
     const sessions = stubSessions("talk")
     const store = stubStore("talk")
