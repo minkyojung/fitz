@@ -1,4 +1,4 @@
-import { Book02Icon, DocumentValidationIcon, TextFontIcon, TranslateIcon } from "@hugeicons/core-free-icons"
+import { Book02Icon, BubbleChatIcon, DocumentValidationIcon, TextFontIcon, TranslateIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import type { Book, Chapter } from "@shared/protocol.ts"
@@ -21,6 +21,8 @@ const STAGES: { stage: Stage; label: string; icon: typeof TranslateIcon }[] = [
   { stage: "review", label: "Review", icon: DocumentValidationIcon },
   { stage: "translate", label: "Translate", icon: TranslateIcon },
 ]
+/** What the middle of the window shows: a chapter, at the stage chosen; the glossary; or the conversation with Claude. */
+export type Middle = "chapter" | "glossary" | "chat"
 
 /** The book, its stages, and its chapters. Each chapter counts what is done in the stage: paragraphs checked against
  *  the scan in Review, translated in Translate. */
@@ -31,7 +33,9 @@ export function AppSidebar({
   chapters,
   selectedId,
   onPick,
+  middle,
   glossary,
+  onChat,
   ...props
 }: React.ComponentProps<typeof Sidebar> & {
   book: Book
@@ -40,8 +44,11 @@ export function AppSidebar({
   chapters: Chapter[]
   selectedId: number | null
   onPick: (chapterId: number) => void
-  /** The glossary: whether it is what is shown, how many of its terms have no form decided, and opening it. */
-  glossary: { open: boolean; undecided: number; onOpen: () => void }
+  middle: Middle
+  /** The glossary: how many of its terms have no form decided, and opening it. */
+  glossary: { undecided: number; onOpen: () => void }
+  /** Open the conversation with Claude in the middle of the window. */
+  onChat: () => void
 }) {
   return (
     <Sidebar variant="inset" {...props}>
@@ -64,7 +71,7 @@ export function AppSidebar({
           <SidebarMenu>
             {STAGES.map((s) => (
               <SidebarMenuItem key={s.stage} data-stage={s.stage}>
-                <SidebarMenuButton isActive={!glossary.open && s.stage === stage} aria-current={!glossary.open && s.stage === stage ? "true" : undefined} onClick={() => onStage(s.stage)}>
+                <SidebarMenuButton isActive={middle === "chapter" && s.stage === stage} aria-current={middle === "chapter" && s.stage === stage ? "true" : undefined} onClick={() => onStage(s.stage)}>
                   <HugeiconsIcon icon={s.icon} strokeWidth={2} />
                   <span>{s.label}</span>
                 </SidebarMenuButton>
@@ -76,11 +83,22 @@ export function AppSidebar({
           <SidebarGroupLabel>Reference</SidebarGroupLabel>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton isActive={glossary.open} aria-current={glossary.open ? "true" : undefined} onClick={glossary.onOpen}>
+              <SidebarMenuButton isActive={middle === "glossary"} aria-current={middle === "glossary" ? "true" : undefined} onClick={glossary.onOpen}>
                 <HugeiconsIcon icon={TextFontIcon} strokeWidth={2} />
                 <span>Glossary</span>
               </SidebarMenuButton>
               {glossary.undecided > 0 && <SidebarMenuBadge data-glossary-undecided title="Terms with no form decided">{glossary.undecided}</SidebarMenuBadge>}
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Claude</SidebarGroupLabel>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={middle === "chat"} aria-current={middle === "chat" ? "true" : undefined} onClick={onChat}>
+                <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} />
+                <span>Chat</span>
+              </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
@@ -90,8 +108,8 @@ export function AppSidebar({
             {chapters.map((chapter) => (
               <SidebarMenuItem key={chapter.id} data-chapter-id={chapter.id}>
                 <SidebarMenuButton
-                  isActive={!glossary.open && chapter.id === selectedId}
-                  aria-current={!glossary.open && chapter.id === selectedId ? "true" : undefined}
+                  isActive={middle === "chapter" && chapter.id === selectedId}
+                  aria-current={middle === "chapter" && chapter.id === selectedId ? "true" : undefined}
                   className={chapter.sourceChangedCount > 0 && stage === "translate" ? "pr-20" : "pr-14"}
                   onClick={() => onPick(chapter.id)}
                 >

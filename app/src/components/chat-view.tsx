@@ -22,9 +22,10 @@ import { request } from "@/data/api"
 import { useClaude, useConversations, type Chat } from "@/hooks/use-claude"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
-import { conversationStatus } from "@/lib/conversation-status"
+import { conversationStatus, type ConversationStatus } from "@/lib/conversation-status"
 import { modelKey, nextEffort } from "@/lib/model-keys"
 import { writesLostSaid } from "@/lib/notices"
+import { cn } from "@/lib/utils"
 import { useModels } from "@/hooks/use-models"
 import { useNow } from "@/hooks/use-now"
 
@@ -72,10 +73,13 @@ function ConversationList({ current, onPick }: { current: string; onPick: (convI
   )
 }
 
+/** A head for the conversation drawn by what puts it somewhere: its name, what Claude is doing, and what is done with it. */
+export type Head = (head: { title: string | null; status: ConversationStatus; actions: ReactNode }) => ReactNode
+
 /** The conversation with Claude, wherever it is put: this window's conversation, a way to begin another, and the ones
  *  from before. It fills what it is put in; where that is — beside the book, or in its place — is for what puts it there
  *  to say. */
-export function ChatView({ chat, changes, place, actions }: {
+export function ChatView({ chat, changes, place, actions, head, column }: {
   /** Which conversation, and what is being written to it: the window's, kept above wherever it is shown. */
   chat: Chat
   /** Counts the book's changes: a new number asks again which of Claude's writes stand. */
@@ -84,6 +88,11 @@ export function ChatView({ chat, changes, place, actions }: {
   place: () => Place | null
   /** What is done with it where it is put, at its head after what is done with conversations. */
   actions?: ReactNode
+  /** Its head drawn by what puts it there — the window's own header, in the book's place — in place of its own row. */
+  head?: Head
+  /** How wide what is said, and the place to write, are drawn, centred: where it is put is wider than a panel. The
+   *  whole width when not given. */
+  column?: string
 }) {
   const { convId, open } = chat
   return (
@@ -95,6 +104,8 @@ export function ChatView({ chat, changes, place, actions }: {
         setDraft={chat.setDraft}
         changes={changes}
         place={place}
+        head={head}
+        column={column}
         actions={
           <>
             <ConversationList current={convId} onPick={open} />
@@ -111,13 +122,15 @@ export function ChatView({ chat, changes, place, actions }: {
 
 /** One conversation: its name and what Claude is doing, what was said, and a place to write. `actions`: what is done
  *  with conversations, at the head beside its name. */
-function Thread({ convId, draft, setDraft, changes, place, actions }: {
+function Thread({ convId, draft, setDraft, changes, place, actions, head, column }: {
   convId: string
   draft: string
   setDraft: (draft: string) => void
   changes: number
   place: () => Place | null
   actions: ReactNode
+  head?: Head
+  column?: string
 }) {
   const { conversation, asks, error, working, send, stop, answer, choice, choose, title } = useClaude(convId)
   // the models offered, asked for as the panel opens, each time the model's popover opens and after each turn: a
@@ -185,12 +198,18 @@ function Thread({ convId, draft, setDraft, changes, place, actions }: {
     setDraft("")
   }
 
+  const status = conversationStatus({ working, asking: asks.length })
+  // what is drawn to the column's width, when it has one
+  const fit = column ? cn("mx-auto w-full", column) : undefined
+
   return (
     <>
-      <ConversationHeader title={title} status={conversationStatus({ working, asking: asks.length })}>
-        {actions}
-      </ConversationHeader>
-      <ConversationLog className="min-h-0 flex-1">
+      {head ? head({ title, status, actions }) : (
+        <ConversationHeader title={title} status={status}>
+          {actions}
+        </ConversationHeader>
+      )}
+      <ConversationLog className="min-h-0 flex-1" contentClassName={fit}>
         {items.length === 0 && !working && (
           <MessageScrollerItem>
             <p className="text-muted-foreground">Ask about a paragraph, a phrase, or the book.</p>
@@ -211,7 +230,7 @@ function Thread({ convId, draft, setDraft, changes, place, actions }: {
         )}
       </ConversationLog>
       {signedOut && (
-        <div data-sign-in role="status" className="flex shrink-0 items-center gap-3 border-t bg-muted/50 px-3 py-2.5 text-xs">
+        <div data-sign-in role="status" className={cn("flex shrink-0 items-center gap-3 border-t bg-muted/50 px-3 py-2.5 text-xs", fit)}>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="font-medium">Claude is not signed in</span>
             <span className="text-muted-foreground">
@@ -223,18 +242,18 @@ function Thread({ convId, draft, setDraft, changes, place, actions }: {
       )}
       {/* the plan's limit, as it nears and once it is reached: seen before a message is sent */}
       {conversation?.limit && conversation.limit.status !== "allowed" && (
-        <div className="shrink-0 px-3 pt-3">
+        <div className={cn("shrink-0 px-3 pt-3", fit)}>
           <UsageLimit limit={conversation.limit} now={now} />
         </div>
       )}
       {/* part of the conversation not saved: of the whole conversation, as the limit is */}
       {conversation?.lost && writesLostSaid(conversation.lost) && (
-        <div className="shrink-0 px-3 pt-3">
+        <div className={cn("shrink-0 px-3 pt-3", fit)}>
           <WritesLost lost={conversation.lost} />
         </div>
       )}
       {/* no line above it: the conversation fades into it (shadcn's scroller does, at its end) */}
-      <div className="shrink-0 p-3 pt-1">
+      <div className={cn("shrink-0 p-3 pt-1", fit)}>
         <PromptInput
           inputRef={input}
           value={draft}
@@ -261,7 +280,7 @@ function Thread({ convId, draft, setDraft, changes, place, actions }: {
           usage={<UsageCard convId={convId} canCompact={items.length > 0 && !working && !signedOut} onCompact={() => send("/compact", null)} />}
         />
       </div>
-      {auth?.method === "apiKey" && <p data-api-key className="shrink-0 px-3 pb-2 text-[11px] text-muted-foreground">Claude is used with an API key here: billed by use.</p>}
+      {auth?.method === "apiKey" && <p data-api-key className={cn("shrink-0 px-3 pb-2 text-[11px] text-muted-foreground", fit)}>Claude is used with an API key here: billed by use.</p>}
     </>
   )
 }

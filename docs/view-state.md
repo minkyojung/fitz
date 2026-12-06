@@ -55,6 +55,8 @@ Settings = {
 
 **서버.** `server/settings.ts`는 지금 키 하나만 틀려도 파일 전체를 버린다. 키마다 따로 검사해 틀린 키만 기본값으로 돌린다. `Settings`가 strict 스키마이므로 `PROTOCOL_VERSION`을 올린다.
 
+**가운데의 대화(2026-12-06).** 창의 가운데는 장·용어집·대화 중 하나다(`App`의 `middle`). 지금 `View.glossary`는 불리언이라 대화를 담지 못한다. 2단계에서 `glossary`를 `middle: "chapter" | "glossary" | "chat"`으로 바꾸고 규약 버전을 올린다.
+
 **대화.** `use-claude.ts`의 `windowConversation`·`chooseConversation`이 `sessionStorage` 대신 `conversationId`를 읽고 쓴다. 재실행하면 마지막 대화가 열린다. 창이 둘이면 같은 대화를 연다. 이 앱의 창은 하나다.
 
 **쓰다 만 글.** `claude-panel.tsx`의 `Thread`가 `claudeDraft`를 초기값으로 받는다. `convId`가 지금 대화와 같을 때만 쓴다.

@@ -222,3 +222,40 @@ test("the panel is inside the page's card, beside the book: its width is dragged
     await api("saveSettings", { claudeWidth: null })
   }
 })
+
+test("the conversation opens as a page in the book's place: the same one as beside the book, never shown in both", async ({ page, door }) => {
+  const { panel, composer } = await openPanel(page, door)
+  await composer.fill("가운데에서도 같은 대화")
+  await composer.press("Enter")
+  await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+  await composer.fill("쓰다 만 글")
+
+  await panel.getByRole("button", { name: "Open as a page" }).click()
+  // one conversation, in the book's place: what was said and what was being written with it, its name in the window's header
+  const chat = page.locator("[data-claude]")
+  await expect(chat).toHaveCount(1)
+  await expect(page.locator("aside [data-claude]")).toHaveCount(0)
+  await expect(page.locator("[data-body]")).toHaveCount(0)
+  await expect(chat.locator("[data-item=user]")).toHaveCount(1)
+  await expect(chat.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+  await expect(chat.locator("header [data-conversation-title]")).toHaveText("가운데에서도 같은 대화")
+  const composed = chat.getByRole("textbox", { name: "Message Claude" })
+  await expect(composed).toBeFocused()
+  await expect(composed).toHaveValue("쓰다 만 글")
+  await expect(page.locator("[data-sidebar=menu-button][aria-current=true]")).toHaveText("Chat")
+  // nothing else to show beside it: the panel does not open, by its button or by ⌘L
+  await expect(page.getByRole("button", { name: "Claude", exact: true })).toBeDisabled()
+  await page.keyboard.press("ControlOrMeta+l")
+  await expect(page.locator("aside [data-claude]")).toHaveCount(0)
+
+  // a chapter in its place again: the conversation is beside it, as it was, still with what was being written
+  await page.locator("[data-chapter-id] button").first().click()
+  await expect(page.locator("[data-body]")).toBeVisible()
+  await expect(page.locator("aside [data-claude]")).toHaveCount(1)
+  await expect(panel.getByRole("textbox", { name: "Message Claude" })).toHaveValue("쓰다 만 글")
+  await expect(page.getByRole("button", { name: "Claude", exact: true })).toBeEnabled()
+  // and the sidebar opens it as a page again
+  await page.locator("[data-sidebar=menu-button]", { hasText: "Chat" }).click()
+  await expect(page.locator("aside [data-claude]")).toHaveCount(0)
+  await expect(chat.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+})

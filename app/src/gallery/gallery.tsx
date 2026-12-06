@@ -1,4 +1,4 @@
-import { Add01Icon, Clock01Icon, Moon02Icon, Sun03Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, Clock01Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 
@@ -15,7 +15,7 @@ import { PromptInput } from "@/components/agent/prompt-input"
 import { UsageCard, UsageDetails } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import type { End } from "@/components/agent/blocks"
-import { ConversationHeader } from "@/components/agent/conversation-header"
+import { ConversationHeader, ConversationStatus, ConversationTitle } from "@/components/agent/conversation-header"
 import { ConversationLog } from "@/components/agent/conversation-log"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { Reasoning } from "@/components/agent/reasoning"
@@ -26,9 +26,11 @@ import { UserMessage } from "@/components/agent/user-message"
 import { WriteApproval } from "@/components/agent/write-approval"
 import { WritesLost } from "@/components/agent/writes-lost"
 import { useTheme } from "@/components/theme-provider"
+import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import { Message, MessageContent } from "@/components/ui/message"
+import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
 import { Trace } from "@/components/ui/trace"
 import { recordings, type Recorded } from "@/gallery/fixtures"
@@ -117,12 +119,12 @@ const MODELS: ModelChoice[] = [
 ]
 
 /** The place to write, as the panel will have it: its model and effort chosen here, and kept while the gallery is open. */
-function Composer({ text: initial = "", working = false, disabled = false, startModel = "claude-opus-5-5" }: { text?: string; working?: boolean; disabled?: boolean; startModel?: string }) {
+function Composer({ text: initial = "", working = false, disabled = false, startModel = "claude-opus-5-5", className = "-mx-3 -mb-3 border-t p-3" }: { text?: string; working?: boolean; disabled?: boolean; startModel?: string; className?: string }) {
   const [text, setText] = useState(initial)
   const [model, setModel] = useState(startModel)
   const [effort, setEffort] = useState<Effort>("medium")
   return (
-    <div className="-mx-3 -mb-3 border-t p-3">
+    <div className={className}>
       <PromptInput
         value={text}
         onChange={setText}
@@ -422,10 +424,91 @@ function Recordings() {
   )
 }
 
+/** How wide the conversation is drawn in the middle of the window: the book's line, and shadcn's chat. */
+const WIDTHS = [
+  { label: "38rem: the book's line", className: "max-w-[38rem]" },
+  { label: "42rem", className: "max-w-2xl" },
+  { label: "48rem: shadcn's chat", className: "max-w-3xl" },
+] as const
+
+/** The conversation in the middle of the window, in place of the book (sidebar-08's inset): how wide it is drawn there,
+ *  and whether its head is the window's header or a row of its own under it. */
+function ChatPage() {
+  const [width, setWidth] = useState(0)
+  const [oneRow, setOneRow] = useState(true)
+  const w = WIDTHS[width]!.className
+  const title = "¶5를 옮겨서 번역문으로 넣어 줘"
+  const actions = (
+    <>
+      <Button variant="ghost" size="icon-sm" aria-label="Conversations">
+        <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} />
+      </Button>
+      <Button variant="ghost" size="icon-sm" aria-label="New conversation">
+        <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
+      </Button>
+    </>
+  )
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="mr-2 text-xs text-muted-foreground">Width</span>
+        {WIDTHS.map((option, i) => (
+          <Button key={option.label} size="sm" variant={i === width ? "secondary" : "ghost"} onClick={() => setWidth(i)}>{option.label}</Button>
+        ))}
+        <span className="mr-2 ml-6 text-xs text-muted-foreground">Head</span>
+        <Button size="sm" variant={oneRow ? "secondary" : "ghost"} onClick={() => setOneRow(true)}>The window's header</Button>
+        <Button size="sm" variant={oneRow ? "ghost" : "secondary"} onClick={() => setOneRow(false)}>A row of its own</Button>
+      </div>
+      {/* as wide as the middle of a 1440 px window with the sidebar open; as tall as a laptop's */}
+      <div className="flex h-[44rem] w-[66rem] max-w-full flex-col overflow-hidden rounded-xl border bg-background text-sm">
+        <header className="flex h-(--header-height) shrink-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2 px-4">
+            <Button variant="ghost" size="icon-sm" className="-ml-1 shrink-0" aria-label="Toggle Sidebar">
+              <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={2} />
+            </Button>
+            <Separator orientation="vertical" className="mr-2 shrink-0 data-vertical:h-4 data-vertical:self-auto" />
+            <Breadcrumb className="min-w-0">
+              <BreadcrumbList className="flex-nowrap">
+                <BreadcrumbItem className="min-w-0 shrink-[2] truncate">The Inspector</BreadcrumbItem>
+                <BreadcrumbSeparator className="shrink-0" />
+                {oneRow ? (
+                  <BreadcrumbItem className="min-w-0 gap-2">
+                    <ConversationStatus status="working" />
+                    <BreadcrumbPage className="flex min-w-0"><ConversationTitle title={title} /></BreadcrumbPage>
+                  </BreadcrumbItem>
+                ) : (
+                  <BreadcrumbItem><BreadcrumbPage>Claude</BreadcrumbPage></BreadcrumbItem>
+                )}
+              </BreadcrumbList>
+            </Breadcrumb>
+          </div>
+          <div className="mr-3 ml-auto flex shrink-0 items-center gap-1">
+            {oneRow && actions}
+            {/* nothing else to show beside the conversation yet: the panel is not opened */}
+            <Button variant="ghost" size="icon-sm" aria-label="Side panel" title="Nothing to show beside the conversation" disabled>
+              <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
+            </Button>
+          </div>
+        </header>
+        {!oneRow && (
+          <div className={`mx-auto w-full ${w}`}>
+            <ConversationHeader title={title} status="working">{actions}</ConversationHeader>
+          </div>
+        )}
+        <ConversationLog className="min-h-0 flex-1" contentClassName={`mx-auto w-full ${w}`}>
+          <ConversationView conversation={LONG.end} working={false} />
+        </ConversationLog>
+        <Composer className={`mx-auto w-full shrink-0 p-3 pt-1 ${w}`} />
+      </div>
+      <p className="text-xs text-muted-foreground">The conversation scrolls the whole width (its scrollbar at the window's edge); what is said in it, and the place to write, keep to the width chosen.</p>
+    </div>
+  )
+}
+
 /** The assistant panel's pieces, laid out to be looked at and changed: not part of the app (see gallery.html). */
 export function Gallery() {
   const { theme, setTheme } = useTheme()
-  const [tab, setTab] = useState<"pieces" | "recordings">("pieces")
+  const [tab, setTab] = useState<"pieces" | "recordings" | "chat">("pieces")
   const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
   return (
     <div className="flex min-h-svh flex-col gap-6 bg-muted/40 p-6">
@@ -433,11 +516,12 @@ export function Gallery() {
         <h1 className="mr-4 font-medium">Assistant panel gallery</h1>
         <Button size="sm" variant={tab === "pieces" ? "secondary" : "ghost"} onClick={() => setTab("pieces")}>Pieces</Button>
         <Button size="sm" variant={tab === "recordings" ? "secondary" : "ghost"} onClick={() => setTab("recordings")}>Recordings</Button>
+        <Button size="sm" variant={tab === "chat" ? "secondary" : "ghost"} onClick={() => setTab("chat")}>Chat page</Button>
         <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label="Dark or light" onClick={() => setTheme(dark ? "light" : "dark")}>
           <HugeiconsIcon icon={dark ? Sun03Icon : Moon02Icon} strokeWidth={2} />
         </Button>
       </header>
-      {tab === "pieces" ? <Pieces /> : <Recordings />}
+      {tab === "pieces" ? <Pieces /> : tab === "recordings" ? <Recordings /> : <ChatPage />}
     </div>
   )
 }

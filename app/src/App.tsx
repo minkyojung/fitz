@@ -1,13 +1,14 @@
-import { SidebarRightIcon } from "@hugeicons/core-free-icons"
+import { ArrowExpand01Icon, SidebarRightIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
 
 import type { Place } from "@shared/live-protocol.ts"
 import type { Book, Page, Settings } from "@shared/protocol.ts"
 
-import { AppSidebar, type Stage } from "@/components/app-sidebar"
+import { ConversationStatus, ConversationTitle } from "@/components/agent/conversation-header"
+import { AppSidebar, type Middle, type Stage } from "@/components/app-sidebar"
 import { Boundary } from "@/components/boundary"
 import { ChapterView, type ChapterPlace } from "@/components/chapter-view"
 import { ChatView } from "@/components/chat-view"
@@ -70,8 +71,8 @@ export function App() {
   }, changes)
   const [stage, setStage] = useState<Stage>("translate")
   const [pickedId, setPickedId] = useState<number | null>(null)
-  // the glossary, in place of the chapter
-  const [glossaryOpen, setGlossaryOpen] = useState(false)
+  // what the middle of the window shows: the chapter, or in its place the glossary or the conversation with Claude
+  const [middle, setMiddle] = useState<Middle>("chapter")
   // the paragraph the chapter is opened at, when it was come to from elsewhere; a new object goes there again
   const [goTo, setGoTo] = useState<{ segmentId: number } | null>(null)
   // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
@@ -89,6 +90,11 @@ export function App() {
   // which conversation, and what is being written to it: kept here, so that the panel closed and opened again has them
   const chat = useChat()
   const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
+  // the conversation is never shown twice: in the middle, it is not beside it, and there is nothing else to show there
+  const chatInMiddle = middle === "chat"
+  const onToggleKey = useEffectEvent(() => {
+    if (!chatInMiddle) toggleClaude()
+  })
   useEffect(() => sessionStorage.setItem(CLAUDE_OPEN, claudeOpen ? "1" : "0"), [claudeOpen])
   // how wide it was dragged, in pixels: closed and opened again, it is as wide
   // The server keeps it for the next launch: a browser's own storage is lost with the server's port.
@@ -99,11 +105,11 @@ export function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "l") return
       event.preventDefault()
-      toggleClaude()
+      onToggleKey()
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [toggleClaude])
+  }, [])
 
   if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
   if (loaded.status === "error") return <div className="flex min-h-svh items-center justify-center p-6"><LoadError what="The book could not be opened" error={loaded.error} retry={loaded.retry} /></div>
@@ -121,7 +127,7 @@ export function App() {
           stage={stage}
           onStage={(next) => {
             setStage(next)
-            setGlossaryOpen(false)
+            setMiddle("chapter")
             setGoTo(null)
           }}
           chapters={chapters}
@@ -129,11 +135,13 @@ export function App() {
           onPick={(id) => {
             setPickedId(id)
             setArrivalPage(null)
-            setGlossaryOpen(false)
+            setMiddle("chapter")
             setGoTo(null)
             body.current?.scrollTo({ top: 0 })
           }}
-          glossary={{ open: glossaryOpen, undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setGlossaryOpen(true) }}
+          middle={middle}
+          glossary={{ undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setMiddle("glossary") }}
+          onChat={() => setMiddle("chat")}
         />
       </Boundary>
       {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
@@ -148,71 +156,85 @@ export function App() {
           }}
         >
           <ResizablePanel id="book" minSize="40%" className="flex flex-col">
-            <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
-              {/* One line, whatever the width: the titles are cut short and said in full on hover. The book's title shows
-                  only where the header itself has room — its width is the book panel's, not the window's. */}
-              <div className="flex min-w-0 items-center gap-2 px-4">
-                <SidebarTrigger className="app-no-drag -ml-1 shrink-0" />
-                <Separator orientation="vertical" className="mr-2 shrink-0 data-vertical:h-4 data-vertical:self-auto" />
-                <Breadcrumb className="min-w-0">
-                  <BreadcrumbList className="flex-nowrap">
-                    <BreadcrumbItem className="hidden min-w-0 shrink-[2] truncate @xl:block" title={book.title}>{book.title}</BreadcrumbItem>
-                    {(glossaryOpen || chapter) && (
-                      <>
-                        <BreadcrumbSeparator className="hidden shrink-0 @xl:block" />
-                        <BreadcrumbItem className="min-w-0">
-                          <BreadcrumbPage className="block truncate" title={glossaryOpen ? "Glossary" : chapter!.title}>{glossaryOpen ? "Glossary" : chapter!.title}</BreadcrumbPage>
-                        </BreadcrumbItem>
-                      </>
-                    )}
-                  </BreadcrumbList>
-                </Breadcrumb>
-              </div>
-              {/* the left trigger's mirror image */}
-              <Button variant="ghost" size="icon-sm" className="app-no-drag mr-3 ml-auto shrink-0" aria-label="Claude" title="Claude" aria-pressed={claudeOpen} onClick={toggleClaude}>
-                <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
-              </Button>
-            </header>
-            {/* another place in the book is drawn afresh, past whatever broke where the reader was */}
-            <Boundary key={glossaryOpen ? "glossary" : `${stage}:${chapter?.id}`} name="body" what="This part of the book could not be shown">
-              {glossaryOpen ? (
-                <div key="glossary" ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                  <GlossaryView
-                    terms={glossary}
-                    onChanged={bookChanged}
-                    onGo={({ segmentId, chapterId }) => {
-                      setGlossaryOpen(false)
-                      setStage("translate")
-                      setPickedId(chapterId)
-                      setArrivalPage(null)
-                      setGoTo({ segmentId })
-                    }}
-                  />
-                </div>
-              ) : chapter && stage === "review" ? (
-                <ReviewView
-                  key={chapter.id}
-                  chapter={chapter}
-                  chapters={chapters}
-                  pages={pages}
-                  arrivalPage={arrivalPage}
+            {middle === "chat" ? (
+              <Boundary name="chat" what="The conversation could not be shown">
+                {/* in the book's place, under the window's own header: one row, as sidebar-08 has it; what is said keeps
+                    to the book's line */}
+                <ChatView
+                  chat={chat}
                   changes={changes}
-                  onChanged={bookChanged}
-                  onChapter={(id, pageNo) => {
-                    setPickedId(id)
-                    setArrivalPage(pageNo)
-                  }}
+                  place={placeNow}
+                  column="max-w-[38rem]"
+                  head={({ title, status, actions }) => (
+                    <WindowHeader
+                      book={book.title}
+                      crumb={
+                        <BreadcrumbItem className="min-w-0 gap-2">
+                          <ConversationStatus status={status} />
+                          <BreadcrumbPage className="flex min-w-0"><ConversationTitle title={title} /></BreadcrumbPage>
+                        </BreadcrumbItem>
+                      }
+                      actions={actions}
+                      side={{ open: false, disabled: true, onToggle: toggleClaude }}
+                    />
+                  )}
                 />
-              ) : chapter ? (
-                <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                  <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} onPlace={onPlace} />
-                </div>
-              ) : (
-                <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
-              )}
-            </Boundary>
+              </Boundary>
+            ) : (
+              <>
+                <WindowHeader
+                  book={book.title}
+                  crumb={
+                    (middle === "glossary" || chapter) && (
+                      <BreadcrumbItem className="min-w-0">
+                        <BreadcrumbPage className="block truncate" title={middle === "glossary" ? "Glossary" : chapter!.title}>{middle === "glossary" ? "Glossary" : chapter!.title}</BreadcrumbPage>
+                      </BreadcrumbItem>
+                    )
+                  }
+                  side={{ open: claudeOpen, disabled: false, onToggle: toggleClaude }}
+                />
+                {/* another place in the book is drawn afresh, past whatever broke where the reader was */}
+                <Boundary key={middle === "glossary" ? "glossary" : `${stage}:${chapter?.id}`} name="body" what="This part of the book could not be shown">
+                  {middle === "glossary" ? (
+                    <div key="glossary" ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                      <GlossaryView
+                        terms={glossary}
+                        onChanged={bookChanged}
+                        onGo={({ segmentId, chapterId }) => {
+                          setMiddle("chapter")
+                          setStage("translate")
+                          setPickedId(chapterId)
+                          setArrivalPage(null)
+                          setGoTo({ segmentId })
+                        }}
+                      />
+                    </div>
+                  ) : chapter && stage === "review" ? (
+                    <ReviewView
+                      key={chapter.id}
+                      chapter={chapter}
+                      chapters={chapters}
+                      pages={pages}
+                      arrivalPage={arrivalPage}
+                      changes={changes}
+                      onChanged={bookChanged}
+                      onChapter={(id, pageNo) => {
+                        setPickedId(id)
+                        setArrivalPage(pageNo)
+                      }}
+                    />
+                  ) : chapter ? (
+                    <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                      <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} onPlace={onPlace} />
+                    </div>
+                  ) : (
+                    <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
+                  )}
+                </Boundary>
+              </>
+            )}
           </ResizablePanel>
-          {claudeOpen && (
+          {claudeOpen && !chatInMiddle && (
             <>
               {/* its top is where the window is moved by: there too it is dragged, not the window */}
               <ResizableHandle className="app-no-drag" />
@@ -220,7 +242,16 @@ export function App() {
                 <Boundary name="claude" what="Claude's panel could not be shown">
                   {/* beside the book, a part of the window that goes with what it shows */}
                   <aside className="h-full">
-                    <ChatView chat={chat} changes={changes} place={placeNow} />
+                    <ChatView
+                      chat={chat}
+                      changes={changes}
+                      place={placeNow}
+                      actions={
+                        <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Open as a page" title="Open as a page" onClick={() => setMiddle("chat")}>
+                          <HugeiconsIcon icon={ArrowExpand01Icon} strokeWidth={2} />
+                        </Button>
+                      }
+                    />
                   </aside>
                 </Boundary>
               </ResizablePanel>
@@ -229,6 +260,53 @@ export function App() {
         </ResizablePanelGroup>
       </SidebarInset>
     </SidebarProvider>
+  )
+}
+
+/** The window's header, over what is in its middle: the sidebar's trigger and where in the book that is — one line,
+ *  whatever the width: the titles are cut short and said in full on hover, and the book's title shows only where the
+ *  header itself has room (its width is the middle's, not the window's) — then what is done with what is shown, and
+ *  the panel beside it, the left trigger's mirror image. */
+function WindowHeader({ book, crumb, actions, side }: {
+  book: string
+  /** Where in the book, after its title: a breadcrumb's item. */
+  crumb: ReactNode
+  actions?: ReactNode
+  side: { open: boolean; disabled: boolean; onToggle: () => void }
+}) {
+  return (
+    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
+      <div className="flex min-w-0 items-center gap-2 px-4">
+        <SidebarTrigger className="app-no-drag -ml-1 shrink-0" />
+        <Separator orientation="vertical" className="mr-2 shrink-0 data-vertical:h-4 data-vertical:self-auto" />
+        <Breadcrumb className="min-w-0">
+          <BreadcrumbList className="flex-nowrap">
+            <BreadcrumbItem className="hidden min-w-0 shrink-[2] truncate @xl:block" title={book}>{book}</BreadcrumbItem>
+            {crumb && (
+              <>
+                <BreadcrumbSeparator className="hidden shrink-0 @xl:block" />
+                {crumb}
+              </>
+            )}
+          </BreadcrumbList>
+        </Breadcrumb>
+      </div>
+      <div className="mr-3 ml-auto flex shrink-0 items-center gap-1">
+        {actions}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="app-no-drag"
+          aria-label="Claude"
+          title={side.disabled ? "Nothing to show beside the conversation" : "Claude"}
+          aria-pressed={side.open}
+          disabled={side.disabled}
+          onClick={side.onToggle}
+        >
+          <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
+        </Button>
+      </div>
+    </header>
   )
 }
 
