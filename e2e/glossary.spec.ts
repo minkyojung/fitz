@@ -268,3 +268,72 @@ test("what another writer changes shows in the glossary as it is", async ({ page
   expect((await api("undo", {})).status).toBe(200)
   await expect(rows).toHaveCount(count)
 })
+
+// ── a form filled in and not saved (docs/view-state.md §3.3) ──
+
+test("a term's form filled in and not saved opens again after a reload, as it was filled in: Escape lets it go, Save saves it", async ({ page, door, sql, api }) => {
+  const t = free(sql).at(-3)!
+  const g = await openGlossary(page, door)
+  await g.open(t.term)
+  await g.korean.fill("고치다 만 형태")
+  // loaded again at once: kept as the page goes
+  await page.reload()
+  await expect(g.form).toBeVisible()
+  await expect(g.korean).toHaveValue("고치다 만 형태")
+  expect(rowOf(sql, t.term)).toEqual(t)
+  await page.keyboard.press("Escape")
+  await expect(g.form).toBeHidden()
+  await page.reload()
+  await expect(g.row(t.term)).toBeVisible()
+  await expect(g.form).toHaveCount(0)
+  expect(rowOf(sql, t.term)).toEqual(t)
+
+  await g.open(t.term)
+  await g.korean.fill("고친 형태")
+  await page.reload()
+  await expect(g.korean).toHaveValue("고친 형태")
+  await g.form.getByRole("button", { name: "Save" }).click()
+  await expect.poll(() => rowOf(sql, t.term)?.translation).toBe("고친 형태")
+  await expect(g.form).toBeHidden()
+  await page.reload()
+  await expect(g.row(t.term)).toBeVisible()
+  await expect(g.form).toHaveCount(0)
+  expect((await api("undo", {})).status).toBe(200)
+  await expect.poll(() => rowOf(sql, t.term)).toEqual(t)
+})
+
+test("a new term filled in and not added opens again after a reload; Escape lets it go", async ({ page, door, sql }) => {
+  const before = termsOf(sql)
+  const g = await openGlossary(page, door)
+  await g.view.getByRole("button", { name: "Add term" }).click()
+  await g.newTerm.fill("Unsaved Term")
+  await g.korean.fill("미정")
+  await page.reload()
+  await expect(g.newTerm).toHaveValue("Unsaved Term")
+  await expect(g.korean).toHaveValue("미정")
+  await page.keyboard.press("Escape")
+  await page.reload()
+  await expect(g.view).toBeVisible()
+  await expect(g.form).toHaveCount(0)
+  expect(termsOf(sql)).toEqual(before)
+})
+
+test("a term's form opened from its mark in a chapter opens again there after a reload", async ({ page, door, sql }) => {
+  const { id } = sql.prepare("SELECT chapter_id id FROM segment GROUP BY chapter_id ORDER BY count(*) DESC LIMIT 1").get()!
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${id}"] button`).click()
+  const mark = page.locator("[data-body] mark[data-term-trigger]").first()
+  const term = (await mark.getAttribute("data-term-trigger"))!
+  const was = rowOf(sql, term)
+  await mark.click()
+  const form = page.locator("[data-term-form]")
+  const korean = form.getByRole("textbox", { name: "Korean" })
+  await korean.fill("장에서 고치다 만 형태")
+  await page.reload()
+  await expect(form).toBeVisible()
+  await expect(korean).toHaveValue("장에서 고치다 만 형태")
+  await expect(form).toContainText(term)
+  await page.keyboard.press("Escape")
+  await expect(form).toBeHidden()
+  expect(rowOf(sql, term)).toEqual(was)
+})

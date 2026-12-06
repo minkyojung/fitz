@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 29
+export const PROTOCOL_VERSION = 30
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -196,6 +196,9 @@ export const Settings = z.strictObject({
   noteDrafts: z.record(ById, z.strictObject({ text: z.string().max(DRAFT_MAX), was: z.string().nullable() })).nullable(),
   /** A translator's note being written at some words and not yet added, by the paragraph. */
   newNoteDrafts: z.record(ById, z.strictObject({ at: Place, words: z.string().max(DRAFT_WORDS_MAX), text: z.string().min(1).max(DRAFT_MAX) })).nullable(),
+  /** A term's form filled in and not yet saved — one of the glossary's, or (null) a new one: one form is open at a
+   *  time — and what the glossary had of it, which the save is made on top of. */
+  termDraft: z.strictObject({ term: z.string().nullable(), values: GlossaryTerm, was: GlossarySeen.nullable() }).nullable(),
 })
 export type Settings = z.infer<typeof Settings>
 
