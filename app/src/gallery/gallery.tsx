@@ -1,4 +1,4 @@
-import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowExpand01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 import { cn } from "cn"
@@ -561,11 +561,42 @@ const SIDEBAR_CHAPTERS = [
   ["Dedication", 1, 1, 0], ["Epigraph", 4, 2, 0], ["Preface", 7, 3, 0], ["Prologue", 33, 32, 8], ["1: Selma", 15, 15, 4], ["2: Ripes", 19, 19, 7], ["3: The Fruit Jobber", 9, 9, 5],
 ].map(([title, segmentCount, translatedCount, sourceChangedCount], idx) => ({ id: idx + 1, idx, title: String(title), startPage: null, segmentCount: Number(segmentCount), translatedCount: Number(translatedCount), confirmedCount: 0, verifiedCount: 0, sourceChangedCount: Number(sourceChangedCount) }))
 
+/** The window's corners, drawn as measured (2026-12-06, the app's window captured without its shadow: a circle fitted
+ *  to the corner's edge, 0.2 px off): 16 px. The middle's corner
+ *  and its gap add up to 16 for the two curves to run side by side; shadcn's own (8 and 18) is rounder than the
+ *  window's. A round button at the middle's corner stands as far from its top as from its side. */
+function Corners() {
+  // shadcn's own, rounder than the window; and the pair chosen (index.css: --frame-gap, --frame-radius), the button as
+  // far from the middle's top as from its side
+  const frames = [
+    { label: "shadcn's own: gap 8, corner 18 — rounder than the window", gap: 8, radius: 18, top: 8, side: 4 },
+    // the middle comes out by 4 and keeps its header where it stood: the button 12 from its top, and 12 from its side
+    { label: "As the window has it: gap 4, corner 12", gap: 4, radius: 12, top: 12, side: 12 },
+  ]
+  return (
+    <div className="flex flex-wrap gap-6">
+      {frames.map(({ label, gap, radius, top, side }) => (
+        <section key={label} className="flex flex-col gap-2">
+          <h3 className="max-w-[20rem] text-xs font-medium text-muted-foreground">{label}</h3>
+          <div className="relative h-40 w-80 overflow-hidden rounded-[16px] border bg-sidebar shadow-sm">
+            <div className="absolute left-16 bg-background shadow-sm" style={{ borderRadius: radius, top: gap, right: gap, bottom: gap }}>
+              <Button variant="ghost" size="icon-sm" aria-label="Open as a page" className="absolute rounded-full bg-muted text-muted-foreground" style={{ top, right: side }}>
+                <HugeiconsIcon icon={ArrowExpand01Icon} strokeWidth={2} />
+              </Button>
+            </div>
+          </div>
+        </section>
+      ))}
+    </div>
+  )
+}
+
 /** The window's sidebar under the window's buttons, where Electron puts them (electron/main.ts: x 20, y 25), with a
  *  line at their left edge: what is under them starts on it. */
 function SidebarAlign() {
   return (
     <div className="flex flex-wrap items-start gap-6">
+      <Corners />
       <TriggerBeside />
       <section className="flex flex-col gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">Under the window's buttons: everything starts at 20 px, as they do</h3>

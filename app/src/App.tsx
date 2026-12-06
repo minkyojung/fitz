@@ -287,7 +287,8 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
           />
         </Boundary>
         {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
-        <SidebarInset className="min-w-0 overflow-hidden">
+        {/* inset by the frame's own gap, corner and lift (index.css), named by shadcn's own variants to outweigh them */}
+        <SidebarInset className="min-w-0 overflow-hidden md:peer-data-[variant=inset]:m-(--frame-gap) md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-(--frame-radius) md:peer-data-[variant=inset]:pt-(--frame-lift) md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-(--frame-gap)">
           <ResizablePanelGroup
             orientation="horizontal"
             onLayoutChanged={(_, { isUserInteraction }) => {
@@ -446,9 +447,9 @@ function WindowHeader({ book, crumb, actions, side }: {
 }) {
   return (
     // with the sidebar away, what begins it clears the window's buttons and the sidebar's trigger (WindowControls): the
-    // trigger's x, it and back and forward (100 px) and a gap of 8, less the middle's 8 px margin and the header's own
-    // 16 px: 84 px past its x
-    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--window-controls-x)+--spacing(21))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--window-controls-x)+--spacing(21))]">
+    // trigger's x, it and back and forward (100 px) and a gap of 8, less the middle's margin and the header's own 16 px:
+    // 84 px past its x, and the 4 px the middle comes out by (--frame-lift)
+    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--window-controls-x)+--spacing(21))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--window-controls-x)+--spacing(21)+var(--frame-lift))]">
       <div className="flex min-w-0 items-center gap-2 px-4">
         <Breadcrumb className="min-w-0">
           <BreadcrumbList className="flex-nowrap">

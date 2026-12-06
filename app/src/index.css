@@ -141,6 +141,15 @@
     color-scheme: light;
     --header-height: max(--spacing(12), calc(env(titlebar-area-height, 0px) - --spacing(4)));
     --window-controls-x: max(calc(env(titlebar-area-x, 0px) - --spacing(3)), --spacing(2));
+    /* The middle, inset in the window: its corner as far in from the window's as it stands from its edge, for the two
+       curves to run side by side. The window's corner is macOS's (measured 2026-12-06, the window captured without its
+       shadow and a circle fitted to its edge: 16 px). shadcn's inset is 8 px with an 18 px corner, rounder than the
+       window's; 4 and 12 here. What is in the middle keeps where it stood at 8 px (level with the window's buttons):
+       the 4 px the middle comes out by, it keeps inside (--frame-lift). */
+    --window-radius: 16px;
+    --frame-gap: 4px;
+    --frame-radius: calc(var(--window-radius) - var(--frame-gap));
+    --frame-lift: calc(--spacing(2) - var(--frame-gap));
     }
   .dark {
     color-scheme: dark;
