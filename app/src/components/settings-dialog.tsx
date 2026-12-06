@@ -1,36 +1,39 @@
 import { AiMagicIcon, CommandIcon, InformationCircleIcon, PaintBoardIcon, TranslateIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { fitEffort } from "@shared/effort.ts"
 import type { ModelChoice } from "@shared/live-protocol.ts"
 import { modelName } from "@shared/model-name.ts"
-import { DEFAULT_CHOICE, EFFORTS, PRINCIPLES_MAX, THEMES, type Choice, type Principles, type Settings, type Theme } from "@shared/protocol.ts"
+import { DEFAULT_CHOICE, EFFORTS, PRINCIPLES_MAX, THEMES, type About, type Choice, type Principles, type Revealable, type Settings, type Theme } from "@shared/protocol.ts"
 
 import { EFFORT_NAMES } from "@/components/agent/model-effort"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field"
+import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSeparator, FieldSet, FieldTitle } from "@/components/ui/field"
+import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { request } from "@/data/api"
+import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useDrafts } from "@/hooks/use-drafts"
 import { useOfferedModels } from "@/hooks/use-models"
 import { useThemeChoice } from "@/hooks/use-theme-choice"
+import { SHORTCUTS } from "@/lib/shortcuts"
 
 /** The settings, by section (docs/settings.md §1). */
 export type SettingsSection = "appearance" | "agents" | "translation" | "shortcuts" | "about"
-const SECTIONS: { section: SettingsSection; label: string; icon: typeof PaintBoardIcon; what: string }[] = [
-  { section: "appearance", label: "Appearance", icon: PaintBoardIcon, what: "How the window looks." },
-  { section: "agents", label: "Agents", icon: AiMagicIcon, what: "The model a new conversation starts with, and the account Claude Code is signed in to." },
-  { section: "translation", label: "Translation", icon: TranslateIcon, what: "The principles Claude follows in the Korean it writes." },
-  { section: "shortcuts", label: "Shortcuts", icon: CommandIcon, what: "The keys that do things in fitz." },
-  { section: "about", label: "About", icon: InformationCircleIcon, what: "This app, and where it keeps the book." },
+const SECTIONS: { section: SettingsSection; label: string; icon: typeof PaintBoardIcon }[] = [
+  { section: "appearance", label: "Appearance", icon: PaintBoardIcon },
+  { section: "agents", label: "Agents", icon: AiMagicIcon },
+  { section: "translation", label: "Translation", icon: TranslateIcon },
+  { section: "shortcuts", label: "Shortcuts", icon: CommandIcon },
+  { section: "about", label: "About", icon: InformationCircleIcon },
 ]
 
 /** The keys that may reach the window behind: Escape closes the dialog (Base UI hears it on the document), Tab moves
@@ -109,7 +112,7 @@ function Sections() {
           </Breadcrumb>
         </header>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 pt-0">
-          {section === "appearance" ? <Appearance /> : section === "agents" ? <Agents /> : section === "translation" ? <Translation /> : <p className="text-muted-foreground">{shown.what}</p>}
+          {section === "appearance" ? <Appearance /> : section === "agents" ? <><Account /><FieldSeparator /><Agents /></> : section === "translation" ? <Translation /> : section === "shortcuts" ? <Shortcuts /> : <AboutSection />}
         </div>
       </main>
     </SidebarProvider>
@@ -142,6 +145,29 @@ function Appearance() {
         ))}
       </ToggleGroup>
       <FieldDescription>{theme === null ? "Chosen in fitz's app window. Here the Mac's own appearance is followed." : "System follows the Mac's own appearance. Also in View ▸ Appearance."}</FieldDescription>
+    </Field>
+  )
+}
+
+/** How Claude Code is signed in, as it says itself (server/agent/auth.ts): only whether, and how — never the account's
+ *  email or organization. Signed out, its own sign-in is offered, in Terminal, and asked after again as the window has
+ *  the focus again (use-claude-auth.ts). */
+function Account() {
+  const { auth, asked, signIn, opened } = useClaudeAuth(0)
+  const said = !asked
+    ? "Asking Claude Code…"
+    : auth === null
+      ? "Claude Code could not be asked whether it is signed in."
+      : !auth.loggedIn
+        ? opened ? "Sign in in the Terminal window that opened, then come back here." : "Claude Code is not signed in."
+        : auth.method === "claude.ai" ? "Signed in with your Claude account." : auth.method === "apiKey" ? "Signed in with an API key: billed by use." : `Signed in (${auth.method}).`
+  return (
+    <Field data-account orientation="horizontal">
+      <FieldContent>
+        <FieldTitle>Claude account</FieldTitle>
+        <FieldDescription data-account-status>{said}</FieldDescription>
+      </FieldContent>
+      {auth?.loggedIn === false && <Button size="sm" variant="outline" onClick={() => void signIn()}>Sign in</Button>}
     </Field>
   )
 }
@@ -297,5 +323,74 @@ function Translation() {
         <Button size="sm" disabled={!unsaved} onClick={save}>Save</Button>
       </div>
     </Field>
+  )
+}
+
+/** The keys that do things in fitz (lib/shortcuts.ts), by where they do it: what, then the keys. */
+function Shortcuts() {
+  return (
+    <div className="flex flex-col gap-5">
+      {SHORTCUTS.map(({ group, shortcuts }) => (
+        <section key={group} data-shortcut-group={group} className="flex flex-col gap-1.5">
+          <h3 className="text-xs font-medium text-muted-foreground">{group}</h3>
+          {shortcuts.map(({ what, keys }) => (
+            <div key={what} data-shortcut className="flex items-center justify-between gap-4">
+              <span>{what}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                {/* the keys pressed together, side by side; another way to the same, after a slash */}
+                {keys.map((key, i) => (
+                  <Fragment key={key.join("")}>
+                    {i > 0 && <span aria-hidden className="text-muted-foreground">/</span>}
+                    <KbdGroup>{key.map((part) => <Kbd key={part}>{part}</Kbd>)}</KbdGroup>
+                  </Fragment>
+                ))}
+              </span>
+            </div>
+          ))}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+/** The places of the book's, as About names them; the logs only when there is a shell, which keeps them. */
+const PLACES: { what: Revealable; label: string; path: (about: About) => string | null }[] = [
+  { what: "book", label: "The book", path: (about) => about.book },
+  { what: "backups", label: "Its backups", path: (about) => about.backups },
+  { what: "logs", label: "The log", path: (about) => about.logs },
+]
+
+/** This app, and where it keeps the book (server/about.ts): each place shown in Finder by the shell, asked by name. */
+function AboutSection() {
+  const [about, setAbout] = useState<About>()
+  useEffect(() => {
+    request("about", {}).then(setAbout, (e: unknown) => toast.error("What this app is could not be read", { description: e instanceof Error ? e.message : String(e) }))
+  }, [])
+  if (!about) return null
+  const show = (what: Revealable) =>
+    request("reveal", { what }).catch((e: unknown) => toast.error("It could not be shown in Finder", { description: e instanceof Error ? e.message : String(e) }))
+  return (
+    <div data-about className="flex flex-col gap-5">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
+        <dt className="text-muted-foreground">fitz</dt>
+        <dd data-version>{about.version}</dd>
+        <dt className="text-muted-foreground">Claude Code</dt>
+        <dd data-claude-code>{about.claudeCode ?? "Unknown"}</dd>
+      </dl>
+      <FieldSeparator />
+      {PLACES.map(({ what, label, path }) => {
+        const where = path(about)
+        if (where === null) return null
+        return (
+          <div key={what} data-place={what} className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div>{label}</div>
+              <div className="font-mono text-xs break-all text-muted-foreground">{where}</div>
+            </div>
+            {about.reveal && <Button size="sm" variant="outline" className="shrink-0" onClick={() => void show(what)}>Show in Finder</Button>}
+          </div>
+        )
+      })}
+    </div>
   )
 }

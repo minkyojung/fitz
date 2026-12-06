@@ -72,3 +72,34 @@ test("a theme chosen in the menu shows in the settings while they are open", asy
   shellSays("light")
   await expect(pressedTheme(page)).toHaveText("Light")
 })
+
+test("the keys are listed by where they work, each with its keys", async ({ page, door }) => {
+  await page.goto(door)
+  await openSettings(page)
+  await page.locator("[data-settings-section=shortcuts] button").click()
+  await expect(page.locator("[data-shortcut-group]")).toHaveCount(4)
+  for (const group of ["Window", "Review", "Editing a paragraph", "Claude"]) await expect(page.locator(`[data-shortcut-group="${group}"]`)).toBeVisible()
+  const settings = page.locator("[data-shortcut]").filter({ hasText: "Settings" })
+  await expect(settings.locator("[data-slot=kbd]")).toHaveText(["⌘", ","])
+  // the last group is there too, the list scrolled to it
+  const model = page.locator("[data-shortcut]").filter({ hasText: "Choose a model" })
+  await model.scrollIntoViewIfNeeded()
+  await expect(model.locator("[data-slot=kbd]")).toHaveText(["⌃", "⌘", "1–9"])
+})
+
+test("About says which fitz and which Claude Code, and where the book is kept, each place shown in Finder by the shell", async ({ page, door, shellAsked }) => {
+  await page.goto(door)
+  await openSettings(page)
+  await page.locator("[data-settings-section=about] button").click()
+  const about = page.locator("[data-about]")
+  await expect(about.locator("[data-version]")).toHaveText(/^\d+\.\d+\.\d+$/)
+  await expect(about.locator("[data-claude-code]")).toHaveText(/^\d+\.\d+\.\d+$/)
+  await expect(about.locator("[data-place=book]")).toContainText("book.db")
+  await expect(about.locator("[data-place=backups]")).toContainText("backups")
+  // no log is named here: the browser tests' shell gives none
+  await expect(about.locator("[data-place=logs]")).toHaveCount(0)
+  const before = shellAsked.length
+  await about.locator("[data-place=book]").getByRole("button", { name: "Show in Finder" }).click()
+  await about.locator("[data-place=backups]").getByRole("button", { name: "Show in Finder" }).click()
+  await expect.poll(() => shellAsked.slice(before)).toEqual([{ reveal: "book" }, { reveal: "backups" }])
+})

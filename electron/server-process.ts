@@ -1,12 +1,13 @@
 // The server as the shell runs it: one child process — this same Electron binary run as plain Node, so the app
 // does not depend on whatever node the machine has — told its settings over the IPC channel (shared/shellChannel.ts).
 // A server that stops unasked has crashed, and that is the caller's to hear (`onCrash`). What it says is the caller's
-// too, a line at a time (`onLine`), and so is a theme the page asks for (`onTheme`): the shell keeps the theme, and
-// tells the server what it is as it starts it (`theme`) and whenever it changes (`tell`).
+// too, a line at a time (`onLine`), and so is a theme the page asks for (`onTheme`) — the shell keeps the theme, and
+// tells the server what it is as it starts it (`theme`) and whenever it changes (`tell`) — and a place of the book's
+// it asks to see in Finder (`onReveal`).
 import { spawn, type ChildProcess } from "node:child_process"
 import { createInterface } from "node:readline"
 
-import { PROTOCOL_VERSION, type Theme } from "../shared/protocol.ts"
+import { PROTOCOL_VERSION, type Revealable, type Theme } from "../shared/protocol.ts"
 import { Ready, ToShell, type ServerConfig, type ShellSays, type ToServer } from "../shared/shellChannel.ts"
 
 /** How many of the server's lines are kept to say why it stopped: the first few (what went wrong) and the last. */
@@ -24,7 +25,7 @@ export interface RunningServer {
   door: string
 }
 
-export function createServerProcess({ entry, config, theme, onCrash, onLine, onTheme }: {
+export function createServerProcess({ entry, config, theme, onCrash, onLine, onTheme, onReveal }: {
   /** The server's entry file. */
   entry: string
   config: Omit<ServerConfig, "theme">
@@ -36,6 +37,8 @@ export function createServerProcess({ entry, config, theme, onCrash, onLine, onT
   onLine: (level: "info" | "error", line: string) => void
   /** The page asks for this theme (docs/settings.md §2.1). */
   onTheme: (theme: Theme) => void
+  /** The page asks to see this place of the book's in Finder (docs/settings.md §1). */
+  onReveal: (what: Revealable) => void
 }) {
   let child: ChildProcess | null = null
   let stopping = false
@@ -83,6 +86,7 @@ export function createServerProcess({ entry, config, theme, onCrash, onLine, onT
         }
         const told = ToShell.safeParse(message)
         if (told.success && "theme" in told.data) onTheme(told.data.theme)
+        else if (told.success && "reveal" in told.data) onReveal(told.data.reveal)
         else onLine("error", `the server said what the shell does not know, and it is let be: ${JSON.stringify(message)}`)
       })
       c.send({ start: { ...config, port, theme: theme() }, ...(restore ? { restore } : {}) } satisfies ToServer)

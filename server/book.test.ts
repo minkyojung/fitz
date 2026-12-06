@@ -17,6 +17,7 @@ import { openWriter, type Writer } from "./commands.ts"
 import { LATEST } from "./migrate.ts"
 import { NOTHING_SET, openSettings } from "./settings.ts"
 import { stubAccount } from "./agent/stub-session.ts"
+import { openAbout } from "./about.ts"
 import { openAppearance } from "./appearance.ts"
 import { bookCopy, newBook } from "./testing.ts"
 
@@ -147,7 +148,7 @@ describe("the development copy of the book", () => {
   })
 
   test("requests are answered by name, with what was sent checked", () => {
-    const library = { book, writer, settings: openSettings(join(work, "settings.json")), claude: stubAccount(), appearance: openAppearance(null) }
+    const library = { book, writer, settings: openSettings(join(work, "settings.json")), claude: stubAccount(), appearance: openAppearance(null), about: openAbout({ dbPath: "book.db", backupDir: "backups", logFile: null, shell: null }) }
     const chapters = answer(library, "listChapters", {})
     assert.deepEqual(chapters, book.listChapters())
     assert.deepEqual(answer(library, "getBook", {}), book.getBook())

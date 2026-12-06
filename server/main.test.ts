@@ -271,6 +271,41 @@ describe("the server as a process", () => {
     assert.equal(await within(5000, "exit", exited), 0)
   })
 
+  test("it says what this app is and where it keeps the book; asked to show a place in Finder, it asks the shell by name", async () => {
+    const { child, exited } = run()
+    const logFile = join(dir, "logs", "fitz.log")
+    child.send({ start: config({ theme: "system", logFile }) })
+    const port = await ready(child)
+    const ask = async (name: string, params: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+      return [res.status, await res.json()]
+    }
+    const [status, about] = await ask("about", {})
+    assert.equal(status, 200)
+    assert.deepEqual({ ...about, version: typeof about.version, claudeCode: typeof about.claudeCode }, { version: "string", claudeCode: "string", book: COPY, backups: backupDir, logs: logFile, reveal: true })
+    assert.match(about.claudeCode, /^\d+\.\d+\.\d+$/)
+
+    const asked = new Promise((done) => child.once("message", done))
+    assert.deepEqual(await ask("reveal", { what: "backups" }), [200, null])
+    assert.deepEqual(ToShell.parse(await within(3000, "the shell asked", asked)), { reveal: "backups" })
+    // a path is not a name: refused, and the shell is asked nothing
+    assert.equal((await ask("reveal", { what: "/etc" }))[0], 400)
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
+  test("with no shell, places cannot be shown in Finder, and no log is named", async () => {
+    const { child, exited } = run()
+    child.send({ start: config() })
+    const port = await ready(child)
+    const ask = (name: string, params: unknown) => fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+    const about = await (await ask("about", {})).json()
+    assert.deepEqual([about.logs, about.reveal], [null, false])
+    assert.equal((await ask("reveal", { what: "book" })).status, 409)
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
   test("the app's settings outlive the server: kept by one, they are there for the next", async () => {
     const settingsPath = join(dir, "kept", "settings.json")
     const ask = async (port: number, name: string, params: unknown) => {

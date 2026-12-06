@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 33
+export const PROTOCOL_VERSION = 34
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -170,6 +170,16 @@ export const PRINCIPLES_MAX = 4000
 export const Principles = z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable(), standard: z.string() })
 export type Principles = z.infer<typeof Principles>
 
+/** What the shell can show in Finder, by name: the page names one, and never says a path (docs/settings.md §1). */
+export const REVEALABLE = ["book", "backups", "logs"] as const
+export const Revealable = z.enum(REVEALABLE)
+export type Revealable = z.infer<typeof Revealable>
+/** This app and where it keeps the book, as the settings' About says: fitz's version, the Claude Code it runs (null when
+ *  that cannot be read), the book's file, its backups' folder, the shell's log (null with no shell), and whether there
+ *  is a shell to show them in Finder. */
+export const About = z.strictObject({ version: z.string(), claudeCode: z.string().nullable(), book: z.string(), backups: z.string(), logs: z.string().nullable(), reveal: z.boolean() })
+export type About = z.infer<typeof About>
+
 /** The window's theme, as chosen in View ▸ Appearance or in the settings: the Mac's own, or one of them always. The
  *  shell's to keep and apply (electron/window-state.ts); the page asks for it to be changed (docs/settings.md §2.1). */
 export const THEMES = ["system", "light", "dark"] as const
@@ -306,6 +316,11 @@ export const REQUESTS = {
   /** Keep the translator's principles in the book; null: none kept, the app's own stand again. Not a change of the
    *  book's text: ⌘Z does not take it back. */
   setPrinciples: { params: z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable() }), result: Principles },
+  /** This app, and where it keeps the book. */
+  about: { params: none, result: About },
+  /** Have the shell show one of the book's places in Finder. Answered once it is asked. Refused (409) when there is no
+   *  shell. */
+  reveal: { params: z.strictObject({ what: Revealable }), result: z.null() },
   /** The window's theme; null when there is no shell to change it (the server run alone): the Mac's own is followed. */
   getTheme: { params: none, result: Theme.nullable() },
   /** Have the shell change the window's theme. Answered once it is asked: every page hears the theme it changed to over

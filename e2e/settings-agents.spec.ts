@@ -34,8 +34,10 @@ test("a new conversation starts with the model chosen last, as the settings say"
   const button = panel.getByRole("button", { name: /^Model and effort/ })
   await expect(button).toHaveAccessibleName("Model and effort: Opus 5.5, Medium")
 
-  // nothing chosen yet: the default, said to be so
+  // nothing chosen yet: the default, said to be so — and how Claude Code is signed in
   let section = await agents(page)
+  await expect(page.locator("[data-account-status]")).toHaveText("Signed in with your Claude account.")
+  await expect(page.locator("[data-account]").getByRole("button", { name: "Sign in" })).toHaveCount(0)
   await expect(section.getByRole("radio", { name: "The model chosen last" })).toBeChecked()
   await expect(section.locator("[data-last-choice]")).toHaveText("Opus 5.5 · Medium, until one is chosen")
   await page.keyboard.press("Escape")

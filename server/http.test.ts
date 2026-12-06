@@ -12,6 +12,7 @@ import { Hello, PRINCIPLES_MAX, PROTOCOL_VERSION, type Note } from "../shared/pr
 import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
+import { openAbout } from "./about.ts"
 import { openAppearance } from "./appearance.ts"
 import { NOTHING_SET, openSettings } from "./settings.ts"
 import { TRANSLATOR_PRINCIPLES } from "./agent/session.ts"
@@ -61,7 +62,7 @@ describe("the server over HTTP", () => {
     writeFileSync(join(dir, "secret.txt"), "outside the page folder")
     book = openBook(COPY)
     writer = openWriter(COPY)
-    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance: openAppearance(null), pagesDir: PAGES, token: TOKEN, clientDir: join(dir, "client"), bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance: openAppearance(null), about: openAbout({ dbPath: "book.db", backupDir: "backups", logFile: null, shell: null }), pagesDir: PAGES, token: TOKEN, clientDir: join(dir, "client"), bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
   })

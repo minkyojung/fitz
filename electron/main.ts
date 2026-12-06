@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from "node:path"
 
 import { BrowserWindow, Menu, app, dialog, nativeTheme, screen, session, shell } from "electron"
 
-import type { Theme } from "../shared/protocol.ts"
+import type { Revealable, Theme } from "../shared/protocol.ts"
 
 import { crashCounter } from "./crashes.ts"
 import { openLog, type Level } from "./log.ts"
@@ -73,6 +73,13 @@ function setMenu(): void {
   Menu.setApplicationMenu(appMenu({ logFile: log.file, onRestore: () => void restoreFromBackup(), theme: { now: theme, choose: chooseTheme } }))
 }
 
+/** Show a place of the book's in Finder, as the page asked through the server: one the shell knows, by name. */
+function reveal(what: Revealable): void {
+  if (what === "book") return shell.showItemInFolder(dbPath)
+  if (what === "logs") return shell.showItemInFolder(log.file)
+  void shell.openPath(backupDir).then((failed) => { if (failed) say("warn", `the backups' folder could not be shown: ${failed}`) })
+}
+
 /** The window as on a first launch, and the least it is made: below 768 px the sidebar slides over instead, and the
  *  book and Claude's panel (at most half) share the window — at 720 the book keeps 360 px; below 480 px high, the header
  *  leaves the text no room. */
@@ -104,9 +111,11 @@ const server = createServerProcess({
     // how the window is laid out, beside the development copy for now, as Claude's folders are
     settingsPath: process.env.FITZ_SETTINGS ?? join(dirname(dbPath), "settings.json"),
     clientDir: join(ROOT, "app/dist"),
+    logFile: log.file,
   },
   theme: () => theme,
   onTheme: chooseTheme,
+  onReveal: reveal,
   onCrash(words) {
     if (quitting) return
     const n = serverCrashes.count()

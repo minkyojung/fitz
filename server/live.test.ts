@@ -17,6 +17,7 @@ import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
+import { openAbout } from "./about.ts"
 import { openAppearance } from "./appearance.ts"
 import { createAgentHost, type AgentHost } from "./agent/host.ts"
 import { describePlace } from "./agent/place.ts"
@@ -81,7 +82,7 @@ describe("the live channel", () => {
     const { path } = await bookCopy(join(dir, "book"), "migrated")
     book = openBook(path)
     writer = openWriter(path)
-    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance, pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance, about: openAbout({ dbPath: dir, backupDir: dir, logFile: null, shell: null }), pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
     // Claude Code is a recording here, played a message every 2 ms so that a turn takes a while
     host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession: stubSessions("talk", { pace: 2 }).open })
@@ -308,7 +309,7 @@ describe("a write Claude asks to make, over the live channel", () => {
     const path = await fixtureBook(join(dir, "book.db"))
     book = openBook(path)
     writer = openWriter(path)
-    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance, pagesDir: dir, token: TOKEN, clientDir: dir, bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance, about: openAbout({ dbPath: dir, backupDir: dir, logFile: null, shell: null }), pagesDir: dir, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
     host = createAgentHost({ book, writer, records, store: stubStore("write"), agentDir: join(dir, "agent"), openSession: stubSessions("write", { pace: 1 }).open })
     live = attachLive(server, { writer, host, appearance, token: TOKEN, bootId: BOOT })

@@ -3,7 +3,7 @@
 // environment or arguments, so nothing it starts later inherits the token.
 import { z } from "zod"
 
-import { Theme } from "./protocol.ts"
+import { Revealable, Theme } from "./protocol.ts"
 
 export const ServerConfig = z.strictObject({
   /** 0 = any free port. */
@@ -33,6 +33,8 @@ export const ServerConfig = z.strictObject({
   /** The window's theme as the shell has it, which the page may have the shell change (`ToShell.theme`). None when no
    *  shell would hear of a change — then the page cannot choose one. */
   theme: Theme.optional(),
+  /** The shell's log file, for the settings' About to name. None with no shell. */
+  logFile: z.string().min(1).optional(),
 })
 export type ServerConfig = z.infer<typeof ServerConfig>
 
@@ -45,7 +47,8 @@ export type ToServer = z.infer<typeof ToServer>
 export const ShellSays = z.strictObject({ theme: Theme })
 export type ShellSays = z.infer<typeof ShellSays>
 
-/** Server → shell: first that it is ready; then, any number of times, that the page asks for this theme. */
+/** Server → shell: first that it is ready; then, any number of times, that the page asks for this theme, or to see this
+ *  place of the book's in Finder (by name: the shell knows where each is). */
 export const Ready = z.strictObject({ ready: z.strictObject({ port: z.int().min(1).max(65535), protocol: z.int() }) })
-export const ToShell = z.union([Ready, z.strictObject({ theme: Theme })])
+export const ToShell = z.union([Ready, z.strictObject({ theme: Theme }), z.strictObject({ reveal: Revealable })])
 export type ToShell = z.infer<typeof ToShell>

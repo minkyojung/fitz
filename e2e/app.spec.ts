@@ -411,3 +411,28 @@ test("a theme chosen in the settings is the window's, as one chosen in the menu 
   await openSettings(page)
   await expect(pressedTheme(page)).toHaveText("Light")
 })
+
+test("each place About names is shown in Finder by the shell: the book, its backups, the log — and nowhere else", async () => {
+  const launched = await launch()
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  // Finder is not opened in a test: what the shell would show is kept instead
+  await launched.app.evaluate(({ shell }) => {
+    const shown: string[] = []
+    ;(globalThis as { shown?: string[] }).shown = shown
+    shell.showItemInFolder = (path: string) => { shown.push(`item ${path}`) }
+    shell.openPath = async (path: string) => { shown.push(`open ${path}`); return "" }
+  })
+  await openSettings(page)
+  await page.locator("[data-settings-section=about] button").click()
+  const about = page.locator("[data-about]")
+  for (const what of ["book", "backups", "logs"]) await about.locator(`[data-place=${what}]`).getByRole("button", { name: "Show in Finder" }).click()
+  const logFile = await about.locator("[data-place=logs] .font-mono").textContent()
+  expect(logFile).toMatch(/\.log$/)
+  await expect.poll(() => launched.app.evaluate(() => (globalThis as { shown?: string[] }).shown)).toEqual([
+    `item ${launched.book.path}`,
+    `open ${launched.book.backupDir}`,
+    `item ${logFile}`,
+  ])
+})
