@@ -31,6 +31,12 @@ export function visit(history: History, next: View): History {
   return { entries, at: entries.length - 1 }
 }
 
+/** Moved on from where the translator is without going elsewhere (reading on into the next chapter in review): the
+ *  place they are at is this one now, and no other is added. */
+export function replace(history: History, now: View): History {
+  return { ...history, entries: history.entries.with(history.at, now) }
+}
+
 /** Where the translator was in the place they are leaving: the paragraph to come back to. */
 export function leave(history: History, segmentId: number | null): History {
   const now = history.entries[history.at]!

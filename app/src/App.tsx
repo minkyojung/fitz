@@ -5,7 +5,7 @@ import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
 
 import type { Place } from "@shared/live-protocol.ts"
-import type { Book, Middle, Page, Result, Settings, Stage } from "@shared/protocol.ts"
+import type { Book, Middle, Page, Result, Settings, Stage, View } from "@shared/protocol.ts"
 
 import { ConversationStatus, ConversationTitle } from "@/components/agent/conversation-header"
 import { AppSidebar } from "@/components/app-sidebar"
@@ -29,6 +29,7 @@ import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
 import type { ConversationStatus as Status } from "@/lib/conversation-status"
+import { historyOf, leave, replace, step, visit, type History } from "@/lib/nav-history"
 import { atTop, onScreen } from "@/lib/on-screen"
 import { settingsSaver } from "@/lib/settings-saver"
 
@@ -126,17 +127,6 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   const [goTo, setGoTo] = useState<{ segmentId: number } | null>(null)
   // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
   const [arrivalPage, setArrivalPage] = useState<number | null>(null)
-  /** Go elsewhere in the book's side of the window: another stage, chapter, or what the middle shows — and, in a
-   *  chapter, to a paragraph (goTo) or to where it opens. Another chapter opens on its first page in review. */
-  const go = (next: { stage?: Stage; chapterId?: number; middle: Middle; goTo?: { segmentId: number } }) => {
-    if (next.stage) setStage(next.stage)
-    if (next.chapterId !== undefined) {
-      setPickedId(next.chapterId)
-      setArrivalPage(null)
-    }
-    setMiddle(next.middle)
-    if (next.middle === "chapter") setGoTo(next.goTo ?? null)
-  }
   // where the chapter scrolls; the window itself never does
   const body = useRef<HTMLDivElement>(null)
   useScrollKeys(body)
@@ -178,7 +168,11 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   const translating = middle === "chapter" && stage === "translate"
   // how the window is left is kept as it changes: the server holds it for a reload and for the next launch, which a
   // browser's own storage, kept by address, would not be — the server's port is another at every launch
-  useKept(keep, "view", chapter ? { stage, chapterId: chapter.id, middle, segmentId: atHere } : null)
+  // where the book's side of the window is: kept for a reload and the next launch, and a place gone back to
+  const view: View | null = chapter ? { stage, chapterId: chapter.id, middle, segmentId: atHere } : null
+  useKept(keep, "view", view)
+  // where the translator has been in the window, to go back and forward through it (lib/nav-history.ts)
+  const [history, setHistory] = useState<History | null>(() => view && historyOf(view))
   useKept(keep, "sidebarOpen", sidebarOpen)
   useKept(keep, "claudeOpen", claudeOpen)
   useKept(keep, "claudeWidth", claudeWidth)
@@ -203,6 +197,57 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
       document.removeEventListener("scroll", onScroll, true)
     }
   }, [])
+  /** Go elsewhere in the book's side of the window: another stage, chapter, or what the middle shows — and, in a
+   *  chapter, to a paragraph (goTo) or to where it opens. Another chapter opens on its first page in review. Kept
+   *  as a place gone to, with where in this one the translator was as they left it. */
+  // where in this place the translator is now: in translation, the paragraph at the top as it is (not as it was when
+  // the scroll last stood still); in review, the one chosen
+  const hereNow = () => (translating ? atTop(body.current) : null) ?? atHere
+  const go = (next: { stage?: Stage; chapterId?: number; middle: Middle; goTo?: { segmentId: number } }) => {
+    if (view) {
+      const here = hereNow()
+      const chapterId = next.chapterId ?? view.chapterId
+      const to: View = { stage: next.stage ?? view.stage, chapterId, middle: next.middle, segmentId: next.goTo?.segmentId ?? (chapterId === view.chapterId ? here : null) }
+      setHistory((was) => was && visit(leave(was, here), to))
+    }
+    if (next.stage) setStage(next.stage)
+    if (next.chapterId !== undefined) {
+      setPickedId(next.chapterId)
+      setArrivalPage(null)
+    }
+    setMiddle(next.middle)
+    if (next.middle === "chapter") setGoTo(next.goTo ?? null)
+  }
+  /** Back to the place before, or forward to the one after, as a browser goes: where in it the translator was when
+   *  they left it is where it opens (the chapter opens at `at`). */
+  const travel = (by: -1 | 1) => {
+    if (!history) return
+    const moved = step(leave(history, hereNow()), by)
+    if (!moved) return
+    const { view: to } = moved
+    setHistory(moved.history)
+    setStage(to.stage)
+    setPickedId(to.chapterId)
+    setArrivalPage(null)
+    setMiddle(to.middle)
+    setGoTo(null)
+    if (to.segmentId !== null) setAt({ chapterId: to.chapterId, segmentId: to.segmentId })
+  }
+  // ⌘[ and ⌘], as a browser and Finder have them: by where the keys are, whatever the layout, and while Korean is
+  // being typed; from anywhere, an editor included, as ⌘L
+  const onTravelKey = useEffectEvent((by: -1 | 1) => travel(by))
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      const by = event.code === "BracketLeft" ? -1 : event.code === "BracketRight" ? 1 : 0
+      if (!by) return
+      event.preventDefault()
+      onTravelKey(by)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+
   // the page is going (a reload, the window closed): where the chapter is scrolled to, and what is being written to
   // Claude, are kept now, not once they are still; and what waits to be kept is sent
   const onLeave = useEffectEvent(() => {
@@ -313,6 +358,8 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                         onAt={onAt}
                         onScanSize={setScanSize}
                         onChapter={(id, pageNo) => {
+                          // reading on into the next chapter: where the translator is moves on, no place is added
+                          setHistory((was) => was && replace(was, { stage, chapterId: id, middle, segmentId: null }))
                           setPickedId(id)
                           setArrivalPage(pageNo)
                         }}

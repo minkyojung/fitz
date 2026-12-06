@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 
 import type { View } from "@shared/protocol.ts"
 
-import { HISTORY_MAX, canBack, canForward, historyOf, leave, samePlace, step, visit } from "./nav-history.ts"
+import { HISTORY_MAX, canBack, canForward, historyOf, leave, replace, samePlace, step, visit } from "./nav-history.ts"
 
 const chapter = (chapterId: number, segmentId: number | null = null, stage: View["stage"] = "translate"): View => ({ stage, chapterId, middle: "chapter", segmentId })
 const glossary = (chapterId = 1): View => ({ stage: "translate", chapterId, middle: "glossary", segmentId: null })
@@ -40,6 +40,13 @@ describe("the places gone to", () => {
     h = visit(h, glossary())
     assert.deepEqual(places(h), ["t1", "glossary"])
     assert.ok(!canForward(h))
+  })
+
+  test("reading on into the next chapter is moving on, not going elsewhere: no place is added", () => {
+    const h = replace(visit(historyOf(chapter(1)), chapter(2, 7, "review")), chapter(3, null, "review"))
+    assert.deepEqual(places(h), ["t1", "r3"])
+    // and back from it is back to where they were before
+    assert.deepEqual(step(h, -1)!.view, chapter(1))
   })
 
   test("only the latest places are kept", () => {
