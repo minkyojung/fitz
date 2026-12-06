@@ -133,6 +133,7 @@ test("the header stays one line at any width: a long title ends in an ellipsis, 
       }), { message: where }).toEqual({ oneLine: true, inHeader: true, clearOfButton: true, buttonInHeader: true, whole: true })
     }
   }
-  // at the narrowest, with the panel open, the title is cut short — not wrapped
-  expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth), "the title is cut with an ellipsis").toBe(true)
+  // at the narrowest, with the panel open, the title is cut short — not wrapped (waited for, as the layout above is:
+  // read once, it was sometimes read before the header had settled)
+  await expect.poll(() => title.evaluate((el) => el.scrollWidth > el.clientWidth), { message: "the title is cut with an ellipsis" }).toBe(true)
 })
