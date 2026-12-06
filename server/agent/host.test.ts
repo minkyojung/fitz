@@ -330,23 +330,36 @@ describe("the host of the conversations", () => {
   })
 
   // ── a Claude Code left idle is ended, and started again on the next message ──
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  // the idle time on a clock the test moves (node:test's mock timers), not the machine's: a busy machine, whose timers
+  // fire late, says the same. What a message sets off runs to its end meanwhile (setImmediate is not mocked: it lets the
+  // host's promises and the stub's work go on); then the clock is moved, and what was due by then has run.
+  type Clock = { mock: { timers: { enable: (o: { apis: "setTimeout"[] }) => void; tick: (ms: number) => void } } }
+  const clocked = (t: Clock) => t.mock.timers.enable({ apis: ["setTimeout"] })
+  const ran = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  const elapse = async (t: Clock, ms: number) => {
+    t.mock.timers.tick(ms)
+    await ran()
+  }
   const turns = async (host: ReturnType<typeof make>["host"], convId: string) => (await host.open(convId))!.state.items.filter((i) => i.type === "turn").length
 
-  test("a Claude Code idle for the idle time is ended; the next message starts another on the same session, nothing lost", async () => {
+  test("a Claude Code idle for the idle time is ended; the next message starts another on the same session, nothing lost", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 40 })
     await host.start("idle-1")
     await host.send("idle-1", "하나")
-    await settle()
+    await ran()
     const sessionId = (await host.open("idle-1"))!.state.sessionId
+    await elapse(t, 39)
     assert.equal(sessions.opened[0]!.closed, false, "not yet")
-    await wait(100)
+    await elapse(t, 1)
     assert.equal(sessions.opened[0]!.closed, true, "ended once idle long enough")
     assert.equal((await host.open("idle-1"))!.working, false)
     assert.equal(await turns(host, "idle-1"), 1, "what was said stays")
 
     await host.send("idle-1", "둘")
-    await settle()
+    await ran()
     assert.equal(sessions.opened.length, 2)
     assert.equal(sessions.opened[1]!.config.resume, sessionId)
     assert.deepEqual(sessions.opened[1]!.sent, ["둘"])
@@ -354,7 +367,8 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
-  test("how much is used is asked of the conversation's Claude Code while it runs; the plan's limits as last said once it has gone", async () => {
+  test("how much is used is asked of the conversation's Claude Code while it runs; the plan's limits as last said once it has gone", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 40 })
     await host.start("use-1")
     // nothing has run yet: nothing is asked, and nothing is started to ask it
@@ -362,12 +376,12 @@ describe("the host of the conversations", () => {
     assert.equal(sessions.opened.length, 0)
 
     await host.send("use-1", "하나")
-    await settle()
+    await ran()
     assert.deepEqual(await host.usage("use-1"), { context: STUB_CONTEXT, plan: STUB_PLAN })
     assert.equal(sessions.opened[0]!.usageAsked, 2)
 
     // gone idle: the context is that Claude Code's, gone with it; the plan's limits are the account's, and stay
-    await wait(100)
+    await elapse(t, 40)
     assert.equal(sessions.opened[0]!.closed, true)
     assert.deepEqual(await host.usage("use-1"), { context: null, plan: STUB_PLAN })
     // another conversation, never run, hears the account's limits too
@@ -609,41 +623,50 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
-  test("a message within the idle time keeps the same Claude Code, and its time starts over from the new turn's end", async () => {
+  test("a message within the idle time keeps the same Claude Code, and its time starts over from the new turn's end", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 120 })
     await host.start("idle-2")
     await host.send("idle-2", "하나")
-    await settle()
-    await wait(70)
+    await ran()
+    await elapse(t, 70)
     await host.send("idle-2", "둘")
-    await settle()
-    await wait(70)
-    // 160 ms since the first turn's end, 90 since the second's
+    await ran()
+    await elapse(t, 119)
+    // 189 ms since the first turn's end, 119 since the second's
     assert.equal(sessions.opened.length, 1)
     assert.equal(sessions.opened[0]!.closed, false)
     assert.deepEqual(sessions.opened[0]!.sent, ["하나", "둘"])
-    await wait(120)
+    await elapse(t, 1)
     assert.equal(sessions.opened[0]!.closed, true)
     await host.close()
   })
 
-  test("a message sent while an idle Claude Code is ending is not lost: it waits, and goes to the next on the same session", async () => {
+  test("a message sent while an idle Claude Code is ending is not lost: it waits, and goes to the next on the same session", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 30, closingMs: 150 })
     await host.start("idle-3")
     await host.send("idle-3", "하나")
-    await settle()
+    await ran()
     const sessionId = (await host.open("idle-3"))!.state.sessionId
-    await wait(60) // idle long enough: ending, which takes 150 ms
+    await elapse(t, 30) // idle long enough: ending, which takes 150 ms
     assert.equal(sessions.opened[0]!.closed, false, "still ending")
-    await host.send("idle-3", "둘")
-    await settle()
+    const sending = host.send("idle-3", "둘")
+    await ran()
+    assert.equal(sessions.opened.length, 1, "it waits for the one ending")
+    await elapse(t, 150)
+    await sending
+    await ran()
     assert.equal(sessions.opened[0]!.closed, true)
     assert.deepEqual(sessions.opened[0]!.sent, ["하나"], "nothing went to the one ending")
     assert.equal(sessions.opened.length, 2)
     assert.equal(sessions.opened[1]!.config.resume, sessionId)
     assert.deepEqual(sessions.opened[1]!.sent, ["둘"])
     assert.equal(await turns(host, "idle-3"), 2)
-    await host.close()
+    // the next one takes as long to end
+    const closing = host.close()
+    await elapse(t, 150)
+    await closing
   })
 
   test("a turn that ended for want of a sign-in ends its Claude Code at once: the next message starts one with the sign-in as it is then", async () => {
@@ -661,14 +684,15 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
-  test("a host that closes leaves no idle time running behind it", async () => {
+  test("a host that closes leaves no idle time running behind it", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 60 })
     await host.start("idle-4")
     await host.send("idle-4", "하나")
-    await settle()
+    await ran()
     await host.close()
     assert.equal(sessions.opened[0]!.closed, true)
-    await wait(120)
+    await elapse(t, 120)
     assert.equal(sessions.opened.length, 1, "nothing started again")
   })
 
