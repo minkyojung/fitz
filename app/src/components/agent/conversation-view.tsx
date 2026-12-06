@@ -4,8 +4,10 @@ import type { Ask } from "@shared/live-protocol.ts"
 import { AssistantText } from "@/components/agent/assistant-text"
 import { blocksOf, type Changes } from "@/components/agent/blocks"
 import { Compaction } from "@/components/agent/compaction"
+import { Notice } from "@/components/agent/notice"
 import { partialJson } from "@/components/agent/partial-json"
 import { Reasoning } from "@/components/agent/reasoning"
+import { Refusal } from "@/components/agent/refusal"
 import { Retrying } from "@/components/agent/retrying"
 import { ToolCall } from "@/components/agent/tool-call"
 import { TurnEnd } from "@/components/agent/turn-end"
@@ -48,6 +50,10 @@ export function ConversationView({
               <AssistantText key={run.key} text={run.text} live={run.live} />
             ) : run.type === "approval" ? (
               <WriteApproval key={run.key} ask={run.ask} onAnswer={(decision) => onAnswer?.(run.ask.toolUseId, decision)} />
+            ) : run.type === "refusal" ? (
+              <Refusal key={run.key} refusal={run.refusal} />
+            ) : run.type === "notice" ? (
+              <Notice key={run.key} level={run.notice.level} content={run.notice.content} />
             ) : (
               <Trace key={run.key}>
                 {run.steps.map((step, i) => (step.type === "thinking" ? <Reasoning key={i} text={step.text} ms={step.ms} /> : <ToolCall key={step.id} tool={step} undone={undone.has(step.id)} />))}

@@ -11,7 +11,7 @@ import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
-import { askModels, sessionOptions, type SessionConfig } from "./session.ts"
+import { askModels, openSession, sessionOptions, type SessionConfig } from "./session.ts"
 
 describe("the options a Claude Code is started with", () => {
   let dir: string
@@ -122,5 +122,50 @@ describe("the options a Claude Code is started with", () => {
     const sdk = { query: (() => ({ supportedModels: async () => { throw new Error("gone") }, return: async () => { ended = true } })) as unknown as typeof query }
     await assert.rejects(askModels(dir, sdk), /gone/)
     assert.ok(ended)
+  })
+
+  /** A Claude Code that says a last thing and exits once what it is sent ends — or one that never exits of itself. */
+  const claudeCode = (exits: boolean) => {
+    const seen = { returned: false }
+    let stop!: () => void
+    const stopped = new Promise<void>((resolve) => { stop = resolve })
+    const sdk = {
+      query: (({ prompt }: { prompt: AsyncIterable<unknown> }) => {
+        const said = (async function* () {
+          if (!exits) return await stopped
+          for await (const _ of prompt) void _
+          yield { type: "system", subtype: "session_writes_lost", error_code: "ENOSPC", lost: ["transcript"] }
+        })()
+        return { [Symbol.asyncIterator]: () => said, return: async () => { seen.returned = true; stop(); return { done: true, value: undefined } } }
+      }) as unknown as typeof query,
+    }
+    return { sdk, seen }
+  }
+  const follow = async (messages: AsyncIterable<unknown>) => {
+    const got: unknown[] = []
+    for await (const message of messages) got.push(message)
+    return got
+  }
+
+  test("ended, a Claude Code is let exit of itself, and what it says on its way out is read", async () => {
+    const { sdk, seen } = claudeCode(true)
+    const session = openSession({ cwd: dir, book, writer }, sdk)
+    const following = follow(session.messages)
+    const began = performance.now()
+    await session.close()
+    assert.ok(performance.now() - began < 1000, "not waited out")
+    assert.deepEqual(await following, [{ type: "system", subtype: "session_writes_lost", error_code: "ENOSPC", lost: ["transcript"] }])
+    assert.ok(seen.returned, "and is ended all the same")
+  })
+
+  test("ended, a Claude Code that does not exit of itself is ended after a while", async () => {
+    const { sdk, seen } = claudeCode(false)
+    const session = openSession({ cwd: dir, book, writer }, sdk)
+    const following = follow(session.messages)
+    const began = performance.now()
+    await session.close()
+    assert.ok(performance.now() - began >= 1900, "given its while")
+    assert.ok(seen.returned)
+    assert.deepEqual(await following, [])
   })
 })

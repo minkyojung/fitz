@@ -97,6 +97,15 @@ const IDLE_MS = 10 * 60_000
 /** Claude Code's errors of a sign-in (docs/assistant.md §8): signed in to nothing, or to an organization that may not. */
 const SIGN_IN_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed"])
 
+/** The model that answers in place of one that declined, when Claude Code says it runs the session at it from now on
+ *  (system/model_refusal_fallback; a subagent's, scope "local", leaves the session's model as it was). */
+function fallbackOf(message: unknown): string | null {
+  if (typeof message !== "object" || message === null) return null
+  const m = message as Record<string, unknown>
+  if (m.type !== "system" || m.subtype !== "model_refusal_fallback" || m.scope === "local") return null
+  return typeof m.fallback_model === "string" && m.fallback_model ? m.fallback_model : null
+}
+
 export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, askModels = openSession === startClaudeCode ? () => askClaudeCode(agentDir) : async () => null, idleMs = IDLE_MS, egress = egressLog(join(agentDir, "egress.jsonl")) }: {
   book: BookReader
   writer: Writer
@@ -332,6 +341,15 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
           }
         }
         say({ type: "message", convId, message })
+        // a model that declined, and another answering in its place: Claude Code runs the session at that one from now
+        // on, so the conversation's choice is that one — kept, and every page told, as a choice made here is
+        const fallback = fallbackOf(message)
+        if (fallback && fallback !== conversation.choice.model) {
+          const effort = fitEffort(lastModels?.find((m) => m.value === fallback)?.efforts ?? [], conversation.choice.effort)
+          conversation.choice = { model: fallback, effort }
+          record(convId, "The conversation's model", () => records.choose(convId, fallback, effort))
+          say({ type: "snapshot", ...snapshot(convId, conversation) })
+        }
         // the verdict is the app's own: a page folds no message into it, and is given the conversation as it stands
         if (checks) say({ type: "snapshot", ...snapshot(convId, conversation) })
         rest(convId, conversation, session)

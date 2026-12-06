@@ -37,7 +37,11 @@ const brief = (blocks: Block[]) =>
               ? `t:${run.text}${run.live ? "…" : ""}`
               : run.type === "approval"
                 ? `?${run.ask.toolUseId}`
-                : `a[${[...run.steps.map((s) => (s.type === "tool" ? s.id : "t")), ...(run.thinking === null ? [] : ["…"]), ...(run.writing ? [`${run.writing.id}…`] : [])].join(",")}]`,
+                : run.type === "refusal"
+                  ? `x:${run.refusal.fallback ?? "none"}`
+                  : run.type === "notice"
+                    ? `n:${run.notice.content}`
+                    : `a[${[...run.steps.map((s) => (s.type === "tool" ? s.id : "t")), ...(run.thinking === null ? [] : ["…"]), ...(run.writing ? [`${run.writing.id}…`] : [])].join(",")}]`,
           )
           .join(" "),
   )
@@ -75,6 +79,14 @@ describe("blocksOf: what goes where", () => {
 
   test("a question whose tool call has not come is asked at the end", () => {
     assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], working: true, asks: [ask("w9")] })), ["u:q", "a[r1] ?w9"])
+  })
+
+  test("a refusal and Claude Code's lines are in Claude's message, where they were said", () => {
+    const refusal: Item = { type: "refusal", model: "claude-opus-5-5", fallback: "claude-sonnet-5-5", explanation: null }
+    const notice: Item = { type: "notice", level: "notice", content: "Context left: 12%", toolUseId: null }
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), thought("x"), refusal, said("answered"), notice, ended()] })), ["u:q", "a[t] x:claude-sonnet-5-5 t:answered n:Context left: 12%"])
+    const none: Item = { ...refusal, fallback: null }
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), none, ended()] })), ["u:q", "x:none"])
   })
 
   test("what is being written goes at the end: words apart, thinking in the trace it follows", () => {

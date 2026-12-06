@@ -22,9 +22,11 @@ export type BookChange = z.infer<typeof BookChange>
 /** A conversation with Claude as it stands (shared/fold.ts): what was said, and what is being written. */
 const Item = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("user"), uuid: z.string(), text: z.string() }),
-  z.strictObject({ type: z.literal("thinking"), text: z.string(), ms: z.number().nullable() }),
-  z.strictObject({ type: z.literal("text"), text: z.string() }),
-  z.strictObject({ type: z.literal("tool"), id: z.string(), name: z.string(), input: z.unknown(), status: z.enum(["running", "done", "error"]), result: z.unknown() }),
+  z.strictObject({ type: z.literal("thinking"), text: z.string(), ms: z.number().nullable(), uuid: z.string().optional() }),
+  z.strictObject({ type: z.literal("text"), text: z.string(), uuid: z.string().optional() }),
+  z.strictObject({ type: z.literal("tool"), id: z.string(), name: z.string(), input: z.unknown(), status: z.enum(["running", "done", "error"]), result: z.unknown(), uuid: z.string().optional() }),
+  z.strictObject({ type: z.literal("refusal"), model: z.string(), fallback: z.string().nullable(), explanation: z.string().nullable() }),
+  z.strictObject({ type: z.literal("notice"), level: z.enum(["notice", "suggestion", "warning"]), content: z.string(), toolUseId: z.string().nullable() }),
   z.strictObject({ type: z.literal("turn"), userUuid: z.string().nullable(), reason: z.string(), isError: z.boolean(), ms: z.number().nullable(), cost: z.number().nullable(), checks: Checks.nullable() }),
   z.strictObject({ type: z.literal("compact"), trigger: z.enum(["auto", "manual"]).nullable(), before: z.number().nullable(), after: z.number().nullable(), ms: z.number().nullable(), summary: z.string().nullable(), error: z.string().nullable() }),
 ])
@@ -38,6 +40,7 @@ export const ConversationState = z.strictObject({
   items: z.array(Item),
   live: z.union([z.strictObject({ kind: z.literal("text"), text: z.string() }), z.strictObject({ kind: z.literal("thinking"), text: z.string(), tokens: z.number().nullable() }), z.strictObject({ kind: z.literal("tool"), id: z.string(), name: z.string(), text: z.string() })]).nullable(),
   said: z.number().nullable(),
+  lost: z.strictObject({ code: z.string(), what: z.array(z.string()) }).nullable(),
   spent: z.number(),
   error: z.string().nullable(),
 })

@@ -438,6 +438,37 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
+  test("a model that declined, answered by another for the session: the conversation's model is that one, kept and told", async () => {
+    const sessions = stubSessions("talk")
+    // Claude Code says it before the turn's end (not recorded: made as the SDK's types say)
+    const declined = (scope: string) => ({ type: "system", subtype: "model_refusal_fallback", trigger: "refusal", direction: "retry", scope, original_model: "claude-opus-5-5", fallback_model: "claude-haiku-5-5", request_id: null, content: "…", uuid: `d-${scope}`, session_id: "s" })
+    const openSession = (config: SessionConfig): Session => {
+      const session = sessions.open(config)
+      return { ...session, messages: (async function* () {
+        for await (const message of session.messages) {
+          if (message.type === "result") yield* [declined("local"), declined("session")] as unknown as SDKMessage[]
+          yield message
+        }
+      })() }
+    }
+    const host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession, askModels: async () => STUB_MODELS })
+    const heard: HostEvent[] = []
+    host.watch((event) => heard.push(event))
+    await host.start("fall-1")
+    await host.models("fall-1")
+    await host.choose("fall-1", { model: "claude-opus-5-5", effort: "max" })
+    await host.send("fall-1", "하나")
+    await settle()
+    // a subagent's leaves it; the session's is the conversation's from now on, at the nearest effort the model can run
+    const choice = { model: "claude-haiku-5-5", effort: "high" }
+    assert.deepEqual((await host.open("fall-1"))!.choice, choice)
+    assert.deepEqual({ ...sql.prepare("SELECT model, effort FROM agent_conversation WHERE id = 'fall-1'").get() }, choice)
+    assert.deepEqual(heard.flatMap((e) => (e.type === "snapshot" && e.convId === "fall-1" ? [e.choice] : [])).at(-1), choice)
+    // Claude Code was not told: it is running at it already
+    assert.deepEqual(sessions.opened[0]!.chosen, [])
+    await host.close()
+  })
+
   test("what Claude Code cannot answer of how much is used is none, and the rest is answered", async () => {
     const sessions = stubSessions("talk")
     const store = stubStore("talk")

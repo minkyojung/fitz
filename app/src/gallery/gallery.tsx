@@ -299,14 +299,14 @@ function Pieces() {
         <p className="text-xs text-muted-foreground">Level "info" Claude Code keeps to its own transcript view: nothing is shown.</p>
       </Panel>
       <Panel title="WritesLost">
-        <WritesLost lost={{ code: "ENOSPC", lost: ["transcript"] }} />
-        <WritesLost lost={{ code: "EDQUOT", lost: ["transcript", "global_config"] }} />
+        <WritesLost lost={{ code: "ENOSPC", what: ["transcript"] }} />
+        <WritesLost lost={{ code: "EDQUOT", what: ["transcript", "global_config"] }} />
         <p className="text-xs text-muted-foreground">Only Claude Code's own settings lost (global_config): nothing is shown.</p>
       </Panel>
       <Panel title="WritesLost: where it goes in the panel">
         <ConversationView conversation={{ items: [{ type: "user", uuid: "u3", text: "¶6도 옮겨 줘." }, { type: "text", text: "¶6을 옮겼습니다." }], live: null, compacting: false, retry: null }} working={false} />
         <div className="-mx-3 -mb-3 flex flex-col gap-2 border-t p-3">
-          <WritesLost lost={{ code: "ENOSPC", lost: ["transcript"] }} />
+          <WritesLost lost={{ code: "ENOSPC", what: ["transcript"] }} />
           <Textarea rows={2} placeholder="Message Claude" className="resize-none" />
         </div>
       </Panel>

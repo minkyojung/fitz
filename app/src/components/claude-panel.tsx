@@ -12,6 +12,7 @@ import { ModelEffort } from "@/components/agent/model-effort"
 import { PromptInput } from "@/components/agent/prompt-input"
 import { UsageCard } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
+import { WritesLost } from "@/components/agent/writes-lost"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { request } from "@/data/api"
@@ -19,6 +20,7 @@ import { chooseConversation, useClaude, useConversations, windowConversation } f
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
 import { modelKey, nextEffort } from "@/lib/model-keys"
+import { writesLostSaid } from "@/lib/notices"
 import { useModels } from "@/hooks/use-models"
 import { useNow } from "@/hooks/use-now"
 
@@ -194,6 +196,12 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
       {conversation?.limit && conversation.limit.status !== "allowed" && (
         <div className="shrink-0 px-3 pt-3">
           <UsageLimit limit={conversation.limit} now={now} />
+        </div>
+      )}
+      {/* part of the conversation not saved: of the whole conversation, as the limit is */}
+      {conversation?.lost && writesLostSaid(conversation.lost) && (
+        <div className="shrink-0 px-3 pt-3">
+          <WritesLost lost={conversation.lost} />
         </div>
       )}
       <div className="shrink-0 border-t p-3">

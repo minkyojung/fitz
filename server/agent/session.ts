@@ -203,6 +203,9 @@ export async function askModels(cwd: string, sdk: { query: typeof query } = { qu
   }
 }
 
+/** How long a Claude Code being ended is given to exit of itself. */
+const CLOSING_MS = 2000
+
 export type Session = ReturnType<typeof openSession>
 
 /** One conversation's Claude Code: started with the first message, kept open between turns. `sdk` is the SDK's query,
@@ -211,9 +214,19 @@ export function openSession(config: SessionConfig, sdk: { query: typeof query } 
   mkdirSync(config.cwd, { recursive: true })
   const input = inbox()
   const q = sdk.query({ prompt: input, options: sessionOptions(config) })
+  // when everything it says has been read: Claude Code has exited
+  let drained!: () => void
+  const read = new Promise<void>((resolve) => { drained = resolve })
+  async function* messages(): AsyncGenerator<SDKMessage> {
+    try {
+      yield* q
+    } finally {
+      drained()
+    }
+  }
   return {
     /** Everything Claude Code says, as the SDK gives it. */
-    messages: q as AsyncIterable<SDKMessage>,
+    messages: messages(),
     /** Send what the translator wrote. Returns the message's uuid: Claude Code echoes it back with the same one. */
     send(text: string): string {
       const uuid = randomUUID()
@@ -236,10 +249,16 @@ export function openSession(config: SessionConfig, sdk: { query: typeof query } 
     /** How much of the plan's limits is used, as /usage says it — an API the SDK marks experimental: read in usage.ts
      *  alone, and none when it is not as it was. */
     planUsage: async (): Promise<PlanUsage | null> => planFrom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })),
-    /** End the session. return(), not close(): it resolves once Claude Code has exited, and on its way out Claude Code
-     *  still writes to the conversation's file, so whatever follows must wait for this. */
+    /** End the session: what it is sent ends, and Claude Code exits of itself, saying what it has left to say on the
+     *  way — what of the conversation it could not save comes only then (measured 2026-12-06: idle, it exits 35 ms
+     *  after). Then return(), not close(): it resolves once Claude Code has exited — at once if it has, or, if it is
+     *  still at work after CLOSING_MS (a turn under way as the app quits), by ending it. On its way out Claude Code still
+     *  writes to the conversation's file, so whatever follows must wait for this. */
     async close(): Promise<void> {
       input.close()
+      let waited: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([read, new Promise<void>((resolve) => { waited = setTimeout(resolve, CLOSING_MS) })])
+      clearTimeout(waited)
       await q.return(undefined)
     },
   }

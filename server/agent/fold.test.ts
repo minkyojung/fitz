@@ -268,6 +268,49 @@ describe("the fold", () => {
     assert.deepEqual(begun, { kind: "thinking", text: "", tokens: null })
   })
 
+  // Not recorded (a refusal cannot be asked for, and should not be): made as the SDK's types say (0.3.332).
+  const system = (subtype: string, more: Record<string, unknown>) => ({ type: "system", subtype, uuid: `s-${subtype}`, session_id: "s", ...more })
+  const declined = (more: Record<string, unknown> = {}) =>
+    system("model_refusal_fallback", { trigger: "refusal", direction: "retry", scope: "session", original_model: "claude-opus-5-5", fallback_model: "claude-sonnet-5-5", request_id: null, content: "…", ...more })
+
+  test("a model that declined, answered by another: what it had said is taken back, and the refusal stands in its place", () => {
+    const talk = live("talk")
+    // the first turn as far as its thinking: the thinking is the declined model's, and is taken back
+    const upTo = talk.findIndex((m) => (m as { type: string }).type === "assistant" && JSON.stringify(m).includes('"type":"thinking"'))
+    const thought = talk[upTo] as { uuid: string }
+    const before = foldAll(talk.slice(0, upTo + 1))
+    assert.equal(before.items.at(-1)?.type, "thinking")
+    const after = applyMessage(before, declined({ retracted_message_uuids: [thought.uuid, "never-seen"], api_refusal_explanation: "Not this." }))
+    assert.deepEqual(after.items, [...before.items.slice(0, -1), { type: "refusal", model: "claude-opus-5-5", fallback: "claude-sonnet-5-5", explanation: "Not this." }])
+    assert.equal(after.live, null)
+    // Claude's blocks carry their message's uuid, the same read back: what the file gives is what was live
+    assert.deepEqual(foldAll(stored("talk")).items.flatMap((i) => ("uuid" in i && i.type !== "user" ? [i.uuid] : [])), foldAll(talk).items.flatMap((i) => ("uuid" in i && i.type !== "user" ? [i.uuid] : [])))
+  })
+
+  test("a refusal answered by none is said; a subagent's is not the conversation's", () => {
+    const refused = foldAll([system("model_refusal_no_fallback", { original_model: "claude-opus-5-5", request_id: null, api_refusal_category: "cyber", api_refusal_explanation: null, content: "…" })])
+    assert.deepEqual(refused.items, [{ type: "refusal", model: "claude-opus-5-5", fallback: null, explanation: null }])
+    assert.deepEqual(foldAll([declined({ scope: "local" })]).items, [])
+    // from an older Claude Code, with no scope: the session's
+    assert.equal(foldAll([declined({ scope: undefined })]).items.length, 1)
+  })
+
+  test("Claude Code's lines in the conversation: all but what it keeps to its own view; a tool's progress said again in place", () => {
+    const line = (level: string, content: string, more: Record<string, unknown> = {}) => system("informational", { level, content, ...more })
+    const state = foldAll([line("info", "kept to itself"), line("notice", "Context left: 12%"), line("warning", "slow", { tool_use_id: "t1" }), line("suggestion", "Tip"), line("warning", "slower", { tool_use_id: "t1" }), line("loud", "unknown level"), line("notice", "  ")])
+    assert.deepEqual(state.items, [
+      { type: "notice", level: "notice", content: "Context left: 12%", toolUseId: null },
+      { type: "notice", level: "warning", content: "slower", toolUseId: "t1" },
+      { type: "notice", level: "suggestion", content: "Tip", toolUseId: null },
+    ])
+  })
+
+  test("what Claude Code could not save, as it said on its way out", () => {
+    const lost = foldAll([system("session_writes_lost", { error_code: "ENOSPC", lost: ["transcript", "global_config"], transcript_session_ids: ["s"] })]).lost
+    assert.deepEqual(lost, { code: "ENOSPC", what: ["transcript", "global_config"] })
+    assert.equal(emptyConversation.lost, null)
+  })
+
   test("folding changes nothing it was given, and skips what it does not know", () => {
     let state = deepFreeze(emptyConversation)
     for (const message of live("stop")) state = deepFreeze(applyMessage(state, deepFreeze(message)))

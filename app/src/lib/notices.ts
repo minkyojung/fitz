@@ -24,13 +24,13 @@ export type NoticeLevel = "info" | "notice" | "suggestion" | "warning"
 /** What Claude Code could not save (system/session_writes_lost): why, and what. */
 export interface WritesLost {
   code: string
-  lost: string[]
+  what: string[]
 }
 
 /** What could not be saved, said — when it is the conversation: Claude Code's own settings (global_config) are not the
  *  translator's to see to. */
-export function writesLostSaid({ code, lost }: WritesLost): { title: string; description: string } | null {
-  if (!lost.includes("transcript")) return null
+export function writesLostSaid({ code, what }: WritesLost): { title: string; description: string } | null {
+  if (!what.includes("transcript")) return null
   const why = code === "ENOSPC" ? "The disk is full." : code === "EDQUOT" ? "The disk quota is used up." : `It could not be written (${code}).`
   return { title: "Part of this conversation was not saved", description: `${why} Opened again, the conversation may be missing what was said last.` }
 }

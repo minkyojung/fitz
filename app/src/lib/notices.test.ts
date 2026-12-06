@@ -20,11 +20,11 @@ describe("a refusal", () => {
 
 describe("what could not be saved", () => {
   test("the conversation: why, and what it means", () => {
-    assert.deepEqual(writesLostSaid({ code: "ENOSPC", lost: ["transcript", "global_config"] }), { title: "Part of this conversation was not saved", description: "The disk is full. Opened again, the conversation may be missing what was said last." })
-    assert.match(writesLostSaid({ code: "EDQUOT", lost: ["transcript"] })!.description, /^The disk quota is used up\./)
-    assert.match(writesLostSaid({ code: "EIO", lost: ["transcript"] })!.description, /^It could not be written \(EIO\)\./)
+    assert.deepEqual(writesLostSaid({ code: "ENOSPC", what: ["transcript", "global_config"] }), { title: "Part of this conversation was not saved", description: "The disk is full. Opened again, the conversation may be missing what was said last." })
+    assert.match(writesLostSaid({ code: "EDQUOT", what: ["transcript"] })!.description, /^The disk quota is used up\./)
+    assert.match(writesLostSaid({ code: "EIO", what: ["transcript"] })!.description, /^It could not be written \(EIO\)\./)
   })
   test("Claude Code's own settings alone: nothing to say", () => {
-    assert.equal(writesLostSaid({ code: "ENOSPC", lost: ["global_config"] }), null)
+    assert.equal(writesLostSaid({ code: "ENOSPC", what: ["global_config"] }), null)
   })
 })

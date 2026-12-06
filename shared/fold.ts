@@ -12,11 +12,18 @@ export type Item =
   /** What the translator said. `uuid` is the message's own: a turn's record is kept under it. */
   | { type: "user"; uuid: string; text: string }
   /** Claude's thinking. `ms`: how long it took — from what came before it, said or told, to its end, by Claude Code's
-   *  own times, which the stream and the file have alike; null where either is not known. */
-  | { type: "thinking"; text: string; ms: number | null }
-  | { type: "text"; text: string }
+   *  own times, which the stream and the file have alike; null where either is not known. `uuid`, on this and Claude's
+   *  other blocks: the message it came in (the same in the stream and the file), by which Claude Code takes it back. */
+  | { type: "thinking"; text: string; ms: number | null; uuid?: string }
+  | { type: "text"; text: string; uuid?: string }
   /** A tool Claude used. `result` is what the tool answered, as data where it was data. */
-  | { type: "tool"; id: string; name: string; input: unknown; status: "running" | "done" | "error"; result: unknown }
+  | { type: "tool"; id: string; name: string; input: unknown; status: "running" | "done" | "error"; result: unknown; uuid?: string }
+  /** A model declined to answer: answered by another in its place from here on (`fallback`), or by none. `explanation`:
+   *  the API's words on why, to show and never to read. Said live; whether the file keeps it has not been seen. */
+  | { type: "refusal"; model: string; fallback: string | null; explanation: string | null }
+  /** A line Claude Code put in the conversation, by how loud it is ("info", which it keeps to its own transcript view,
+   *  is not taken). `toolUseId`: a tool's progress, said again in place of the last for it. */
+  | { type: "notice"; level: "notice" | "suggestion" | "warning"; content: string; toolUseId: string | null }
   /** A turn's end: the message that began it, how it ended ("completed", "stopped", or Claude Code's own word), how
    *  long it took and what it cost. Not in Claude Code's file: kept by the app. `checks` is the app's own verdict on
    *  what was written in it — nothing Claude Code says, so the fold leaves it empty and the host puts it in. */
@@ -64,6 +71,9 @@ export interface Conversation {
   /** When Claude Code last said or was told something of the conversation, by its own clock (ms since 1970): what a
    *  thinking's time is counted from. Null until a message with a time has come. */
   said: number | null
+  /** What of the conversation Claude Code could not save, said as it exits: why ("ENOSPC": the disk full), and what
+   *  ("transcript", the conversation's file; "global_config", its own settings). Null while nothing was lost. */
+  lost: { code: string; what: string[] } | null
   /** What the conversation's turns have cost so far, in dollars (an estimate; Claude Code reports a running total). */
   spent: number
   /** Claude Code's own error in the turn under way ("authentication_failed", "rate_limit"…), said in place of an
@@ -71,7 +81,7 @@ export interface Conversation {
   error: string | null
 }
 
-export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", compacting: false, limit: null, retry: null, items: [], live: null, said: null, spent: 0, error: null }
+export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", compacting: false, limit: null, retry: null, items: [], live: null, said: null, lost: null, spent: 0, error: null }
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value)
@@ -142,6 +152,30 @@ function apply(state: Conversation, message: Json, at: number | null): Conversat
         const tokens = count(message.estimated_tokens)
         return state.live?.kind === "thinking" && tokens !== null ? { ...state, live: { ...state.live, tokens } } : state
       }
+      // a model that declined, and another that answers in its place: what the declined one had said is taken back.
+      // (A subagent's — scope "local" — leaves the conversation's model as it was: this app runs none.)
+      if (message.subtype === "model_refusal_fallback" && message.scope !== "local") {
+        const retracted = new Set(Array.isArray(message.retracted_message_uuids) ? message.retracted_message_uuids : [])
+        const items = state.items.filter((item) => !("uuid" in item && item.uuid !== undefined && retracted.has(item.uuid)))
+        const refusal: Item = { type: "refusal", model: text(message.original_model), fallback: text(message.fallback_model) || null, explanation: text(message.api_refusal_explanation) || null }
+        return { ...state, items: [...items, refusal], live: null }
+      }
+      if (message.subtype === "model_refusal_no_fallback") {
+        return { ...state, items: [...state.items, { type: "refusal", model: text(message.original_model), fallback: null, explanation: text(message.api_refusal_explanation) || null }], live: null }
+      }
+      if (message.subtype === "informational") {
+        const level = (["notice", "suggestion", "warning"] as const).find((l) => l === message.level)
+        const content = text(message.content)
+        if (!level || !content.trim()) return state
+        const toolUseId = text(message.tool_use_id) || null
+        const notice: Item = { type: "notice", level, content, toolUseId }
+        const at = toolUseId ? state.items.findLastIndex((i) => i.type === "notice" && i.toolUseId === toolUseId) : -1
+        return { ...state, items: at >= 0 ? state.items.with(at, notice) : [...state.items, notice] }
+      }
+      if (message.subtype === "session_writes_lost") {
+        const what = Array.isArray(message.lost) ? message.lost.filter((w): w is string => typeof w === "string") : []
+        return { ...state, lost: { code: text(message.error_code) || "unknown", what } }
+      }
       if (message.subtype === "api_retry") return { ...state, retry: { attempt: count(message.attempt) ?? 1, max: count(message.max_retries) ?? 0, delayMs: count(message.retry_delay_ms) ?? 0, error: text(message.error) || null } }
       if (message.subtype === "compact_boundary") {
         const meta = isObject(message.compact_metadata) ? message.compact_metadata : {}
@@ -181,14 +215,15 @@ function apply(state: Conversation, message: Json, at: number | null): Conversat
       // The stream gives the error's code; the file keeps the words alone, and the model they are put under.
       if (message.message.model === "<synthetic>") return { ...state, live: null, error: text(message.error) || state.error }
       const added: Item[] = []
+      const uuid = text(message.uuid) ? { uuid: text(message.uuid) } : {}
       for (const block of message.message.content) {
         if (!isObject(block)) continue
-        if (block.type === "text") added.push({ type: "text", text: text(block.text) })
+        if (block.type === "text") added.push({ type: "text", text: text(block.text), ...uuid })
         else if (block.type === "thinking") {
           const ms = at !== null && state.said !== null ? at - state.said : null
-          added.push({ type: "thinking", text: text(block.thinking), ms: ms !== null && ms >= 0 ? ms : null })
+          added.push({ type: "thinking", text: text(block.thinking), ms: ms !== null && ms >= 0 ? ms : null, ...uuid })
         }
-        else if (block.type === "tool_use") added.push({ type: "tool", id: text(block.id), name: text(block.name), input: block.input ?? {}, status: "running", result: null })
+        else if (block.type === "tool_use") added.push({ type: "tool", id: text(block.id), name: text(block.name), input: block.input ?? {}, status: "running", result: null, ...uuid })
       }
       return added.length ? { ...state, items: [...state.items, ...added], live: null } : state
     }

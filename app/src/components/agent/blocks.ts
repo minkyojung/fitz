@@ -19,6 +19,9 @@ export type Run =
       writing: { id: string; name: string; text: string } | null
     }
   | { type: "approval"; key: string; ask: Ask }
+  /** A model that declined to answer, where its answer would have been; a line Claude Code put there. */
+  | { type: "refusal"; key: string; refusal: Extract<Item, { type: "refusal" }> }
+  | { type: "notice"; key: string; notice: Extract<Item, { type: "notice" }> }
 /** How one of Claude's messages ended: what is said under it. */
 export interface End {
   /** How long the turn took, when it is known. */
@@ -101,6 +104,10 @@ export function blocksOf({
       tools = []
     } else if (item.type === "text") {
       if (item.text.trim()) claude(key).push({ type: "text", key, text: item.text, live: false })
+    } else if (item.type === "refusal") {
+      claude(key).push({ type: "refusal", key, refusal: item })
+    } else if (item.type === "notice") {
+      claude(key).push({ type: "notice", key, notice: item })
     } else {
       if (item.type === "tool") tools.push(item.id)
       const ask = item.type === "tool" ? asked.get(item.id) : undefined
