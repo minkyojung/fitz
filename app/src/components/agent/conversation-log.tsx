@@ -20,7 +20,8 @@ export function ConversationLog({ className, contentClassName, children }: {
             own fade, at its end): no line between them. Over the content's own padding, so at the top it hides
             nothing. (shadcn's scroll-fade-t would replace the viewport's scroll-fade-b, not add to it.) */}
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-linear-to-b from-background to-transparent" />
-        <MessageScrollerViewport>
+        {/* focusable, so that the keys scroll it, but never ringed: it is the panel's own body, not a control in it */}
+        <MessageScrollerViewport className="outline-none">
           <MessageScrollerContent className={cn("gap-3 p-3 pt-5", contentClassName)}>{children}</MessageScrollerContent>
         </MessageScrollerViewport>
         <MessageScrollerButton />
