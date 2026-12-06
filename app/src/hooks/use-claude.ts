@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 
 import { applyMessage, type Conversation } from "@shared/fold.ts"
-import type { Ask, Place, ServerMessage } from "@shared/live-protocol.ts"
+import type { Ask, Choice, Place, ServerMessage } from "@shared/live-protocol.ts"
 
 import { live } from "@/lib/live"
 
@@ -50,6 +50,8 @@ export function useClaude(convId: string) {
   const [error, setError] = useState<string | null>(null)
   // said, and not yet heard back from the server
   const [pending, setPending] = useState(false)
+  // the model and effort chosen for it, as the server says: null until the first snapshot
+  const [choice, setChoice] = useState<Choice | null>(null)
 
   useEffect(
     () =>
@@ -59,6 +61,7 @@ export function useClaude(convId: string) {
           if (message.type === "snapshot" && message.convId === convId) {
             setConversation(message.state)
             setAsks(message.asks)
+            setChoice(message.choice)
             setPending(false)
           } else if (message.type === "message" && message.convId === convId) {
             // before the snapshot there is nothing to fold onto: the snapshot will hold what these said
@@ -90,6 +93,12 @@ export function useClaude(convId: string) {
     },
     stop() {
       live().send({ type: "stop", convId })
+    },
+    choice,
+    /** Run its Claude at this model and effort from now on. What is shown is what the server says back (it may bring
+     *  an effort the model cannot run at to the nearest it can), so nothing is changed here until it does. */
+    choose(next: Choice) {
+      live().send({ type: "choose", convId, choice: next })
     },
     /** Answer a write Claude asked to make. The question goes when the server says it is answered. */
     answer(toolUseId: string, decision: "allow" | "always" | "deny") {

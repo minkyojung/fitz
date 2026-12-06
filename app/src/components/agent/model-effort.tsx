@@ -2,22 +2,16 @@ import { ArrowDown01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState } from "react"
 
+import type { Effort, ModelChoice } from "@shared/live-protocol.ts"
+
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { modelName } from "@/lib/model-name"
 
-/** How hard Claude thinks, as the SDK names the levels. */
-export type Effort = "low" | "medium" | "high" | "xhigh" | "max"
 const EFFORTS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" }
 /** Effort as its step is short enough for a segment. */
 const SHORT: Record<Effort, string> = { low: "Low", medium: "Med", high: "High", xhigh: "XHigh", max: "Max" }
-
-/** A model Claude Code offers (its supportedModels()): what it is called, and the efforts it can be run at. */
-export interface ModelChoice {
-  value: string
-  name: string
-  efforts: Effort[]
-}
 
 /** What is chosen is marked one way throughout: a quiet ground, as a pressed toggle has it. Each its own rounded box,
  *  a hair apart (a toggle group with no spacing joins its items, rounding only the ends). */
@@ -33,28 +27,37 @@ export function ModelEffort({
   effort,
   onModel,
   onEffort,
+  onOpenChange,
   disabled = false,
 }: {
+  /** The models offered; the chosen one alone (all its efforts open) while they are not known. */
   models: ModelChoice[]
   model: string
   effort: Effort
   onModel: (model: string) => void
   onEffort: (effort: Effort) => void
+  /** Told as it opens and closes: what is offered is asked for as it opens. */
+  onOpenChange?: (open: boolean) => void
   disabled?: boolean
 }) {
-  const [open, setOpen] = useState(false)
-  const chosen = models.find((m) => m.value === model)
-  const efforts = chosen?.efforts.length ? chosen.efforts : [effort]
+  const [open, setOpenState] = useState(false)
+  const setOpen = (next: boolean) => {
+    setOpenState(next)
+    onOpenChange?.(next)
+  }
+  const chosen = models.find((m) => m.value === model) ?? { value: model, name: modelName(model), efforts: Object.keys(EFFORTS) as Effort[] }
+  const list = models.some((m) => m.value === model) ? models : [chosen, ...models]
+  const efforts = chosen.efforts.length ? chosen.efforts : [effort]
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<InputGroupButton size="sm" className="h-8 min-w-0 gap-1.5 rounded-full px-2 tracking-[-0.03em]" disabled={disabled} aria-label={`Model and effort: ${chosen?.name ?? model}, ${EFFORTS[effort]}`} />}>
-        <span className="truncate text-foreground">{chosen?.name ?? model}</span>
+      <PopoverTrigger render={<InputGroupButton size="sm" className="h-8 min-w-0 gap-1.5 rounded-full px-2 tracking-[-0.03em]" disabled={disabled} aria-label={`Model and effort: ${chosen.name}, ${EFFORTS[effort]}`} />}>
+        <span className="truncate text-foreground">{chosen.name}</span>
         <span className="shrink-0 text-muted-foreground">{EFFORTS[effort]}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="shrink-0 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="flex w-56 flex-col gap-1 p-1">
         <ToggleGroup aria-label="Model" orientation="vertical" spacing={0.5} className="w-full" value={[model]} onValueChange={(values) => values[0] && onModel(String(values[0]))}>
-          {models.map((m) => (
+          {list.map((m) => (
             <ToggleGroupItem key={m.value} value={m.value} className={`${choice} w-full justify-start px-2.5`}>
               {m.name}
             </ToggleGroupItem>

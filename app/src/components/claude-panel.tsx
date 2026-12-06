@@ -8,6 +8,7 @@ import { WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
 import { ConversationView } from "@/components/agent/conversation-view"
+import { ModelEffort } from "@/components/agent/model-effort"
 import { PromptInput } from "@/components/agent/prompt-input"
 import { UsageCard } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
@@ -17,6 +18,7 @@ import { request } from "@/data/api"
 import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
+import { useModels } from "@/hooks/use-models"
 import { useNow } from "@/hooks/use-now"
 
 const NO_CHANGES: AgentChange[] = []
@@ -87,7 +89,10 @@ export function ClaudePanel({ changes, place }: {
 
 /** One conversation: what was said, what Claude is doing, and a place to write. */
 function Thread({ convId, changes, place }: { convId: string; changes: number; place: () => Place | null }) {
-  const { conversation, asks, error, working, send, stop, answer } = useClaude(convId)
+  const { conversation, asks, error, working, send, stop, answer, choice, choose } = useClaude(convId)
+  // the models offered, asked for each time the model's popover opens (a Claude Code started since may know them)
+  const [choosing, setChoosing] = useState(false)
+  const models = useModels(convId, choosing)
   const items = conversation?.items ?? []
   // asked after as the panel opens, and again after each turn that ended for want of a sign-in
   const { auth, signIn, opened } = useClaudeAuth(items.filter((item) => item.type === "turn" && SIGN_IN_ERRORS.has(item.reason)).length)
@@ -177,6 +182,19 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
           disabled={signedOut}
           // how much of the context and the plan is used; and compacting, which is Claude Code's own /compact (a command,
           // so no note of where the translator is goes with it)
+          leading={
+            choice && (
+              <ModelEffort
+                models={models ?? []}
+                model={choice.model}
+                effort={choice.effort}
+                onModel={(model) => choose({ model, effort: choice.effort })}
+                onEffort={(effort) => choose({ model: choice.model, effort })}
+                onOpenChange={setChoosing}
+                disabled={signedOut}
+              />
+            )
+          }
           usage={<UsageCard convId={convId} canCompact={items.length > 0 && !working && !signedOut} onCompact={() => send("/compact", null)} />}
         />
       </div>
