@@ -50,3 +50,26 @@ test("in review too: the chapter left, its list and the notes above it, stay unt
     expect(await seen(), `to chapter ${id}`).toEqual([`paragraphs${unlinked}`])
   }
 })
+
+test("the chapter left keeps where it was read until it goes; the one gone to opens at its top", async ({ page, door, sql }) => {
+  // two chapters longer than the window: the first scrolled down, then the second picked
+  const [from, to] = sql.prepare("SELECT c.id FROM chapter c WHERE (SELECT COUNT(*) FROM segment s WHERE s.chapter_id = c.id) > 20 ORDER BY c.idx LIMIT 2").all().map((r) => Number(r.id))
+  const firstOf = (id: number) => Number(sql.prepare("SELECT id FROM segment WHERE chapter_id = ? ORDER BY idx LIMIT 1").get(id)!.id)
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${from}"] button`).click()
+  await expect(page.locator(`[data-segment-id="${firstOf(from!)}"]`)).toBeVisible()
+  await page.locator("[data-body]").evaluate((el) => el.scrollTo({ top: 600 }))
+  await expect.poll(() => page.locator("[data-body]").evaluate((el) => el.scrollTop)).toBe(600)
+  // every scroll while the chapter left is still shown
+  await page.evaluate((left) => {
+    const w = window as unknown as { tops: number[] }
+    w.tops = []
+    document.querySelector("[data-body]")!.addEventListener("scroll", (e) => {
+      if (document.querySelector(`[data-segment-id="${left}"]`)) w.tops.push((e.target as HTMLElement).scrollTop)
+    })
+  }, firstOf(from!))
+  await page.locator(`[data-chapter-id="${to}"] button`).click()
+  await expect(page.locator(`[data-segment-id="${firstOf(to!)}"]`)).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { tops: number[] }).tops)).toEqual([])
+  await expect.poll(() => page.locator("[data-body]").evaluate((el) => el.scrollTop)).toBe(0)
+})

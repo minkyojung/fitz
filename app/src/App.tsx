@@ -313,10 +313,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
             onStage={(next) => go({ stage: next, middle: "chapter" })}
             chapters={chapters}
             selectedId={chapter?.id ?? null}
-            onPick={(id) => {
-              go({ chapterId: id, middle: "chapter" })
-              body.current?.scrollTo({ top: 0 })
-            }}
+            onPick={(id) => go({ chapterId: id, middle: "chapter" })}
             middle={middle}
             glossary={{ undecided: glossary.filter((t) => !t.translation).length, onOpen: () => go({ middle: "glossary" }) }}
             onChat={() => go({ middle: "chat" })}
@@ -409,8 +406,10 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                         }}
                       />
                     ) : chapter ? (
-                      <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                        <ChapterView key={chapter.id} chapter={chapter} data={chapterData} glossary={glossary} changes={changes} goTo={goTo} openAt={atHere} onChanged={bookChanged} onPlace={onPlace} />
+                      // a place of its own for each chapter: one gone to opens at its top (or where it is opened at),
+                      // as it is shown, and the chapter left keeps where it was read until then
+                      <div key={chapter.id} ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                        <ChapterView chapter={chapter} data={chapterData} glossary={glossary} changes={changes} goTo={goTo} openAt={atHere} onChanged={bookChanged} onPlace={onPlace} />
                       </div>
                     ) : (
                       <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
