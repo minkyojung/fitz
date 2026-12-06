@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button"
 import { MessageScrollerItem } from "@/components/ui/message-scroller"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { request } from "@/data/api"
-import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
+import { useClaude, useConversations, type Chat } from "@/hooks/use-claude"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
 import { conversationStatus } from "@/lib/conversation-status"
@@ -73,24 +73,28 @@ function ConversationList({ current, onPick }: { current: string; onPick: (convI
 }
 
 /** Claude, beside the book: this window's conversation, a way to begin another, and the ones from before. */
-export function ClaudePanel({ changes, place }: {
+export function ClaudePanel({ chat, changes, place }: {
+  /** Which conversation, and what is being written to it: the window's, kept above the panel. */
+  chat: Chat
   /** Counts the book's changes: a new number asks again which of Claude's writes stand. */
   changes: number
   /** Where in the book the translator is now, said to Claude with what they send; null when nowhere. */
   place: () => Place | null
 }) {
-  const [convId, setConvId] = useState(windowConversation)
+  const { convId, open } = chat
   return (
     <aside data-claude className="flex h-full flex-col text-sm">
       <Thread
         key={convId}
         convId={convId}
+        draft={chat.draft}
+        setDraft={chat.setDraft}
         changes={changes}
         place={place}
         actions={
           <>
-            <ConversationList current={convId} onPick={(id) => setConvId(chooseConversation(id))} />
-            <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="New conversation" title="New conversation" onClick={() => setConvId(chooseConversation(crypto.randomUUID()))}>
+            <ConversationList current={convId} onPick={open} />
+            <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="New conversation" title="New conversation" onClick={() => open(crypto.randomUUID())}>
               <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
             </Button>
           </>
@@ -102,7 +106,14 @@ export function ClaudePanel({ changes, place }: {
 
 /** One conversation: its name and what Claude is doing, what was said, and a place to write. `actions`: what is done
  *  with conversations, at the head beside its name. */
-function Thread({ convId, changes, place, actions }: { convId: string; changes: number; place: () => Place | null; actions: ReactNode }) {
+function Thread({ convId, draft, setDraft, changes, place, actions }: {
+  convId: string
+  draft: string
+  setDraft: (draft: string) => void
+  changes: number
+  place: () => Place | null
+  actions: ReactNode
+}) {
   const { conversation, asks, error, working, send, stop, answer, choice, choose, title } = useClaude(convId)
   // the models offered, asked for as the panel opens, each time the model's popover opens and after each turn: a
   // Claude Code started since knows them
@@ -136,7 +147,6 @@ function Thread({ convId, changes, place, actions }: { convId: string; changes: 
   const { auth, signIn, opened } = useClaudeAuth(items.filter((item) => item.type === "turn" && SIGN_IN_ERRORS.has(item.reason)).length)
   // signed out, nothing is sent: what is sent then is refused, and the refusal kept in the conversation's file for good
   const signedOut = auth?.loggedIn === false
-  const [draft, setDraft] = useState("")
   // what the plan's limit is said from: when it resets is said again as time passes
   const now = useNow()
   const input = useRef<HTMLTextAreaElement>(null)

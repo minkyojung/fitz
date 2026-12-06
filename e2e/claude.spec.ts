@@ -124,7 +124,7 @@ test("the conversation is still there after the page is loaded again, and a page
   await other.close()
 })
 
-test("Stop asks the server to stop the turn; ⌘L opens and closes the panel", async ({ page, door }) => {
+test("Stop asks the server to stop the turn; ⌘L opens and closes the panel, and what was being written is still there", async ({ page, door }) => {
   const sent: string[] = []
   page.on("websocket", (ws) => ws.on("framesent", (frame) => sent.push(String(frame.payload))))
   const { panel, composer } = await openPanel(page, door)
@@ -133,12 +133,14 @@ test("Stop asks the server to stop the turn; ⌘L opens and closes the panel", a
   await panel.getByRole("button", { name: "Stop" }).click()
   await expect.poll(() => sent.some((frame) => JSON.parse(frame).type === "stop")).toBe(true)
   await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+  await composer.fill("쓰다 만 글")
   await page.locator("header").click()
   await page.keyboard.press("ControlOrMeta+l")
   await expect(panel).toBeHidden()
   await page.keyboard.press("ControlOrMeta+l")
   await expect(panel).toBeVisible()
-  await expect(panel.getByRole("textbox", { name: "Message Claude" })).toBeFocused()
+  await expect(composer).toBeFocused()
+  await expect(composer).toHaveValue("쓰다 만 글")
 })
 
 test("a new conversation begins empty; the one before is in the list and opens again, here and after a reload", async ({ page, door }) => {
@@ -148,9 +150,12 @@ test("a new conversation begins empty; the one before is in the list and opens a
   await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
 
+  // what was being written belongs to the conversation it was written in
+  await composer.fill("쓰다 만 글")
   await panel.getByRole("button", { name: "New conversation" }).click()
   await expect(items).toHaveCount(0)
   await expect(composer).toBeFocused()
+  await expect(composer).toHaveValue("")
   // nothing was said in the new one: it is not in the list; the one before is, under how it began
   await panel.getByRole("button", { name: "Conversations" }).click()
   const listed = page.locator("[data-conversation-id]")

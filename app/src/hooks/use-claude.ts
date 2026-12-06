@@ -8,13 +8,34 @@ import { live } from "@/lib/live"
 const KEY = "fitz:conversation"
 /** This window's conversation: an id the page makes, kept for the window's life so that loading the page again opens
  *  the same one. Another window is another conversation. */
-export function windowConversation(): string {
+function windowConversation(): string {
   return sessionStorage.getItem(KEY) ?? chooseConversation(crypto.randomUUID())
 }
 /** Make another conversation this window's: one from the list, or a new id for a new one. */
-export function chooseConversation(convId: string): string {
+function chooseConversation(convId: string): string {
   sessionStorage.setItem(KEY, convId)
   return convId
+}
+
+/** What of the conversation is the window's, not the server's: which one it is, and what is being written to it. Held
+ *  above wherever the conversation is shown, so that it is the same wherever that is; what was said in it is the
+ *  server's, asked for where it is shown (useClaude). */
+export type Chat = {
+  convId: string
+  /** Open this conversation: one from the list, or a new id for a new one. What was being written is let go. */
+  open: (convId: string) => void
+  draft: string
+  setDraft: (draft: string) => void
+}
+
+export function useChat(): Chat {
+  const [convId, setConvId] = useState(windowConversation)
+  const [draft, setDraft] = useState("")
+  const open = (next: string) => {
+    setConvId(chooseConversation(next))
+    setDraft("")
+  }
+  return { convId, open, draft, setDraft }
 }
 
 /** One of the conversations there are. */

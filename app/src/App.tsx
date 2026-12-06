@@ -21,6 +21,7 @@ import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { hello, request } from "@/data/api"
 import { useBookUndo } from "@/hooks/use-book-undo"
+import { useChat } from "@/hooks/use-claude"
 import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
@@ -85,6 +86,8 @@ export function App() {
   const placeNow = useCallback((): Place | null => place.current && { ...place.current, onScreen: onScreen(body.current) }, [])
   // the conversation with Claude, beside the book: open or not is the window's own, kept through a reload
   const [claudeOpen, setClaudeOpen] = useState(() => sessionStorage.getItem(CLAUDE_OPEN) === "1")
+  // which conversation, and what is being written to it: kept here, so that the panel closed and opened again has them
+  const chat = useChat()
   const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
   useEffect(() => sessionStorage.setItem(CLAUDE_OPEN, claudeOpen ? "1" : "0"), [claudeOpen])
   // how wide it was dragged, in pixels: closed and opened again, it is as wide
@@ -215,7 +218,7 @@ export function App() {
               <ResizableHandle className="app-no-drag" />
               <ResizablePanel id="claude" panelRef={claude} defaultSize={`${claudeWidth}px`} minSize="320px" maxSize="50%" groupResizeBehavior="preserve-pixel-size">
                 <Boundary name="claude" what="Claude's panel could not be shown">
-                  <ClaudePanel changes={changes} place={placeNow} />
+                  <ClaudePanel chat={chat} changes={changes} place={placeNow} />
                 </Boundary>
               </ResizablePanel>
             </>
