@@ -1,7 +1,7 @@
 // The real app: Electron started as a person starts it, with a profile of its own, on the development copy.
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
 import { _electron as electron, expect, test, type ElectronApplication } from "@playwright/test"
@@ -196,7 +196,7 @@ test("what the shell, the server and the page say is kept in the log beside the 
   expect(text, "the token is never written").not.toMatch(/token=(?!\[hidden\])/)
 })
 
-test("the menu bar is Electron's own menus, editing keys and all, with Restore under File and Show Logs under Help", async () => {
+test("the menu bar is Electron's own menus, editing keys and all, with Restore under File, Appearance under View and Show Logs under Help", async () => {
   const launched = await launch()
   running = launched
   await launched.app.firstWindow()
@@ -204,8 +204,10 @@ test("the menu bar is Electron's own menus, editing keys and all, with Restore u
   const menus = await launched.app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()?.items.map((menu) => ({ name: menu.role?.toLowerCase() ?? menu.label, items: menu.submenu?.items.map((item) => item.role?.toLowerCase() ?? item.label) ?? [] })),
   )
-  expect(menus?.map((m) => m.name)).toEqual(["appmenu", "File", "editmenu", "viewmenu", "windowmenu", "help"])
+  expect(menus?.map((m) => m.name)).toEqual(["appmenu", "File", "editmenu", "View", "windowmenu", "help"])
   expect(menus?.find((m) => m.name === "File")?.items).toEqual(["Restore from a Backup…", "", "close"])
+  // View is its role's items, in its order, with Appearance before full screen
+  expect(menus?.find((m) => m.name === "View")?.items).toEqual(["reload", "forcereload", "toggledevtools", "", "resetzoom", "zoomin", "zoomout", "", "Appearance", "", "togglefullscreen"])
   expect(menus?.find((m) => m.name === "editmenu")?.items).toEqual(expect.arrayContaining(["undo", "redo", "cut", "copy", "paste", "selectall"]))
   expect(menus?.find((m) => m.name === "appmenu")?.items).toEqual(expect.arrayContaining(["quit"]))
   expect(menus?.find((m) => m.name === "help")?.items).toEqual(["Show Logs"])
@@ -339,4 +341,37 @@ test("what was saved and what was being typed are both there when the app is ope
   } finally {
     sql.close()
   }
+})
+
+test("the window opens where it was left, as large, in the theme chosen from View ▸ Appearance", async () => {
+  const first = await launch()
+  running = first
+  const page = await first.app.firstWindow()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  // Playwright draws the page light whatever the app says: here the page hears what Electron tells it, as it does unwatched
+  await page.emulateMedia({ colorScheme: null })
+  const scheme = (on: typeof page) => on.evaluate(() => getComputedStyle(document.documentElement).colorScheme)
+  const placed = { x: 60, y: 80, width: 1000, height: 640 }
+  await first.app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]!.setBounds(to), placed)
+  // the theme chosen as a person chooses it: the menu's item
+  await first.app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!
+    view.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.find((item) => item.label === "Dark")!.click()
+  })
+  await expect.poll(() => scheme(page)).toBe("dark")
+  const kept = join(dirname(first.book.path), "window.json")
+  await expect.poll(() => existsSync(kept) && JSON.parse(readFileSync(kept, "utf8")).bounds).toEqual(placed)
+  await first.app.close()
+
+  const second = await launch({ profile: first.profile, book: first.book })
+  running = second
+  const reopened = await second.app.firstWindow()
+  await expect(reopened.locator("[data-chapter-id]").first()).toBeVisible()
+  await reopened.emulateMedia({ colorScheme: null })
+  expect(await second.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds())).toEqual(placed)
+  expect(await second.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("dark")
+  await expect.poll(() => scheme(reopened)).toBe("dark")
+  const checked = await second.app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.filter((item) => item.checked).map((item) => item.label))
+  expect(checked).toEqual(["Dark"])
 })

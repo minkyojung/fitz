@@ -8,13 +8,14 @@ import { enableCompileCache } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
-import { BrowserWindow, Menu, app, dialog, nativeTheme, session, shell } from "electron"
+import { BrowserWindow, Menu, app, dialog, nativeTheme, screen, session, shell } from "electron"
 
 import { crashCounter } from "./crashes.ts"
 import { openLog, type Level } from "./log.ts"
 import { appMenu } from "./menu.ts"
 import { recover } from "./recover.ts"
 import { createServerProcess, type RunningServer } from "./server-process.ts"
+import { openWindowState, placeWindow, type Theme } from "./window-state.ts"
 
 // compiled code is kept between launches, so the next one starts faster
 enableCompileCache()
@@ -45,6 +46,24 @@ function say(level: Level, text: string): void {
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+// the window as it was left, and the theme chosen: the shell's, beside the book's other folders as the page's settings are
+const windowState = openWindowState(process.env.FITZ_WINDOW_STATE ?? join(dirname(dbPath), "window.json"), (words) => say("warn", words))
+/** Keep some of the window's state: a write that fails is said, and the app goes on. */
+function keepWindow(some: Parameters<typeof windowState.save>[0]): void {
+  try {
+    windowState.save(some)
+  } catch (e) {
+    say("warn", `the window's state was not kept: ${messageOf(e)}`)
+  }
+}
+/** The window as on a first launch, and the least it is made: below 768 px the sidebar slides over instead, and the
+ *  book and Claude's panel (at most half) share the window — at 720 the book keeps 360 px; below 480 px high, the header
+ *  leaves the text no room. */
+const FIRST_SIZE = { width: 1280, height: 800 }
+const LEAST = { width: 720, height: 480 }
+/** How long the window is still after it is moved or resized before where it is is kept. */
+const STILL_MS = 500
 
 /** Say why the app cannot go on, and end it. */
 function fatal(title: string, words: string[]): void {
@@ -150,13 +169,13 @@ async function restoreFromBackup(): Promise<void> {
 
 function createWindow(running: RunningServer): BrowserWindow {
   const origin = new URL(running.url).origin
+  // where it was left, if a screen there is now shows it; else as on a first launch, in the middle
+  const left = windowState.get()
+  const at = placeWindow(left.bounds, screen.getAllDisplays().map((display) => display.workArea), LEAST)
   const window = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    // Below 768 px the sidebar slides over instead, and the book and Claude's panel (at most half) share the window: at
-    // 720 the book keeps 360 px. Below 480 px high, the header leaves the text no room.
-    minWidth: 720,
-    minHeight: 480,
+    ...(at ?? FIRST_SIZE),
+    minWidth: LEAST.width,
+    minHeight: LEAST.height,
     // shown once the page has drawn, over the page's own background: no white flash
     show: false,
     // No title bar of the system's: the page's header is in its place, and only the window's three buttons stay, at the
@@ -168,9 +187,31 @@ function createWindow(running: RunningServer): BrowserWindow {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   })
   window.once("ready-to-show", () => {
+    // maximized shows it too
+    if (left.maximized) window.maximize()
     window.show()
+    if (left.fullScreen) window.setFullScreen(true)
     say("info", `window shown ${Math.round(process.uptime() * 1000)} ms after launch`)
   })
+  // where it is, kept once it is still, and as it closes: its size and place before it was maximized or made full screen
+  let still: NodeJS.Timeout | undefined
+  const keepWhere = () => {
+    clearTimeout(still)
+    if (window.isDestroyed()) return
+    const { x, y, width, height } = window.getNormalBounds()
+    keepWindow({ bounds: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, maximized: window.isMaximized(), fullScreen: window.isFullScreen() })
+  }
+  const later = () => {
+    clearTimeout(still)
+    still = setTimeout(keepWhere, STILL_MS)
+  }
+  window.on("resize", later)
+  window.on("move", later)
+  window.on("maximize", later)
+  window.on("unmaximize", later)
+  window.on("enter-full-screen", later)
+  window.on("leave-full-screen", later)
+  window.on("close", keepWhere)
   // what goes wrong in the page is in the log, with nothing of the log in the page: its warnings and errors, and what
   // nothing caught there (Chromium says those as errors too)
   window.webContents.on("console-message", ({ level, message, sourceId, lineNumber }) => {
@@ -226,7 +267,16 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false))
-    Menu.setApplicationMenu(appMenu({ logFile: log.file, onRestore: () => void restoreFromBackup() }))
+    // the theme chosen, before the window is made: its background, and the page, are drawn in it from the first
+    nativeTheme.themeSource = windowState.get().theme
+    const theme = {
+      now: windowState.get().theme,
+      choose: (chosen: Theme) => {
+        nativeTheme.themeSource = chosen
+        keepWindow({ theme: chosen })
+      },
+    }
+    Menu.setApplicationMenu(appMenu({ logFile: log.file, onRestore: () => void restoreFromBackup(), theme }))
     let running: RunningServer | null
     try {
       running = await starting
