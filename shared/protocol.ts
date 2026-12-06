@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 27
+export const PROTOCOL_VERSION = 28
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -156,15 +156,15 @@ export type ClaudeAuth = z.infer<typeof ClaudeAuth>
 /** The two stages of the work: checking the source against the scan, and translating it. */
 export const STAGES = ["review", "translate"] as const
 export type Stage = (typeof STAGES)[number]
-export const THEMES = ["system", "light", "dark"] as const
-export type Theme = (typeof THEMES)[number]
+/** What the middle of the window shows: the chapter, or in its place the glossary or the conversation with Claude. */
+export const MIDDLES = ["chapter", "glossary", "chat"] as const
+export type Middle = (typeof MIDDLES)[number]
 
 /** What the book's side of the window shows, kept whole: the paragraph belongs to the chapter. */
 export const View = z.strictObject({
   stage: z.enum(STAGES),
   chapterId: z.int(),
-  /** The glossary, in place of the chapter. */
-  glossary: z.boolean(),
+  middle: z.enum(MIDDLES),
   /** The paragraph the translator was at: in review the one chosen, in translation the first on screen. */
   segmentId: z.int().nullable(),
 })
@@ -184,7 +184,6 @@ export const Settings = z.strictObject({
   conversationId: z.string().min(1).max(100).nullable(),
   /** What was being written to Claude and not yet sent, in the conversation it was written in. */
   claudeDraft: z.strictObject({ convId: z.string().min(1).max(100), text: z.string().min(1).max(100_000) }).nullable(),
-  theme: z.enum(THEMES).nullable(),
 })
 export type Settings = z.infer<typeof Settings>
 

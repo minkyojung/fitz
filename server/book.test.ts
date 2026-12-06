@@ -174,7 +174,7 @@ describe("the development copy of the book", () => {
     refused("saveSettings", { claudeWidth: 400.5 }, 400)
     refused("saveSettings", { claudeWidth: "400" }, 400)
     refused("saveSettings", { width: 400 }, 400)
-    refused("saveSettings", { theme: "sepia" }, 400)
+    refused("saveSettings", { theme: "dark" }, 400)
     const revision = writer.revision()
     assert.deepEqual(answer(library, "getSettings", {}), NOTHING_SET)
     assert.deepEqual(answer(library, "saveSettings", { claudeWidth: 400 }), { ...NOTHING_SET, claudeWidth: 400 })

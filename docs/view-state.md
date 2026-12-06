@@ -161,7 +161,7 @@ Settings = {
 | # | 덩어리 | 끝났다는 확인 |
 |---|---|---|
 | 1 | 서버: `Settings` 확장, 키마다 검사, 규약 버전 | **끝남(2026-12-04, `7b7288c`)**: 규약 18 |
-| 2 | 규약 손질: `View.glossary` → `middle`, `theme` 뺌 | `server/settings.test.ts`, 규약 버전 |
+| 2 | 규약 손질: `View.glossary` → `middle`, `theme` 뺌 | `server/settings.test.ts`, 규약 버전. **끝남(2026-12-06)**: 규약 28. 옛 모양의 `view`(`glossary`)는 읽지 못하는 값이라 그것만 기본값이 된다 |
 | 3 | 화면: `Workspace` 분리, `keep`(순서 보장·debounce·`pagehide`). 사이드바·패널 열림·단계·장·가운데(1–3, 7, 8) | e2e 하나: 3장 → Review → 사이드바 닫기 → ⌘R → 그대로 |
 | 4 | 화면: 스크롤 위치·리뷰의 고른 단락·스캔 폭(4–6) | 같은 e2e에 단락 N까지 스크롤을 더함 |
 | 5 | 화면: 대화와 Claude 입력창 글(9–11). 쓰다 만 글의 저장 장치 | 같은 e2e에 더함: 글을 치다 ⌘R → 남음. 보낸 뒤 ⌘R → 비어 있음 |
