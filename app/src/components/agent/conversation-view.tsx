@@ -2,7 +2,7 @@ import type { Conversation } from "@shared/fold.ts"
 import type { Ask } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
-import { blocksOf, type Changes } from "@/components/agent/blocks"
+import { blocksOf, type Block, type Changes } from "@/components/agent/blocks"
 import { Compaction } from "@/components/agent/compaction"
 import { Notice } from "@/components/agent/notice"
 import { partialJson } from "@/components/agent/partial-json"
@@ -14,10 +14,11 @@ import { TurnEnd } from "@/components/agent/turn-end"
 import { UserMessage } from "@/components/agent/user-message"
 import { WriteApproval, type Decision } from "@/components/agent/write-approval"
 import { Message, MessageContent } from "@/components/ui/message"
+import { MessageScrollerItem } from "@/components/ui/message-scroller"
 import { Trace } from "@/components/ui/trace"
 
-/** What was said in a conversation with Claude, what Claude is doing now, and the writes it waits to be let make.
- *  `changes`: Claude's writes as the book has them now — what Undo takes back, and which are struck out. */
+/** What was said in a conversation with Claude, what Claude is doing now, and the writes it waits to be let make: the
+ *  rows of a conversation log (conversation-log.tsx), inside which it is drawn. `changes`: Claude's writes as the book has them now — what Undo takes back, and which are struck out. */
 export function ConversationView({
   conversation,
   working,
@@ -35,7 +36,7 @@ export function ConversationView({
   onUndo?: (toolUseIds: string[]) => void
 }) {
   const undone = changes?.undone ?? new Set<string>()
-  return blocksOf({ items: conversation.items, live: conversation.live, working, compacting: conversation.compacting, retry: conversation.retry, asks, changes }).map((block) =>
+  const draw = (block: Block) =>
     block.type === "user" ? (
       <UserMessage key={block.key} text={block.text} onUndo={onUndo && block.undo.length ? () => onUndo(block.undo) : undefined} />
     ) : block.type === "compact" ? (
@@ -65,6 +66,12 @@ export function ConversationView({
           {block.end && <TurnEnd end={block.end} />}
         </MessageContent>
       </Message>
-    ),
-  )
+    )
+  // each its own row of shadcn's message scroller: what the translator says is where a turn begins, brought up as it is
+  // sent (scrollAnchor), as shadcn's chat has it
+  return blocksOf({ items: conversation.items, live: conversation.live, working, compacting: conversation.compacting, retry: conversation.retry, asks, changes }).map((block) => (
+    <MessageScrollerItem key={block.key} messageId={block.key} scrollAnchor={block.type === "user"}>
+      {draw(block)}
+    </MessageScrollerItem>
+  ))
 }

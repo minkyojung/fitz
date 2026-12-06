@@ -15,6 +15,7 @@ import { PromptInput } from "@/components/agent/prompt-input"
 import { UsageCard, UsageDetails } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import type { End } from "@/components/agent/blocks"
+import { ConversationLog } from "@/components/agent/conversation-log"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { Reasoning } from "@/components/agent/reasoning"
 import { partialJson } from "@/components/agent/partial-json"
@@ -247,7 +248,9 @@ function Pieces() {
         <p className="text-xs text-muted-foreground">While the limit allows (as on 2026-12-05: weekly, 27% used), nothing is said.</p>
       </Panel>
       <Panel title="UsageLimit: where it goes in the panel">
-        <ConversationView conversation={{ items: [{ type: "user", uuid: "u1", text: "¶6도 옮겨 줘." }], live: null, compacting: false, retry: null }} working={false} />
+        <ConversationLog className="-mx-3 -mt-3">
+          <ConversationView conversation={{ items: [{ type: "user", uuid: "u1", text: "¶6도 옮겨 줘." }], live: null, compacting: false, retry: null }} working={false} />
+        </ConversationLog>
         <div className="-mx-3 -mb-3 flex flex-col gap-2 border-t p-3">
           <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />
           <Textarea rows={2} placeholder="Message Claude" className="resize-none" />
@@ -256,10 +259,20 @@ function Pieces() {
       <Panel title="Retrying">
         <Retrying retry={{ attempt: 2, max: 10, delayMs: 4000, error: "overloaded" }} />
         <Retrying retry={{ attempt: 1, max: 10, delayMs: 500, error: "unknown" }} />
-        <ConversationView
-          conversation={{ items: [{ type: "user", uuid: "u2", text: "¶5를 옮겨 줘." }, { type: "tool", id: "t1", name: "mcp__fitz__read", input: { ids: [5] }, status: "done", result: {} }], live: null, compacting: false, retry: { attempt: 3, max: 10, delayMs: 8000, error: "overloaded" } }}
-          working
-        />
+        <ConversationLog className="-mx-3 -mb-3">
+          <ConversationView
+            conversation={{ items: [{ type: "user", uuid: "u2", text: "¶5를 옮겨 줘." }, { type: "tool", id: "t1", name: "mcp__fitz__read", input: { ids: [5] }, status: "done", result: {} }], live: null, compacting: false, retry: { attempt: 3, max: 10, delayMs: 8000, error: "overloaded" } }}
+            working
+          />
+        </ConversationLog>
+      </Panel>
+      <Panel title="ConversationLog: a long conversation, as the panel scrolls it">
+        <div className="-mx-3 -mt-3 h-96 border-b">
+          <ConversationLog className="h-full">
+            <ConversationView conversation={LONG.end} working={false} />
+          </ConversationLog>
+        </div>
+        <p className="text-xs text-muted-foreground">Opens at the end. Scroll up: the button takes you back down.</p>
       </Panel>
       <Panel title="Compaction">
         <Compaction item={null} />
@@ -304,7 +317,9 @@ function Pieces() {
         <p className="text-xs text-muted-foreground">Only Claude Code's own settings lost (global_config): nothing is shown.</p>
       </Panel>
       <Panel title="WritesLost: where it goes in the panel">
-        <ConversationView conversation={{ items: [{ type: "user", uuid: "u3", text: "¶6도 옮겨 줘." }, { type: "text", text: "¶6을 옮겼습니다." }], live: null, compacting: false, retry: null }} working={false} />
+        <ConversationLog className="-mx-3 -mt-3">
+          <ConversationView conversation={{ items: [{ type: "user", uuid: "u3", text: "¶6도 옮겨 줘." }, { type: "text", text: "¶6을 옮겼습니다." }], live: null, compacting: false, retry: null }} working={false} />
+        </ConversationLog>
         <div className="-mx-3 -mb-3 flex flex-col gap-2 border-t p-3">
           <WritesLost lost={{ code: "ENOSPC", what: ["transcript"] }} />
           <Textarea rows={2} placeholder="Message Claude" className="resize-none" />
@@ -337,6 +352,9 @@ function Pieces() {
 const writes = (recorded: Recorded) => recorded.end.items.flatMap((item) => (item.type === "tool" && WRITE_TOOLS.includes(item.name) && item.status === "done" ? [item.id] : []))
 const NONE = new Set<string>()
 
+/** The longest recorded conversation, for the log's scrolling. */
+const LONG = recordings.reduce((a, b) => (b.end.items.length > a.end.items.length ? b : a))
+
 /** The recorded conversations: where each ended — its writes standing, and taken back — and the moments on the way.
  *  (A recording has no verdict: the server gives it, not Claude Code.) */
 function Recordings() {
@@ -347,21 +365,29 @@ function Recordings() {
           <h3 className="font-medium">{recorded.name}</h3>
           <div className="flex gap-6 overflow-x-auto pb-2">
             <Panel title="Ended">
-              <ConversationView conversation={recorded.end} working={false} changes={{ standing: new Set(writes(recorded)), undone: NONE }} onUndo={() => {}} />
+              <ConversationLog className="-m-3">
+                <ConversationView conversation={recorded.end} working={false} changes={{ standing: new Set(writes(recorded)), undone: NONE }} onUndo={() => {}} />
+              </ConversationLog>
             </Panel>
             {recorded.readBack && (
               <Panel title="Opened again, from Claude Code's file">
-                <ConversationView conversation={recorded.readBack} working={false} />
+                <ConversationLog className="-m-3">
+                  <ConversationView conversation={recorded.readBack} working={false} />
+                </ConversationLog>
               </Panel>
             )}
             {writes(recorded).length > 0 && (
               <Panel title="Ended, its writes taken back">
-                <ConversationView conversation={recorded.end} working={false} changes={{ standing: NONE, undone: new Set(writes(recorded)) }} onUndo={() => {}} />
+                <ConversationLog className="-m-3">
+                  <ConversationView conversation={recorded.end} working={false} changes={{ standing: NONE, undone: new Set(writes(recorded)) }} onUndo={() => {}} />
+                </ConversationLog>
               </Panel>
             )}
             {recorded.moments.map((moment) => (
               <Panel key={moment.label} title={moment.label}>
-                <ConversationView conversation={moment.state} working asks={moment.asks} />
+                <ConversationLog className="-m-3">
+                  <ConversationView conversation={moment.state} working asks={moment.asks} />
+                </ConversationLog>
               </Panel>
             ))}
           </div>

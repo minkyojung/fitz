@@ -56,6 +56,27 @@ test("a question is asked and answered: what was said, the tools Claude used, an
   await expect(panel.locator("[data-item=thinking]")).toHaveText(["Thought2.9s", "Thought3.6s"])
 })
 
+test("the conversation scrolls as shadcn's chat does: scrolled up to read, a button takes it back to the end", async ({ page, door }) => {
+  await page.setViewportSize({ width: 1280, height: 600 })
+  const { panel, composer } = await openPanel(page, door)
+  await composer.fill("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
+  await composer.press("Enter")
+  await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+  await composer.fill("그 단락에서 까다로운 표현 하나만.")
+  await composer.press("Enter")
+  await expect(panel.locator("[data-item=user]")).toHaveCount(2)
+  await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+  const log = panel.getByRole("region", { name: "Messages" })
+  const toEnd = panel.getByRole("button", { name: "Scroll to end" })
+  const atEnd = () => log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 8)
+  await expect(toEnd).toHaveAttribute("data-active", "false")
+  await log.evaluate((el) => el.scrollTo({ top: 0 }))
+  await expect(toEnd).toHaveAttribute("data-active", "true")
+  await toEnd.click()
+  await expect.poll(atEnd).toBe(true)
+  await expect(toEnd).toHaveAttribute("data-active", "false")
+})
+
 test("Shift+Enter makes a new line, an empty message is not sent, and Enter while Korean is being composed does not send", async ({ page, door }) => {
   const { panel, composer, items } = await openPanel(page, door)
   await composer.press("Enter")

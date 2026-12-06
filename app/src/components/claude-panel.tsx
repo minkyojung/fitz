@@ -7,6 +7,7 @@ import { emptyConversation } from "@shared/fold.ts"
 import { EFFORTS, WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
+import { ConversationLog } from "@/components/agent/conversation-log"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { ModelEffort } from "@/components/agent/model-effort"
 import { PromptInput } from "@/components/agent/prompt-input"
@@ -14,6 +15,7 @@ import { UsageCard } from "@/components/agent/usage-card"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import { WritesLost } from "@/components/agent/writes-lost"
 import { Button } from "@/components/ui/button"
+import { MessageScrollerItem } from "@/components/ui/message-scroller"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { request } from "@/data/api"
 import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
@@ -128,7 +130,6 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
   const [draft, setDraft] = useState("")
   // what the plan's limit is said from: when it resets is said again as time passes
   const now = useNow()
-  const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
 
   // Claude's writes in this conversation, and which of their changes still stand in the book
@@ -148,12 +149,6 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
     }
   }
 
-  // what is newest stays in view — a verdict too, which comes to the last item once it is there
-  const newest = items.at(-1)
-  const liveText = conversation?.live?.text
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" })
-  }, [newest, liveText, asks.length])
   // opened: the place to write takes the keys
   useEffect(() => {
     input.current?.focus()
@@ -168,8 +163,12 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
 
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
-        {items.length === 0 && !working && <p className="text-muted-foreground">Ask about a paragraph, a phrase, or the book.</p>}
+      <ConversationLog className="min-h-0 flex-1">
+        {items.length === 0 && !working && (
+          <MessageScrollerItem>
+            <p className="text-muted-foreground">Ask about a paragraph, a phrase, or the book.</p>
+          </MessageScrollerItem>
+        )}
         <ConversationView
           conversation={conversation ?? emptyConversation}
           working={working}
@@ -178,9 +177,12 @@ function Thread({ convId, changes, place }: { convId: string; changes: number; p
           onAnswer={answer}
           onUndo={(toolUseIds) => void undo(toolUseIds)}
         />
-        {error && <div role="alert" className="text-xs text-destructive">{error}</div>}
-        <div ref={end} />
-      </div>
+        {error && (
+          <MessageScrollerItem>
+            <div role="alert" className="text-xs text-destructive">{error}</div>
+          </MessageScrollerItem>
+        )}
+      </ConversationLog>
       {signedOut && (
         <div data-sign-in role="status" className="flex shrink-0 items-center gap-3 border-t bg-muted/50 px-3 py-2.5 text-xs">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">

@@ -159,6 +159,6 @@ shadcn 쪽 AI Elements 목록(21종): Chain of Thought, Chat, Checkpoint, Confir
 | 5 | 모델 이름 | **Model Selector**는 모델·노력 두 메뉴 (읽기 전용 모양은 없다) | 지금은 보여주기만: 입력창 아래 작은 글씨. 바꾸기가 생기면 공식 그대로 `InputGroup` 안 `DropdownMenu` 두 개 — `docs/assistant.md` §11의 "모델과 노력 수준 바꾸기"와 정확히 같은 모양 | — |
 | 6 | 생각 토큰 수 | **Reasoning**은 토큰이 아니라 **시간**: "Thought" + `TraceDescription` "{seconds}s". 시간은 서버가 재서 보내라고 한다 | `TraceDescription` 하나 | 토큰(`thinking_tokens`)은 쓰는 중에만 온다. 정석을 따르면 시간: 생각 블록의 시작·끝(`content_block_start`/`stop`)을 서버가 재야 한다. 둘 다 파일에 남지 않아 다시 연 대화에는 없다 |
 | 7 | 답 거부, 안내, 저장 실패 | 공식 패턴 없음 | 거부·저장 실패: `Bubble variant="destructive"`. 안내: `Marker` | — |
-| 8 | (덤) 스크롤 | **Chat**은 `MessageScroller`를 쓴다 (`autoScroll`, 사람 말에 `scrollAnchor`, `MessageScrollerButton`) | 위 Chat 구성 그대로 | 지금 패널은 새 항목마다 무조건 맨 아래로 내린다(`claude-panel.tsx`의 `scrollIntoView`): 위로 올려 읽는 중에도 끌려 내려간다. 새 의존성이 들어오므로 따로 정한다 |
+| 8 | ✅ **끝남(2026-12-06)**. 스크롤 | **Chat**은 `MessageScroller`를 쓴다 (`autoScroll`, 사람 말에 `scrollAnchor`, `MessageScrollerButton`) | 위 Chat 구성 그대로: `components/agent/conversation-log.tsx`(Provider `autoScroll` → Root → Viewport → Content, 밖에 Button), `ConversationView`의 블록 하나가 `MessageScrollerItem` 하나, 사람 말이 `scrollAnchor`. 열면 끝에서, 끝에 있을 때만 따라 내려가고, 위로 올리면 "Scroll to end" 단추. 손으로 짠 `scrollIntoView`는 지웠다. 새 의존성 `@shadcn/react` 0.3.1(의존성 없음, 56 KB), `shadcn add`가 쓴 그대로 | — |
 
 덤으로: **Checkpoint**(턴 뒤 separator에 Restore 단추)는 우리 "Undo changes"와 같은 일을 다른 자리에서 한다. 우리는 shadcn Message 예시대로 사람 말의 꼬리에 두었다. 바꿀 이유는 없다.
