@@ -30,7 +30,8 @@ export function PromptInput({
   inputRef?: Ref<HTMLTextAreaElement>
 }) {
   return (
-    <InputGroup data-disabled={disabled || undefined}>
+    // no ring as it is written in: the place to write is plainly where the keys go
+    <InputGroup data-disabled={disabled || undefined} className="has-[[data-slot=input-group-control]:focus-visible]:border-transparent has-[[data-slot=input-group-control]:focus-visible]:ring-0">
       <InputGroupTextarea
         ref={inputRef}
         disabled={disabled}
