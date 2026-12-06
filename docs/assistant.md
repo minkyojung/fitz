@@ -35,7 +35,7 @@ fitz의 조수는 Claude Code이고, 서버가 Claude Agent SDK로 띄운다. �
 | `server/live.ts` | WebSocket. 대화의 스냅샷과 변경분, 책의 변경 알림 |
 | `shared/fold.ts` | SDK의 메시지를 대화 상태로 접는 순수 함수. 서버와 화면이 같은 함수를 쓴다 |
 | `shared/live-protocol.ts` | WebSocket 메시지의 닫힌 목록(zod) |
-| `app/src/components/claude-*.tsx` | Claude 패널: 대화, 입력창, 허락 카드 |
+| `app/src/components/chat-view.tsx`, `agent/` | 대화 화면: 대화, 입력창, 허락 카드. 자리를 모른다. 책 옆(`App`의 `<aside>`)에 놓인다 |
 
 - 책의 조회와 저장은 HTTP 그대로다. WebSocket은 대화와 알림만 싣는다.
 - 화면은 스냅샷을 받은 뒤 같은 `fold`로 변경분을 접는다. 대화 도중에 연 창도 서버와 같은 상태에 닿는다.

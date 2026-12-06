@@ -10,7 +10,7 @@ import type { Book, Page, Settings } from "@shared/protocol.ts"
 import { AppSidebar, type Stage } from "@/components/app-sidebar"
 import { Boundary } from "@/components/boundary"
 import { ChapterView, type ChapterPlace } from "@/components/chapter-view"
-import { ClaudePanel } from "@/components/claude-panel"
+import { ChatView } from "@/components/chat-view"
 import { GlossaryView } from "@/components/glossary-view"
 import { LoadError } from "@/components/load-error"
 import { ReviewView } from "@/components/review-view"
@@ -218,7 +218,10 @@ export function App() {
               <ResizableHandle className="app-no-drag" />
               <ResizablePanel id="claude" panelRef={claude} defaultSize={`${claudeWidth}px`} minSize="320px" maxSize="50%" groupResizeBehavior="preserve-pixel-size">
                 <Boundary name="claude" what="Claude's panel could not be shown">
-                  <ClaudePanel chat={chat} changes={changes} place={placeNow} />
+                  {/* beside the book, a part of the window that goes with what it shows */}
+                  <aside className="h-full">
+                    <ChatView chat={chat} changes={changes} place={placeNow} />
+                  </aside>
                 </Boundary>
               </ResizablePanel>
             </>

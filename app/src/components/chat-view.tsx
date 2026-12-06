@@ -72,18 +72,22 @@ function ConversationList({ current, onPick }: { current: string; onPick: (convI
   )
 }
 
-/** Claude, beside the book: this window's conversation, a way to begin another, and the ones from before. */
-export function ClaudePanel({ chat, changes, place }: {
-  /** Which conversation, and what is being written to it: the window's, kept above the panel. */
+/** The conversation with Claude, wherever it is put: this window's conversation, a way to begin another, and the ones
+ *  from before. It fills what it is put in; where that is — beside the book, or in its place — is for what puts it there
+ *  to say. */
+export function ChatView({ chat, changes, place, actions }: {
+  /** Which conversation, and what is being written to it: the window's, kept above wherever it is shown. */
   chat: Chat
   /** Counts the book's changes: a new number asks again which of Claude's writes stand. */
   changes: number
   /** Where in the book the translator is now, said to Claude with what they send; null when nowhere. */
   place: () => Place | null
+  /** What is done with it where it is put, at its head after what is done with conversations. */
+  actions?: ReactNode
 }) {
   const { convId, open } = chat
   return (
-    <aside data-claude className="flex h-full flex-col text-sm">
+    <section data-claude aria-label="Claude" className="flex h-full flex-col text-sm">
       <Thread
         key={convId}
         convId={convId}
@@ -97,10 +101,11 @@ export function ClaudePanel({ chat, changes, place }: {
             <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="New conversation" title="New conversation" onClick={() => open(crypto.randomUUID())}>
               <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
             </Button>
+            {actions}
           </>
         }
       />
-    </aside>
+    </section>
   )
 }
 
