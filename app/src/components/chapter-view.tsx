@@ -5,7 +5,7 @@ import { toast } from "sonner"
 
 import { PLACE_WORDS, type Place } from "@shared/live-protocol.ts"
 import { notesOf } from "@shared/note-marks.ts"
-import type { Chapter, GlossaryTerm, Segment } from "@shared/protocol.ts"
+import type { Chapter, GlossaryTerm, Note, Segment } from "@shared/protocol.ts"
 
 import { LoadError } from "@/components/load-error"
 import { NoteActions } from "@/components/note-actions"
@@ -18,13 +18,25 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { request } from "@/data/api"
 import { useLoad } from "@/hooks/use-load"
 import { useSegmentEdits } from "@/hooks/use-segment-edits"
+import type { Cache } from "@/lib/chapter-cache"
 
 /** Where the translator is in a chapter, as this view knows it: the paragraphs on screen are measured when asked. */
 export type ChapterPlace = Omit<Place, "onScreen">
 
 /** A chapter's paragraphs: the source on the left, its translation on the right, which a click opens for editing. */
-export function ChapterView({ chapter, glossary, changes, goTo, openAt, onChanged, onPlace }: {
+/** What a chapter's view shows: its paragraphs and their notes, asked for together — one change, and both are as the
+ *  book is. */
+export type ChapterData = { segments: Segment[]; notes: Note[] }
+export const loadChapter = async (chapterId: number): Promise<ChapterData> => {
+  const [segments, notes] = await Promise.all([request("listSegments", { chapterId }), request("listNotes", { chapterId })])
+  return { segments, notes }
+}
+
+export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, onChanged, onPlace }: {
   chapter: Chapter
+  /** What chapters show, kept (lib/chapter-cache.ts): this one begins with it when it was asked for before it was gone
+   *  to, and asks through it otherwise. */
+  data: Cache<ChapterData>
   /** The book's terms, marked in the source. */
   glossary: GlossaryTerm[]
   /** Counts the book's changes: a new number loads the paragraphs again. */
@@ -39,11 +51,7 @@ export function ChapterView({ chapter, glossary, changes, goTo, openAt, onChange
    *  choose words in it — which stays so as the keys go elsewhere; and nowhere, once the chapter is gone. */
   onPlace?: (place: ChapterPlace | null) => void
 }) {
-  // the paragraphs and their notes, asked for together: one change, and both are as the book is
-  const loaded = useLoad(chapter.id, async (signal) => {
-    const [segments, notes] = await Promise.all([request("listSegments", { chapterId: chapter.id }, signal), request("listNotes", { chapterId: chapter.id }, signal)])
-    return { segments, notes }
-  }, changes)
+  const loaded = useLoad(chapter.id, () => data.get(chapter.id, changes), changes, data.peek(chapter.id, changes))
   const segments: Segment[] = loaded.status === "ready" ? loaded.data.segments : []
   useEffect(() => {
     onPlace?.({ chapterId: chapter.id, at: null })

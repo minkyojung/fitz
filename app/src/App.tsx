@@ -1,6 +1,6 @@
 import { ArrowExpand01Icon, ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useEffectEvent, useRef, useState, useTransition, type ReactNode } from "react"
 import { cn } from "cn"
 import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
@@ -11,7 +11,7 @@ import type { Book, Middle, Page, Result, Settings, Stage, View } from "@shared/
 import { ConversationStatus, ConversationTitle } from "@/components/agent/conversation-header"
 import { AppSidebar } from "@/components/app-sidebar"
 import { Boundary } from "@/components/boundary"
-import { ChapterView, type ChapterPlace } from "@/components/chapter-view"
+import { ChapterView, loadChapter, type ChapterPlace } from "@/components/chapter-view"
 import { ChatView } from "@/components/chat-view"
 import { GlossaryView } from "@/components/glossary-view"
 import { LoadError } from "@/components/load-error"
@@ -30,6 +30,7 @@ import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
 import type { ConversationStatus as Status } from "@/lib/conversation-status"
+import { cacheOf } from "@/lib/chapter-cache"
 import { canBack, canForward, historyOf, leave, replace, step, visit, type History } from "@/lib/nav-history"
 import { atTop, onScreen } from "@/lib/on-screen"
 import { settingsSaver } from "@/lib/settings-saver"
@@ -204,20 +205,38 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   // where in this place the translator is now: in translation, the paragraph at the top as it is (not as it was when
   // the scroll last stood still); in review, the one chosen
   const hereNow = () => (translating ? atTop(body.current) : null) ?? atHere
+  // what chapters show, kept: a chapter gone to is asked for first, and the window changes once it is there
+  const [chapterData] = useState(() => cacheOf(loadChapter))
+  const [, startTransition] = useTransition()
+  const arriving = useRef(0)
+  /** Change the window to show `to`, once what it shows is there: a chapter in translation not yet had is asked for
+   *  first, the window as it is meanwhile (React's transition: nothing between the two, no placeholder), then changed
+   *  at once; anything else at once. Asked to go elsewhere meanwhile, only the last goes. */
+  const arrive = (to: { stage: Stage; chapterId: number; middle: Middle }, apply: () => void) => {
+    const ticket = ++arriving.current
+    if (to.middle !== "chapter" || to.stage !== "translate" || chapterData.peek(to.chapterId, changes) !== undefined) return apply()
+    startTransition(async () => {
+      // one that cannot be had is shown as it fails, in its place
+      await chapterData.get(to.chapterId, changes).catch(() => undefined)
+      if (ticket === arriving.current) startTransition(apply)
+    })
+  }
   const go = (next: { stage?: Stage; chapterId?: number; middle: Middle; goTo?: { segmentId: number } }) => {
-    if (view) {
-      const here = hereNow()
-      const chapterId = next.chapterId ?? view.chapterId
-      const to: View = { stage: next.stage ?? view.stage, chapterId, middle: next.middle, segmentId: next.goTo?.segmentId ?? (chapterId === view.chapterId ? here : null) }
-      setHistory((was) => was && visit(leave(was, here), to))
+    const here = hereNow()
+    const chapterId = next.chapterId ?? view?.chapterId
+    const to = view && chapterId !== undefined ? { stage: next.stage ?? view.stage, chapterId, middle: next.middle, segmentId: next.goTo?.segmentId ?? (chapterId === view.chapterId ? here : null) } : null
+    const apply = () => {
+      if (to) setHistory((was) => was && visit(leave(was, here), to))
+      if (next.stage) setStage(next.stage)
+      if (next.chapterId !== undefined) {
+        setPickedId(next.chapterId)
+        setArrivalPage(null)
+      }
+      setMiddle(next.middle)
+      if (next.middle === "chapter") setGoTo(next.goTo ?? null)
     }
-    if (next.stage) setStage(next.stage)
-    if (next.chapterId !== undefined) {
-      setPickedId(next.chapterId)
-      setArrivalPage(null)
-    }
-    setMiddle(next.middle)
-    if (next.middle === "chapter") setGoTo(next.goTo ?? null)
+    if (to) arrive(to, apply)
+    else apply()
   }
   /** Back to the place before, or forward to the one after, as a browser goes: where in it the translator was when
    *  they left it is where it opens (the chapter opens at `at`). */
@@ -226,13 +245,15 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
     const moved = step(leave(history, hereNow()), by)
     if (!moved) return
     const { view: to } = moved
-    setHistory(moved.history)
-    setStage(to.stage)
-    setPickedId(to.chapterId)
-    setArrivalPage(null)
-    setMiddle(to.middle)
-    setGoTo(null)
-    if (to.segmentId !== null) setAt({ chapterId: to.chapterId, segmentId: to.segmentId })
+    arrive(to, () => {
+      setHistory(moved.history)
+      setStage(to.stage)
+      setPickedId(to.chapterId)
+      setArrivalPage(null)
+      setMiddle(to.middle)
+      setGoTo(null)
+      if (to.segmentId !== null) setAt({ chapterId: to.chapterId, segmentId: to.segmentId })
+    })
   }
   // ⌘[ and ⌘], as a browser and Finder have them: by where the keys are, whatever the layout, and while Korean is
   // being typed; from anywhere, an editor included, as ⌘L
@@ -368,7 +389,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                       />
                     ) : chapter ? (
                       <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                        <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} openAt={atHere} onChanged={bookChanged} onPlace={onPlace} />
+                        <ChapterView key={chapter.id} chapter={chapter} data={chapterData} glossary={glossary} changes={changes} goTo={goTo} openAt={atHere} onChanged={bookChanged} onPlace={onPlace} />
                       </div>
                     ) : (
                       <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>

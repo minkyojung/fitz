@@ -322,6 +322,8 @@ test("a term's form opened from its mark in a chapter opens again there after a 
   const { id } = sql.prepare("SELECT chapter_id id FROM segment GROUP BY chapter_id ORDER BY count(*) DESC LIMIT 1").get()!
   await page.goto(door)
   await page.locator(`[data-chapter-id="${id}"] button`).click()
+  // the chapter left shows until the one gone to is there: its marks once it is
+  await expect(page.locator(`[data-chapter-id="${id}"] button`)).toHaveAttribute("aria-current", "true")
   const mark = page.locator("[data-body] mark[data-term-trigger]").first()
   const term = (await mark.getAttribute("data-term-trigger"))!
   const was = rowOf(sql, term)

@@ -115,5 +115,7 @@ test("review opens on the paragraph chosen, the scan on its page and as wide as 
 
   // the same chapter in translation opens at the paragraph that was chosen
   await page.locator("[data-stage=translate] button").click()
+  // review shows until the chapter in translation is there
+  await expect(page.locator("[data-stage=translate] button")).toHaveAttribute("aria-current", "true")
   await expect.poll(() => fromTop(page, chosen)).toBe(0)
 })
