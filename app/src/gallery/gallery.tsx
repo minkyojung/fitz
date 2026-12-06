@@ -626,7 +626,7 @@ function SidebarAlign() {
           <SidebarProvider className="h-full min-h-0">
             {/* the inset sidebar's own frame (its container's --sidebar-pad), which the static one has not */}
             <div className="h-full p-(--sidebar-pad)">
-              <AppSidebar collapsible="none" book={SIDEBAR_BOOK} stage="translate" onStage={() => {}} chapters={SIDEBAR_CHAPTERS} selectedId={2} onPick={() => {}} middle="chapter" glossary={{ undecided: 3, onOpen: () => {} }} onChat={() => {}} />
+              <AppSidebar collapsible="none" book={SIDEBAR_BOOK} stage="translate" onStage={() => {}} chapters={SIDEBAR_CHAPTERS} selectedId={2} onPick={() => {}} middle="chapter" glossary={{ undecided: 3, onOpen: () => {} }} onChat={() => {}} onSettings={() => {}} />
             </div>
           </SidebarProvider>
         </div>

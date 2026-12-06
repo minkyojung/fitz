@@ -17,6 +17,7 @@ import { GlossaryView } from "@/components/glossary-view"
 import { LoadError } from "@/components/load-error"
 import { PanelButton, WatchConversation } from "@/components/panel-button"
 import { ReviewView } from "@/components/review-view"
+import { SettingsDialog } from "@/components/settings-dialog"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
@@ -270,6 +271,18 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
+  // the settings: ⌘, as a Mac app has it, from anywhere, an editor included; by where the key is, as ⌘[
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.code !== "Comma") return
+      event.preventDefault()
+      setSettingsOpen(true)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
+
   // the page is going (a reload, the window closed): where the chapter is scrolled to, and what is being written to
   // Claude, are kept now, not once they are still; and what waits to be kept is sent
   const onLeave = useEffectEvent(() => {
@@ -305,8 +318,10 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
             middle={middle}
             glossary={{ undecided: glossary.filter((t) => !t.translation).length, onOpen: () => go({ middle: "glossary" }) }}
             onChat={() => go({ middle: "chat" })}
+            onSettings={() => setSettingsOpen(true)}
           />
         </Boundary>
+        <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
         {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
         {/* inset by the frame's own gap, corner and lift (index.css), named by shadcn's own variants to outweigh them */}
         <SidebarInset className="min-w-0 overflow-hidden md:peer-data-[variant=inset]:m-(--frame-gap) md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-(--frame-radius) md:peer-data-[variant=inset]:pt-(--frame-lift) md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-(--frame-gap)">

@@ -1,4 +1,4 @@
-import { Book02Icon, BubbleChatIcon, DocumentValidationIcon, TextFontIcon, TranslateIcon } from "@hugeicons/core-free-icons"
+import { Book02Icon, BubbleChatIcon, DocumentValidationIcon, Settings01Icon, TextFontIcon, TranslateIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { cn } from "cn"
 
@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupLabel,
   SidebarHeader,
@@ -49,6 +50,7 @@ export function AppSidebar({
   middle,
   glossary,
   onChat,
+  onSettings,
   ...props
 }: React.ComponentProps<typeof Sidebar> & {
   book: Book
@@ -62,6 +64,8 @@ export function AppSidebar({
   glossary: { undecided: number; onOpen: () => void }
   /** Open the conversation with Claude in the middle of the window. */
   onChat: () => void
+  /** Open the settings. */
+  onSettings: () => void
 }) {
   return (
     // shadcn's own 8 (index.css: --sidebar-pad)
@@ -136,6 +140,16 @@ export function AppSidebar({
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>
+      <SidebarFooter className="px-0">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton className={cn(QUIET, ITEM)} title="Settings ⌘," onClick={onSettings}>
+              <HugeiconsIcon icon={Settings01Icon} strokeWidth={2} />
+              <span>Settings</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
     </Sidebar>
   )
 }
