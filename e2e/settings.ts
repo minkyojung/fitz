@@ -10,5 +10,11 @@ export async function openSettings(page: Page) {
   await expect(page.locator("[data-settings]")).toBeVisible()
 }
 
-/** The theme pressed in the open settings' Appearance. */
-export const pressedTheme = (page: Page) => page.locator("[data-theme-choice] [aria-pressed=true]")
+/** The theme the open settings' Appearance shows. */
+export const themeShown = (page: Page) => page.locator("[data-theme-choice]").getByRole("combobox", { name: "Theme" })
+
+/** Choose a theme in the open settings' Appearance. */
+export async function chooseTheme(page: Page, name: "System" | "Light" | "Dark") {
+  await themeShown(page).click()
+  await page.getByRole("option", { name }).click()
+}

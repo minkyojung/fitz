@@ -36,10 +36,10 @@ test("a new conversation starts with the model chosen last, as the settings say"
 
   // nothing chosen yet: the default, said to be so — and how Claude Code is signed in
   let section = await agents(page)
-  await expect(page.locator("[data-account-status]")).toHaveText("Signed in with your Claude account.")
+  await expect(page.locator("[data-account-status]")).toHaveText("Signed in with your Claude account")
   await expect(page.locator("[data-account]").getByRole("button", { name: "Sign in" })).toHaveCount(0)
-  await expect(section.getByRole("radio", { name: "The model chosen last" })).toBeChecked()
-  await expect(section.locator("[data-last-choice]")).toHaveText("Opus 5.5 · Medium, until one is chosen")
+  await expect(section.getByRole("combobox", { name: "New conversations start with" })).toHaveText("Model chosen last")
+  await expect(section.locator("[data-last-choice]")).toHaveText("Opus 5.5 · Medium, the default")
   await page.keyboard.press("Escape")
 
   // chosen in the conversation: the next new one starts with it, and the settings say which it is
@@ -59,11 +59,12 @@ test("set in the settings, every new conversation starts with the same, whatever
   const section = await agents(page)
   const model = section.getByRole("combobox", { name: "Model" })
   const effort = section.getByRole("combobox", { name: "Effort" })
-  await expect(model).toBeDisabled()
+  await expect(model).toHaveCount(0)
 
   // always the same: begun as the one it would be, then Opus 5.5 at Max
-  await section.getByRole("radio", { name: "Always the same" }).click()
-  await expect(model).toBeEnabled()
+  await section.getByRole("combobox", { name: "New conversations start with" }).click()
+  await page.getByRole("option", { name: "Always the same" }).click()
+  await expect(model).toBeVisible()
   await expect(model).toHaveText("Opus 5.5")
   await effort.click()
   await page.getByRole("option", { name: "Max" }).click()
@@ -90,7 +91,8 @@ test("set in the settings, every new conversation starts with the same, whatever
 
   // back to the one chosen last: it is not set any more
   const again = await agents(page)
-  await again.getByRole("radio", { name: "The model chosen last" }).click()
+  await again.getByRole("combobox", { name: "New conversations start with" }).click()
+  await page.getByRole("option", { name: "Model chosen last" }).click()
   await expect.poll(async () => (await api("getSettings", {})).body.newConversationChoice).toBeNull()
 })
 
@@ -98,6 +100,6 @@ test("a model set that is no longer offered is said so, with what new conversati
   await api("saveSettings", { newConversationChoice: { model: "claude-opus-4-1", effort: "high" } })
   await page.goto(door)
   const section = await agents(page)
-  await expect(section.getByRole("radio", { name: "Always the same" })).toBeChecked()
-  await expect(section.locator("[data-choice-gone]")).toHaveText("Opus 4.1 is no longer offered: new conversations start with Opus 5.5 · Medium.")
+  await expect(section.getByRole("combobox", { name: "New conversations start with" })).toHaveText("Always the same")
+  await expect(section.locator("[data-choice-gone]")).toHaveText("Opus 4.1 is no longer offered. New ones start with Opus 5.5 · Medium")
 })

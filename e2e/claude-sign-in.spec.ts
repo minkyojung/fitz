@@ -26,9 +26,9 @@ test("signed out, the panel and the settings say so and offer the sign-in, and n
   await page.locator("[data-settings-section=agents] button").click()
   const account = page.locator("[data-account]")
   const status = account.locator("[data-account-status]")
-  await expect(status).toHaveText("Claude Code is not signed in.")
+  await expect(status).toHaveText("Not signed in")
   await account.getByRole("button", { name: "Sign in" }).click()
-  await expect(status).toHaveText("Sign in in the Terminal window that opened, then come back here.")
+  await expect(status).toHaveText("Finish signing in in Terminal, then come back")
   await page.keyboard.press("Escape")
 
   await card.getByRole("button", { name: "Sign in" }).click()
@@ -41,7 +41,7 @@ test("signed out, the panel and the settings say so and offer the sign-in, and n
   // and the settings say how it is signed in, offering no sign-in
   await openSettings(page)
   await page.locator("[data-settings-section=agents] button").click()
-  await expect(status).toHaveText("Signed in with your Claude account.")
+  await expect(status).toHaveText("Signed in with your Claude account")
   await expect(account.getByRole("button", { name: "Sign in" })).toHaveCount(0)
 })
 

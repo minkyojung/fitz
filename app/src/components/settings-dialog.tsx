@@ -1,6 +1,7 @@
-import { AiMagicIcon, CommandIcon, InformationCircleIcon, PaintBoardIcon, TranslateIcon } from "@hugeicons/core-free-icons"
+import { AiMagicIcon, Cancel01Icon, CommandIcon, InformationCircleIcon, PaintBoardIcon, TranslateIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { cn } from "cn"
 import { toast } from "sonner"
 
 import { fitEffort } from "@shared/effort.ts"
@@ -11,14 +12,11 @@ import { DEFAULT_CHOICE, EFFORTS, PRINCIPLES_MAX, THEMES, type About, type Choic
 import { EFFORT_NAMES } from "@/components/agent/model-effort"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSeparator, FieldSet, FieldTitle } from "@/components/ui/field"
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar"
 import { Textarea } from "@/components/ui/textarea"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { request } from "@/data/api"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useDrafts } from "@/hooks/use-drafts"
@@ -62,6 +60,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-settings
+        // closed from its header's row (Sections), not from a button laid over its corner
+        showCloseButton={false}
         className="overflow-hidden p-0 sm:max-w-[min(700px,calc(100%-2rem))] lg:max-w-[800px]"
         onKeyDown={(event) => {
           if (!PASSING.has(event.key)) event.stopPropagation()
@@ -99,23 +99,58 @@ function Sections() {
           </SidebarGroup>
         </SidebarContent>
       </Sidebar>
-      <main className="flex h-[min(480px,calc(100svh-2rem))] flex-1 flex-col overflow-hidden">
-        <header className="flex h-16 shrink-0 items-center gap-2 px-4">
-          <Breadcrumb>
-            <BreadcrumbList>
-              <BreadcrumbItem>Settings</BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{shown.label}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
+      {/* the section on the window's own ground, the sections beside it on the sidebar's: the two apart as the window's
+          sidebar and its book are (in the dark the dialog's ground is the sidebar's, and nothing told them apart) */}
+      <main className="flex h-[min(480px,calc(100svh-2rem))] flex-1 flex-col overflow-hidden bg-background">
+        {/* one row with the first section's button: the sidebar group's padding over and under it (SidebarGroup's p-2),
+            and a row as tall as the button (SidebarMenuButton's h-9) — where the section is, and the close button. The
+            close button is that button's mirror: as tall as the row (size-9), as far in from the dialog's right edge as
+            the button is from its left (pr-2), so each stands 8 px from both edges of its corner */}
+        <header className="shrink-0 py-2 pr-2 pl-4">
+          <div className="flex h-9 items-center gap-2">
+            <Breadcrumb className="flex-1">
+              <BreadcrumbList>
+                <BreadcrumbItem>Settings</BreadcrumbItem>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem>
+                  <BreadcrumbPage>{shown.label}</BreadcrumbPage>
+                </BreadcrumbItem>
+              </BreadcrumbList>
+            </Breadcrumb>
+            <DialogClose render={<Button variant="ghost" size="icon" className="bg-secondary" />}>
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+              <span className="sr-only">Close</span>
+            </DialogClose>
+          </div>
         </header>
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 pt-0">
-          {section === "appearance" ? <Appearance /> : section === "agents" ? <><Account /><FieldSeparator /><Agents /></> : section === "translation" ? <Translation /> : section === "shortcuts" ? <Shortcuts /> : <AboutSection />}
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 pt-2">
+          {section === "appearance" ? <Appearance /> : section === "agents" ? <Agents /> : section === "translation" ? <Translation /> : section === "shortcuts" ? <Shortcuts /> : <AboutSection />}
         </div>
       </main>
     </SidebarProvider>
+  )
+}
+
+/** How a row's list opens: below its control, flush with the control's right edge, as a dropdown does — not laid over
+ *  it with the chosen item where the control is (Base UI's default, a Mac pop-up menu's way, which covered the control
+ *  and stood out past the card). The controls are at the rows' right, so the list opens leftward, inside the card. */
+const BELOW = { alignItemWithTrigger: false, align: "end" } as const
+
+/** A card of settings: one row under another, a hairline between — each section's settings laid out alike. */
+function Group({ className, ...props }: React.ComponentProps<"div">) {
+  return <div className={cn("flex flex-col divide-y divide-border rounded-2xl bg-muted/50 px-4", className)} {...props} />
+}
+
+/** One setting: what it is and, quieter, a line on it; its control on the right. */
+function Row({ title, description, children, className, ...props }: { title: ReactNode; description?: ReactNode; children?: ReactNode } & Omit<React.ComponentProps<"div">, "title">) {
+  return (
+    <div className={cn("flex items-center gap-4 py-3", className)} {...props}>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="font-medium">{title}</div>
+        {description && <div className="text-muted-foreground">{description}</div>}
+      </div>
+      {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+    </div>
   )
 }
 
@@ -126,26 +161,21 @@ const THEME_NAMES: Record<Theme, string> = { system: "System", light: "Light", d
 function Appearance() {
   const { theme, choose } = useThemeChoice()
   return (
-    <Field data-theme-choice>
-      <FieldTitle id="theme-title">Theme</FieldTitle>
-      <ToggleGroup
-        aria-labelledby="theme-title"
-        spacing={0.5}
-        disabled={!theme}
-        value={theme ? [theme] : []}
-        onValueChange={(values) => {
-          // pressing the one chosen again leaves it chosen
-          if (values[0]) choose(values[0] as Theme)
-        }}
-      >
-        {THEMES.map((t) => (
-          <ToggleGroupItem key={t} value={t} className="px-3">
-            {THEME_NAMES[t]}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      <FieldDescription>{theme === null ? "Chosen in fitz's app window. Here the Mac's own appearance is followed." : "System follows the Mac's own appearance. Also in View ▸ Appearance."}</FieldDescription>
-    </Field>
+    <Group>
+      <Row data-theme-choice title="Theme" description={theme === null ? "Set in the fitz app" : "Also in View ▸ Appearance"}>
+        <Select
+          items={THEME_NAMES}
+          value={theme ?? null}
+          disabled={!theme}
+          onValueChange={(next) => {
+            if (next) choose(next as Theme)
+          }}
+        >
+          <SelectTrigger aria-label="Theme" className="w-32"><SelectValue /></SelectTrigger>
+          <SelectContent {...BELOW}>{THEMES.map((t) => <SelectItem key={t} value={t}>{THEME_NAMES[t]}</SelectItem>)}</SelectContent>
+        </Select>
+      </Row>
+    </Group>
   )
 }
 
@@ -155,29 +185,27 @@ function Appearance() {
 function Account() {
   const { auth, asked, signIn, opened } = useClaudeAuth(0)
   const said = !asked
-    ? "Asking Claude Code…"
+    ? "Checking…"
     : auth === null
-      ? "Claude Code could not be asked whether it is signed in."
+      ? "Can't be checked right now"
       : !auth.loggedIn
-        ? opened ? "Sign in in the Terminal window that opened, then come back here." : "Claude Code is not signed in."
-        : auth.method === "claude.ai" ? "Signed in with your Claude account." : auth.method === "apiKey" ? "Signed in with an API key: billed by use." : `Signed in (${auth.method}).`
+        ? opened ? "Finish signing in in Terminal, then come back" : "Not signed in"
+        : auth.method === "claude.ai" ? "Signed in with your Claude account" : auth.method === "apiKey" ? "Signed in with an API key, billed by use" : `Signed in (${auth.method})`
   return (
-    <Field data-account orientation="horizontal">
-      <FieldContent>
-        <FieldTitle>Claude account</FieldTitle>
-        <FieldDescription data-account-status>{said}</FieldDescription>
-      </FieldContent>
+    <Row data-account title="Claude account" description={<span data-account-status>{said}</span>}>
       {auth?.loggedIn === false && <Button size="sm" variant="outline" onClick={() => void signIn()}>Sign in</Button>}
-    </Field>
+    </Row>
   )
 }
 
 /** A model and effort as they are said: "Opus 5.5 · Medium". */
 const said = (choice: Choice, models: readonly ModelChoice[] | null | undefined) => `${models?.find((m) => m.value === choice.model)?.name ?? modelName(choice.model)} · ${EFFORT_NAMES[choice.effort]}`
 
-/** What a new conversation starts with (docs/settings.md §2.2): the model and effort chosen last, or always the same.
- *  Read as the section opens — the server keeps the one chosen last as it is chosen — and each change kept at once,
- *  one at a time, in the order made. */
+const STARTS = { last: "Model chosen last", fixed: "Always the same" }
+
+/** Claude Code's sign-in, and what a new conversation starts with (docs/settings.md §2.2): the model and effort chosen
+ *  last, or always the same. Read as the section opens — the server keeps the one chosen last as it is chosen — and
+ *  each change kept at once, one at a time, in the order made. */
 function Agents() {
   const models = useOfferedModels()
   const [kept, setKept] = useState<Pick<Settings, "lastChoice" | "newConversationChoice">>()
@@ -199,10 +227,9 @@ function Agents() {
       }),
     )
   }
-  if (!kept) return null
 
-  const last = kept.lastChoice ?? DEFAULT_CHOICE
-  const fixed = kept.newConversationChoice
+  const last = kept?.lastChoice ?? DEFAULT_CHOICE
+  const fixed = kept?.newConversationChoice ?? null
   // the one shown in the lists: the one set, or — not set — the one it would be set to
   const shown = fixed ?? last
   const offered = models ?? []
@@ -211,37 +238,37 @@ function Agents() {
   const efforts = listed.find((m) => m.value === shown.model)!.efforts
   const gone = fixed !== null && !!models && !models.some((m) => m.value === fixed.model)
   return (
-    <FieldSet data-new-conversation>
-      <FieldLegend variant="label">New conversations start with</FieldLegend>
-      <RadioGroup value={fixed ? "fixed" : "last"} onValueChange={(value) => choose(value === "fixed" ? shown : null)}>
-        <Field orientation="horizontal">
-          <RadioGroupItem value="last" id="start-last" />
-          <FieldContent>
-            <FieldLabel htmlFor="start-last">The model chosen last</FieldLabel>
-            <FieldDescription data-last-choice>{kept.lastChoice ? said(last, models) : `${said(last, models)}, until one is chosen`}</FieldDescription>
-          </FieldContent>
-        </Field>
-        <Field orientation="horizontal">
-          <RadioGroupItem value="fixed" id="start-fixed" />
-          <FieldContent>
-            <FieldLabel htmlFor="start-fixed">Always the same</FieldLabel>
-            <div className="flex gap-2">
+    <>
+      <Group>
+        <Account />
+      </Group>
+      {kept && (
+        <Group data-new-conversation>
+          <Row title="New conversations" description={fixed ? undefined : <span data-last-choice>{kept.lastChoice ? said(last, models) : `${said(last, models)}, the default`}</span>}>
+            <Select items={STARTS} value={fixed ? "fixed" : "last"} onValueChange={(value) => choose(value === "fixed" ? shown : null)}>
+              <SelectTrigger aria-label="New conversations start with" className="w-44"><SelectValue /></SelectTrigger>
+              <SelectContent {...BELOW}>
+                <SelectItem value="last">{STARTS.last}</SelectItem>
+                <SelectItem value="fixed">{STARTS.fixed}</SelectItem>
+              </SelectContent>
+            </Select>
+          </Row>
+          {fixed && (
+            <Row title="Model" description={gone ? <span data-choice-gone>{modelName(fixed.model)} is no longer offered. New ones start with {said(DEFAULT_CHOICE, models)}</span> : undefined}>
               <Select
                 items={Object.fromEntries(listed.map((m) => [m.value, m.name]))}
                 value={shown.model}
-                disabled={!fixed}
                 onValueChange={(model) => {
                   const to = listed.find((m) => m.value === model)
                   if (to) choose({ model: to.value, effort: fitEffort(to.efforts, shown.effort) })
                 }}
               >
-                <SelectTrigger aria-label="Model" className="w-40"><SelectValue /></SelectTrigger>
-                <SelectContent>{listed.map((m) => <SelectItem key={m.value} value={m.value}>{m.name}</SelectItem>)}</SelectContent>
+                <SelectTrigger aria-label="Model" className="w-36"><SelectValue /></SelectTrigger>
+                <SelectContent {...BELOW}>{listed.map((m) => <SelectItem key={m.value} value={m.value}>{m.name}</SelectItem>)}</SelectContent>
               </Select>
               <Select
                 items={EFFORT_NAMES}
                 value={shown.effort}
-                disabled={!fixed}
                 onValueChange={(effort) => {
                   if (effort) choose({ model: shown.model, effort })
                 }}
@@ -249,14 +276,13 @@ function Agents() {
                 <SelectTrigger aria-label="Effort" className="w-32"><SelectValue /></SelectTrigger>
                 {/* every effort, those the model cannot run at not to be chosen: a list that changed under the one chosen
                     would have Base UI put back the one it began with, unasked */}
-                <SelectContent>{EFFORTS.map((e) => <SelectItem key={e} value={e} disabled={efforts.length > 0 && !efforts.includes(e)}>{EFFORT_NAMES[e]}</SelectItem>)}</SelectContent>
+                <SelectContent {...BELOW}>{EFFORTS.map((e) => <SelectItem key={e} value={e} disabled={efforts.length > 0 && !efforts.includes(e)}>{EFFORT_NAMES[e]}</SelectItem>)}</SelectContent>
               </Select>
-            </div>
-            {gone && <FieldDescription data-choice-gone>{modelName(fixed.model)} is no longer offered: new conversations start with {said(DEFAULT_CHOICE, models)}.</FieldDescription>}
-          </FieldContent>
-        </Field>
-      </RadioGroup>
-    </FieldSet>
+            </Row>
+          )}
+        </Group>
+      )}
+    </>
   )
 }
 
@@ -297,46 +323,46 @@ function Translation() {
     )
   }
   return (
-    <Field data-principles>
-      <FieldLabel htmlFor="principles">Translation principles</FieldLabel>
-      <FieldDescription>Claude follows these in the Korean it writes, and judges translations by them. Conversations begun from now on use what is saved; those begun before keep the principles they began with.</FieldDescription>
-      <Textarea
-        id="principles"
-        lang="ko"
-        value={text}
-        maxLength={PRINCIPLES_MAX}
-        // Korean wraps between its words, as the book's text does (index.css)
-        className="min-h-48 break-keep"
-        onChange={(event) => write(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault()
-            save()
-          }
-        }}
-      />
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" disabled={text === saved.standard} onClick={() => write(saved.standard)}>Restore default</Button>
-        <span className="flex-1" />
-        {unsaved && <span data-principles-unsaved className="text-xs text-muted-foreground">Unsaved</span>}
-        <Button variant="outline" size="sm" disabled={!unsaved} onClick={() => write(current)}>Discard</Button>
-        <Button size="sm" disabled={!unsaved} onClick={save}>Save</Button>
+    <Group data-principles>
+      <Row title="Translation principles" description="Claude follows these in new conversations" />
+      <div className="flex flex-col gap-3 py-3">
+        <Textarea
+          aria-label="Translation principles"
+          lang="ko"
+          value={text}
+          maxLength={PRINCIPLES_MAX}
+          // Korean wraps between its words, as the book's text does (index.css)
+          className="min-h-48 break-keep"
+          onChange={(event) => write(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault()
+              save()
+            }
+          }}
+        />
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" disabled={text === saved.standard} onClick={() => write(saved.standard)}>Restore default</Button>
+          <span className="flex-1" />
+          {unsaved && <span data-principles-unsaved className="text-xs text-muted-foreground">Unsaved</span>}
+          <Button variant="outline" size="sm" disabled={!unsaved} onClick={() => write(current)}>Discard</Button>
+          <Button size="sm" disabled={!unsaved} onClick={save}>Save</Button>
+        </div>
       </div>
-    </Field>
+    </Group>
   )
 }
 
-/** The keys that do things in fitz (lib/shortcuts.ts), by where they do it: what, then the keys. */
+/** The keys that do things in fitz (lib/shortcuts.ts), a card for each place they work: what, then the keys. */
 function Shortcuts() {
   return (
-    <div className="flex flex-col gap-5">
+    <>
       {SHORTCUTS.map(({ group, shortcuts }) => (
         <section key={group} data-shortcut-group={group} className="flex flex-col gap-1.5">
-          <h3 className="text-xs font-medium text-muted-foreground">{group}</h3>
-          {shortcuts.map(({ what, keys }) => (
-            <div key={what} data-shortcut className="flex items-center justify-between gap-4">
-              <span>{what}</span>
-              <span className="flex shrink-0 items-center gap-1.5">
+          <h3 className="px-1 text-xs font-medium text-muted-foreground">{group}</h3>
+          <Group>
+            {shortcuts.map(({ what, keys }) => (
+              <Row key={what} data-shortcut className="py-2.5" title={<span className="font-normal">{what}</span>}>
                 {/* the keys pressed together, side by side; another way to the same, after a slash */}
                 {keys.map((key, i) => (
                   <Fragment key={key.join("")}>
@@ -344,20 +370,20 @@ function Shortcuts() {
                     <KbdGroup>{key.map((part) => <Kbd key={part}>{part}</Kbd>)}</KbdGroup>
                   </Fragment>
                 ))}
-              </span>
-            </div>
-          ))}
+              </Row>
+            ))}
+          </Group>
         </section>
       ))}
-    </div>
+    </>
   )
 }
 
-/** The places of the book's, as About names them; the logs only when there is a shell, which keeps them. */
+/** The places of the book's, as About names them; the log only when there is a shell, which keeps it. */
 const PLACES: { what: Revealable; label: string; path: (about: About) => string | null }[] = [
-  { what: "book", label: "The book", path: (about) => about.book },
-  { what: "backups", label: "Its backups", path: (about) => about.backups },
-  { what: "logs", label: "The log", path: (about) => about.logs },
+  { what: "book", label: "Book", path: (about) => about.book },
+  { what: "backups", label: "Backups", path: (about) => about.backups },
+  { what: "logs", label: "Log", path: (about) => about.logs },
 ]
 
 /** This app, and where it keeps the book (server/about.ts): each place shown in Finder by the shell, asked by name. */
@@ -370,27 +396,22 @@ function AboutSection() {
   const show = (what: Revealable) =>
     request("reveal", { what }).catch((e: unknown) => toast.error("It could not be shown in Finder", { description: e instanceof Error ? e.message : String(e) }))
   return (
-    <div data-about className="flex flex-col gap-5">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
-        <dt className="text-muted-foreground">fitz</dt>
-        <dd data-version>{about.version}</dd>
-        <dt className="text-muted-foreground">Claude Code</dt>
-        <dd data-claude-code>{about.claudeCode ?? "Unknown"}</dd>
-      </dl>
-      <FieldSeparator />
-      {PLACES.map(({ what, label, path }) => {
-        const where = path(about)
-        if (where === null) return null
-        return (
-          <div key={what} data-place={what} className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <div>{label}</div>
-              <div className="font-mono text-xs break-all text-muted-foreground">{where}</div>
-            </div>
-            {about.reveal && <Button size="sm" variant="outline" className="shrink-0" onClick={() => void show(what)}>Show in Finder</Button>}
-          </div>
-        )
-      })}
+    <div data-about className="flex flex-col gap-4">
+      <Group>
+        <Row title="fitz"><span data-version className="text-muted-foreground tabular-nums">{about.version}</span></Row>
+        <Row title="Claude Code"><span data-claude-code className="text-muted-foreground tabular-nums">{about.claudeCode ?? "Unknown"}</span></Row>
+      </Group>
+      <Group>
+        {PLACES.map(({ what, label, path }) => {
+          const where = path(about)
+          if (where === null) return null
+          return (
+            <Row key={what} data-place={what} title={label} description={<span className="font-mono text-xs break-all">{where}</span>}>
+              {about.reveal && <Button size="sm" variant="outline" onClick={() => void show(what)}>Show in Finder</Button>}
+            </Row>
+          )
+        })}
+      </Group>
     </div>
   )
 }

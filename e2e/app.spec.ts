@@ -9,7 +9,7 @@ import { _electron as electron, expect, test, type ElectronApplication } from "@
 import { LATEST } from "../server/migrate.ts"
 import { PAGES, bookCopy } from "../server/testing.ts"
 import { leaveEditor } from "./editing.ts"
-import { openSettings, pressedTheme } from "./settings.ts"
+import { chooseTheme, openSettings, themeShown } from "./settings.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
 
@@ -389,8 +389,8 @@ test("a theme chosen in the settings is the window's, as one chosen in the menu 
   const kept = join(dirname(launched.book.path), "window.json")
 
   await openSettings(page)
-  await expect(pressedTheme(page)).toHaveText("System")
-  await page.locator("[data-theme-choice]").getByRole("button", { name: "Dark" }).click()
+  await expect(themeShown(page)).toHaveText("System")
+  await chooseTheme(page, "Dark")
   await expect.poll(() => launched.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("dark")
   await expect.poll(scheme).toBe("dark")
   await expect.poll(() => existsSync(kept) && JSON.parse(readFileSync(kept, "utf8")).theme).toBe("dark")
@@ -401,7 +401,7 @@ test("a theme chosen in the settings is the window's, as one chosen in the menu 
     const view = Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!
     view.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.find((item) => item.label === "Light")!.click()
   })
-  await expect(pressedTheme(page)).toHaveText("Light")
+  await expect(themeShown(page)).toHaveText("Light")
   await expect.poll(scheme).toBe("light")
 
   // the server started again is told the theme as it is now, not as it was at launch
@@ -409,7 +409,7 @@ test("a theme chosen in the settings is the window's, as one chosen in the menu 
   process.kill(first!, "SIGKILL")
   await launched.serverPids(2)
   await openSettings(page)
-  await expect(pressedTheme(page)).toHaveText("Light")
+  await expect(themeShown(page)).toHaveText("Light")
 })
 
 test("each place About names is shown in Finder by the shell: the book, its backups, the log — and nowhere else", async () => {
