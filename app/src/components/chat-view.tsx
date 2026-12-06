@@ -9,6 +9,7 @@ import type { AgentChange } from "@shared/protocol.ts"
 
 import { ConversationHeader } from "@/components/agent/conversation-header"
 import { ConversationLog } from "@/components/agent/conversation-log"
+import { ConversationStart } from "@/components/agent/conversation-start"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { ModelEffort } from "@/components/agent/model-effort"
 import { PromptInput } from "@/components/agent/prompt-input"
@@ -217,9 +218,16 @@ function Thread({ convId, draft, setDraft, know, changes, place, actions, head, 
         </ConversationHeader>
       )}
       <ConversationLog className="min-h-0 flex-1" contentClassName={fit}>
+        {/* nothing said yet: a few ways to begin, in the middle of the conversation's height; one chosen is put in the
+            place to write, to be changed or sent */}
         {items.length === 0 && !working && (
-          <MessageScrollerItem>
-            <p className="text-muted-foreground">Ask about a paragraph, a phrase, or the book.</p>
+          <MessageScrollerItem className="my-auto">
+            <ConversationStart
+              onStart={(text) => {
+                setDraft(text)
+                input.current?.focus()
+              }}
+            />
           </MessageScrollerItem>
         )}
         <ConversationView

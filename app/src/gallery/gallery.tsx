@@ -18,6 +18,7 @@ import { UsageLimit } from "@/components/agent/usage-limit"
 import type { End } from "@/components/agent/blocks"
 import { ConversationHeader, ConversationStatus, ConversationTitle } from "@/components/agent/conversation-header"
 import { ConversationLog } from "@/components/agent/conversation-log"
+import { ConversationStart } from "@/components/agent/conversation-start"
 import { ConversationView } from "@/components/agent/conversation-view"
 import { Reasoning } from "@/components/agent/reasoning"
 import { partialJson } from "@/components/agent/partial-json"
@@ -232,6 +233,9 @@ function Pieces() {
       <Panel title="PanelButton: what Claude is doing, while the panel is closed">
         <PanelButtons />
       </Panel>
+      <Panel title="ConversationStart: a conversation nothing has been said in">
+        <StartAndWrite />
+      </Panel>
       <Panel title="UserMessage">
         <UserMessage text="이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘." />
         <UserMessage text="짧은 말" />
@@ -411,6 +415,19 @@ function Pieces() {
 /** The writes in a recording that were made: as if they stand in the book, or were all taken back. */
 const writes = (recorded: Recorded) => recorded.end.items.flatMap((item) => (item.type === "tool" && WRITE_TOOLS.includes(item.name) && item.status === "done" ? [item.id] : []))
 const NONE = new Set<string>()
+
+/** The empty conversation over the place to write: a way to begin, chosen, is put in it. */
+function StartAndWrite() {
+  const [text, setText] = useState("")
+  return (
+    <div className="flex h-[28rem] flex-col">
+      <div className="flex min-h-0 flex-1 flex-col justify-center">
+        <ConversationStart onStart={setText} />
+      </div>
+      <Textarea rows={2} value={text} onChange={(event) => setText(event.target.value)} placeholder="Message Claude" className="resize-none" />
+    </div>
+  )
+}
 
 /** The longest recorded conversation, for the log's scrolling. */
 const LONG = recordings.reduce((a, b) => (b.end.items.length > a.end.items.length ? b : a))

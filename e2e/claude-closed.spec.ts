@@ -44,7 +44,7 @@ test("a conversation the server does not have yet is not looked at: opened, the 
   const { panel } = await openPanel(page, door)
   await expect.poll(() => sent).toContain("start")
   expect(sent.slice(0, sent.indexOf("start"))).not.toContain("open")
-  await expect(panel.getByText("Ask about a paragraph, a phrase, or the book.")).toBeVisible()
+  await expect(panel.locator("[data-conversation-start]")).toBeVisible()
   await expect(panel.getByRole("alert")).toHaveCount(0)
   // closed, it is looked at now that the server has it
   await page.getByRole("button", { name: "Claude", exact: true }).click()

@@ -118,6 +118,20 @@ test("what is sent is shown at once, before Claude Code says it back, and is one
   await expect(panel.locator("[data-item=user]")).toHaveText("이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.")
 })
 
+test("a conversation nothing has been said in offers ways to begin: one chosen is put in the place to write, not sent", async ({ page, door }) => {
+  const { panel, composer, items } = await openPanel(page, door)
+  const start = panel.locator("[data-conversation-start]")
+  await expect(start.getByRole("button")).toHaveText(["Translate this paragraph", "Check it against the glossary", "Point out what is hard to translate", "Summarize this chapter"])
+  await start.getByRole("button", { name: "Check it against the glossary" }).click()
+  await expect(composer).toHaveValue("이 단락의 번역이 용어집과 맞는지 확인해 줘.")
+  await expect(composer).toBeFocused()
+  await expect(items).toHaveCount(0)
+  // once something is said, they are gone
+  await composer.press("Enter")
+  await expect(panel.locator("[data-item=user]")).toHaveCount(1)
+  await expect(start).toHaveCount(0)
+})
+
 test("Shift+Enter makes a new line, an empty message is not sent, and Enter while Korean is being composed does not send", async ({ page, door }) => {
   const { panel, composer, items } = await openPanel(page, door)
   await composer.press("Enter")
