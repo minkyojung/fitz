@@ -7,6 +7,8 @@ import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask, type ContextUsage, type Ef
 
 import { AssistantText } from "@/components/agent/assistant-text"
 import { Compaction } from "@/components/agent/compaction"
+import { Notice } from "@/components/agent/notice"
+import { Refusal } from "@/components/agent/refusal"
 import { Retrying } from "@/components/agent/retrying"
 import { ModelEffort } from "@/components/agent/model-effort"
 import { PromptInput } from "@/components/agent/prompt-input"
@@ -20,6 +22,7 @@ import { ToolCall } from "@/components/agent/tool-call"
 import { TurnEnd } from "@/components/agent/turn-end"
 import { UserMessage } from "@/components/agent/user-message"
 import { WriteApproval } from "@/components/agent/write-approval"
+import { WritesLost } from "@/components/agent/writes-lost"
 import { useTheme } from "@/components/theme-provider"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
@@ -264,6 +267,48 @@ function Pieces() {
         {compacted && <Compaction item={{ ...compacted, trigger: null, before: null, after: null, ms: null }} />}
         <Compaction item={{ type: "compact", trigger: "auto", before: 201_334, after: 18_250, ms: 41_200, summary: null, error: null }} />
         <Compaction item={{ type: "compact", trigger: null, before: null, after: null, ms: null, summary: null, error: "Conversation too long to summarize" }} />
+      </Panel>
+      <Panel title="Refusal: answered by another model">
+        <Refusal refusal={{ model: "claude-opus-5-5", fallback: "claude-sonnet-5-5", explanation: null }} />
+        <Refusal refusal={{ model: "claude-opus-5-5", fallback: "claude-sonnet-5-5", explanation: "This request touches on a topic the model is not able to help with." }} />
+      </Panel>
+      <Panel title="Refusal: answered by none">
+        <Refusal refusal={{ model: "claude-opus-5-5", fallback: null, explanation: null }} />
+        <Refusal refusal={{ model: "claude-opus-5-5", fallback: null, explanation: "This request touches on a topic the model is not able to help with." }} />
+      </Panel>
+      <Panel title="Refusal: where it goes in the conversation">
+        <UserMessage text="¶12를 옮겨 줘." />
+        <Message>
+          <MessageContent className="gap-3">
+            <Refusal refusal={{ model: "claude-opus-5-5", fallback: "claude-sonnet-5-5", explanation: null }} />
+            <AssistantText text="¶12를 옮겼습니다. 번역문을 확인해 주세요." />
+          </MessageContent>
+        </Message>
+        <UserMessage text="¶13도." />
+        <Message>
+          <MessageContent className="gap-3">
+            <Refusal refusal={{ model: "claude-opus-5-5", fallback: null, explanation: null }} />
+            <TurnEnd end={{ ms: 3400, error: null, stopped: false, verdict: null }} />
+          </MessageContent>
+        </Message>
+      </Panel>
+      <Panel title="Notice">
+        <Notice level="notice" content="Context left until auto-compact: 12%" />
+        <Notice level="suggestion" content="Tip: /compact keeps the conversation going when it grows long." />
+        <Notice level="warning" content="The hook that adds where the translator is did not answer in time; the message went without it." />
+        <p className="text-xs text-muted-foreground">Level "info" Claude Code keeps to its own transcript view: nothing is shown.</p>
+      </Panel>
+      <Panel title="WritesLost">
+        <WritesLost lost={{ code: "ENOSPC", lost: ["transcript"] }} />
+        <WritesLost lost={{ code: "EDQUOT", lost: ["transcript", "global_config"] }} />
+        <p className="text-xs text-muted-foreground">Only Claude Code's own settings lost (global_config): nothing is shown.</p>
+      </Panel>
+      <Panel title="WritesLost: where it goes in the panel">
+        <ConversationView conversation={{ items: [{ type: "user", uuid: "u3", text: "¶6도 옮겨 줘." }, { type: "text", text: "¶6을 옮겼습니다." }], live: null, compacting: false, retry: null }} working={false} />
+        <div className="-mx-3 -mb-3 flex flex-col gap-2 border-t p-3">
+          <WritesLost lost={{ code: "ENOSPC", lost: ["transcript"] }} />
+          <Textarea rows={2} placeholder="Message Claude" className="resize-none" />
+        </div>
       </Panel>
       {ENDED.map(({ label, end }) => (
         <Panel key={label} title={`TurnEnd: ${label}`}>
