@@ -24,7 +24,7 @@ export function PanelButton({ status, open, disabled, onToggle }: {
       <Button
         variant="ghost"
         size="icon-sm"
-        className="app-no-drag relative text-muted-foreground aria-pressed:text-foreground"
+        className="app-no-drag relative text-muted-foreground"
         aria-label="Claude"
         title={disabled ? "Nothing to show beside the conversation" : (said ?? "Claude")}
         aria-pressed={open}

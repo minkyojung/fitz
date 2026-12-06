@@ -581,7 +581,7 @@ function TriggerBeside() {
     </div>
   )
   const control = (label: string, icon: typeof SidebarLeftIcon, left: number, more: { pressed?: boolean; disabled?: boolean } = {}) => (
-    <Button variant="ghost" size="icon-sm" aria-label={label} className="absolute top-4 text-muted-foreground aria-pressed:text-foreground" style={{ left }} aria-pressed={more.pressed} disabled={more.disabled}>
+    <Button variant="ghost" size="icon-sm" aria-label={label} className="absolute top-4 text-muted-foreground" style={{ left }} aria-pressed={more.pressed} disabled={more.disabled}>
       <HugeiconsIcon icon={icon} strokeWidth={2} />
     </Button>
   )

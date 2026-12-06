@@ -418,8 +418,9 @@ function WindowControls({ back, forward }: { back: { can: boolean; go: () => voi
   const beside = open && !isMobile
   return (
     <div className={cn("fixed top-2 left-(--window-controls-x) z-20 flex h-(--header-height) items-center gap-0.5 transition-[width] duration-200 ease-linear", beside ? "w-[calc(var(--sidebar-width)-var(--window-controls-x)-12px)]" : "w-25")}>
-      {/* quiet as the breadcrumb is, and its own colour while the sidebar is open, as the panel's button is */}
-      <SidebarTrigger className="app-no-drag text-muted-foreground aria-pressed:text-foreground" aria-pressed={open} />
+      {/* quiet as the breadcrumb is, open or not (as a window's toggles are: the sidebar shows that it is open); its
+          own colour on hover. Whether it is open is said to assistive technology */}
+      <SidebarTrigger className="app-no-drag text-muted-foreground" aria-pressed={open} />
       <div className="ml-auto flex items-center gap-0.5">
         <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Back" title="Back (⌘[)" disabled={!back.can} onClick={back.go}>
           <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} />
