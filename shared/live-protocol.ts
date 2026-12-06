@@ -4,7 +4,7 @@ import { z } from "zod"
 
 import { Checks } from "./checks.ts"
 import type { Conversation } from "./fold.ts"
-import { SIDES, Theme } from "./protocol.ts"
+import { Choice, EFFORTS, Effort, SIDES, Theme } from "./protocol.ts"
 
 /** The book changed: a change was made, taken back or done again — by the translator or by Claude. Said to every page
  *  once it is committed; a page asks again for what it shows. */
@@ -142,19 +142,13 @@ export const PlanUsage = z.strictObject({
 })
 export type PlanUsage = z.infer<typeof PlanUsage>
 
-/** How hard Claude thinks, as the SDK names the levels, lowest first. */
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
-export const Effort = z.enum(EFFORTS)
-export type Effort = z.infer<typeof Effort>
-
 /** A model Claude Code offers (its supportedModels(), one row a family): the id it is run and kept under, what it is
  *  called, and the efforts it can be run at, lowest first (none: it takes no effort). */
 export const ModelChoice = z.strictObject({ value: z.string().min(1).max(200), name: z.string(), efforts: z.array(Effort) })
 export type ModelChoice = z.infer<typeof ModelChoice>
 
-/** The model and effort a conversation's Claude is run at, as chosen for it. */
-export const Choice = z.strictObject({ model: z.string().min(1).max(200), effort: Effort })
-export type Choice = z.infer<typeof Choice>
+// the model and effort, named where the app's settings are too (protocol.ts), and said here as they were
+export { Choice, EFFORTS, Effort }
 
 /** The page's id for a conversation: a uuid it made. */
 const ConvId = z.string().min(1).max(100)
@@ -171,8 +165,9 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("stop"), convId: ConvId }),
   /** Ask for the conversations there are: answered with `conversations`. */
   z.strictObject({ type: z.literal("list") }),
-  /** Ask which models Claude Code offers: answered with `models`. */
-  z.strictObject({ type: z.literal("models"), convId: ConvId }),
+  /** Ask which models Claude Code offers: answered with `models`. For a conversation, its running Claude Code is
+   *  asked; for none (the settings), what any last said. */
+  z.strictObject({ type: z.literal("models"), convId: ConvId.optional() }),
   /** Choose the model and effort the conversation's Claude is run at: answered with its snapshot, to every page. */
   z.strictObject({ type: z.literal("choose"), convId: ConvId, choice: Choice }),
   /** Ask how much the conversation's context and the plan's limits are used: answered with `usage`. */
@@ -195,7 +190,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
    *  the messages' to say. */
   z.strictObject({ type: z.literal("titled"), convId: ConvId, title: z.string() }),
   /** The models Claude Code offers, as last said by any (null when none has said yet). */
-  z.strictObject({ type: z.literal("models"), convId: ConvId, models: z.array(ModelChoice).nullable() }),
+  z.strictObject({ type: z.literal("models"), convId: ConvId.optional(), models: z.array(ModelChoice).nullable() }),
   /** One message from Claude Code, as it came, to be folded onto the conversation's snapshot. */
   z.strictObject({ type: z.literal("message"), convId: ConvId, message: z.unknown() }),
   /** The conversations something was said in, the one used last first. `usedAt` is UTC ("YYYY-MM-DD HH:MM:SS"). */

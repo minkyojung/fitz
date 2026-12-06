@@ -12,8 +12,9 @@ import type { Checks, Failure } from "../../shared/checks.ts"
 import { DECLINED, Effort, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type Choice, type ContextUsage, type ModelChoice, type Place, type PlanUsage } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
+import type { SettingsStore } from "../settings.ts"
 import { checkTranslations, reasonFor } from "./checks.ts"
-import { fitEffort } from "./models.ts"
+import { fitEffort, startingChoice } from "./models.ts"
 import { egressLog, type Sent } from "./egress.ts"
 import type { SessionStore } from "./keep.ts"
 import { describePlace } from "./place.ts"
@@ -112,7 +113,7 @@ function fallbackOf(message: unknown): string | null {
   return typeof m.fallback_model === "string" && m.fallback_model ? m.fallback_model : null
 }
 
-export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, askModels = openSession === startClaudeCode ? () => askClaudeCode(agentDir) : async () => null, askPlan = openSession === startClaudeCode ? () => askClaudeCodePlan(agentDir) : async () => null, idleMs = IDLE_MS, egress = egressLog(join(agentDir, "egress.jsonl")) }: {
+export function createAgentHost({ book, writer, records, store, agentDir, settings, openSession = startClaudeCode, askModels = openSession === startClaudeCode ? () => askClaudeCode(agentDir) : async () => null, askPlan = openSession === startClaudeCode ? () => askClaudeCodePlan(agentDir) : async () => null, idleMs = IDLE_MS, egress = egressLog(join(agentDir, "egress.jsonl")) }: {
   book: BookReader
   writer: Writer
   records: Records
@@ -120,6 +121,9 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   store: SessionStore
   /** Claude's working folder. */
   agentDir: string
+  /** The app's settings: what a new conversation starts at, and the choice the translator made last, kept as they make
+   *  it (docs/settings.md §2.2). None: every new conversation starts at the default. */
+  settings?: Pick<SettingsStore, "get" | "save">
   /** How a Claude Code is started: the real one, or a stand-in that replays a recording. */
   openSession?: (config: SessionConfig) => Session
   /** How the models are asked while no conversation's Claude Code runs: of a Claude Code started for that alone — by
@@ -163,7 +167,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   }
   /** The model and effort chosen for a conversation, from what is kept: an effort the prototype kept that is no level
    *  now is the default. */
-  const choiceOf = (kept: { model: string; effort: string } | null): Choice => ({ model: kept?.model ?? DEFAULTS.model, effort: Effort.catch(DEFAULTS.effort).parse(kept?.effort) })
+  const choiceOf = (kept: { model: string; effort: string }): Choice => ({ model: kept.model, effort: Effort.catch(DEFAULTS.effort).parse(kept.effort) })
   const hold = (state: Conversation, read: boolean, choice: Choice, title: string | null): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [], choice, title })
   const restless = (held: Held) => {
     if (held.idle) clearTimeout(held.idle)
@@ -395,8 +399,10 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     /** Begin a conversation under the page's id for it — or open it, if there is one already. */
     async start(convId: string): Promise<Snapshot> {
       if (!find(convId)) {
-        records.create(convId, DEFAULTS.model, DEFAULTS.effort)
-        conversations.set(convId, hold(emptyConversation, true, choiceOf(null), null))
+        // at the choice set in the settings, or the one made last — of a model offered, as far as that is known
+        const choice = startingChoice(settings?.get() ?? { lastChoice: null, newConversationChoice: null }, lastModels)
+        records.create(convId, choice.model, choice.effort)
+        conversations.set(convId, hold(emptyConversation, true, choice, null))
       }
       const conversation = find(convId)!
       await readBack(convId, conversation)
@@ -412,9 +418,10 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     /** The conversations something was said in, the one used last first. */
     list: () => records.list(),
     /** The models Claude Code offers, asked of the conversation's while it runs, and as any last said otherwise — or,
-     *  none having said, of a Claude Code started for that alone (askModels; nothing is spent), once. */
-    async models(convId: string): Promise<ModelChoice[] | null> {
-      const session = conversations.get(convId)?.session
+     *  none having said, of a Claude Code started for that alone (askModels; nothing is spent), once. Asked for no
+     *  conversation (the settings), as any last said. */
+    async models(convId?: string): Promise<ModelChoice[] | null> {
+      const session = convId === undefined ? null : conversations.get(convId)?.session
       if (session) {
         try {
           lastModels = (await session.models()) ?? lastModels
@@ -435,7 +442,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
     },
     /** Run the conversation's Claude at this model and effort from now on: kept, so that a Claude Code started for it
      *  later is, and said to the one running now, if one is. A model not offered is refused (when what is offered is
-     *  known); an effort the model cannot run at is the nearest it can (fitEffort). Every page hears the choice. */
+     *  known); an effort the model cannot run at is the nearest it can (fitEffort). Every page hears the choice. It is
+     *  the translator's, made last: kept in the settings too, for the next new conversation. */
     async choose(convId: string, choice: Choice): Promise<void> {
       const conversation = find(convId)
       if (!conversation) throw new Error(`no conversation ${convId}`)
@@ -444,6 +452,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       const effort = fitEffort(offered?.efforts ?? [], choice.effort)
       conversation.choice = { model: choice.model, effort }
       record(convId, "The conversation's model", () => records.choose(convId, choice.model, effort))
+      if (settings) record(convId, "The model chosen last", () => settings.save({ lastChoice: { model: choice.model, effort } }))
       if (conversation.session) {
         try {
           await conversation.session.choose(choice.model, effort)

@@ -251,6 +251,10 @@ describe("the live channel", () => {
     tell(page.ws, { type: "models", convId: "conv-a" })
     await until(() => page.heard.some((m) => m.type === "models"), "the models arrive")
     assert.deepEqual(page.heard.find((m) => m.type === "models"), { type: "models", convId: "conv-a", models: await host.models("conv-a") })
+    // asked for no conversation (the settings): answered for none
+    tell(page.ws, { type: "models" })
+    await until(() => page.heard.filter((m) => m.type === "models").length === 2, "the models arrive again")
+    assert.deepEqual(page.heard.filter((m) => m.type === "models")[1], { type: "models", models: await host.models() })
     tell(page.ws, { type: "choose", convId: "conv-a", choice: { model: "claude-haiku-5-5", effort: "low" } })
     const chosen = (m: { type: string }) => m.type === "snapshot" && (m as { choice?: { model: string } }).choice?.model === "claude-haiku-5-5"
     await until(() => page.heard.some(chosen) && other.heard.some(chosen), "every page hears the choice")

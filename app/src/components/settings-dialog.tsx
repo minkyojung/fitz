@@ -1,14 +1,23 @@
 import { AiMagicIcon, CommandIcon, InformationCircleIcon, PaintBoardIcon, TranslateIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { useLayoutEffect, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { toast } from "sonner"
 
-import { THEMES, type Theme } from "@shared/protocol.ts"
+import { fitEffort } from "@shared/effort.ts"
+import type { ModelChoice } from "@shared/live-protocol.ts"
+import { modelName } from "@shared/model-name.ts"
+import { DEFAULT_CHOICE, EFFORTS, THEMES, type Choice, type Settings, type Theme } from "@shared/protocol.ts"
 
+import { EFFORT_NAMES } from "@/components/agent/model-effort"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { Field, FieldDescription, FieldTitle } from "@/components/ui/field"
+import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { request } from "@/data/api"
+import { useOfferedModels } from "@/hooks/use-models"
 import { useThemeChoice } from "@/hooks/use-theme-choice"
 
 /** The settings, by section (docs/settings.md §1). */
@@ -97,7 +106,7 @@ function Sections() {
           </Breadcrumb>
         </header>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 pt-0">
-          {section === "appearance" ? <Appearance /> : <p className="text-muted-foreground">{shown.what}</p>}
+          {section === "appearance" ? <Appearance /> : section === "agents" ? <Agents /> : <p className="text-muted-foreground">{shown.what}</p>}
         </div>
       </main>
     </SidebarProvider>
@@ -131,5 +140,93 @@ function Appearance() {
       </ToggleGroup>
       <FieldDescription>{theme === null ? "Chosen in fitz's app window. Here the Mac's own appearance is followed." : "System follows the Mac's own appearance. Also in View ▸ Appearance."}</FieldDescription>
     </Field>
+  )
+}
+
+/** A model and effort as they are said: "Opus 5.5 · Medium". */
+const said = (choice: Choice, models: readonly ModelChoice[] | null | undefined) => `${models?.find((m) => m.value === choice.model)?.name ?? modelName(choice.model)} · ${EFFORT_NAMES[choice.effort]}`
+
+/** What a new conversation starts with (docs/settings.md §2.2): the model and effort chosen last, or always the same.
+ *  Read as the section opens — the server keeps the one chosen last as it is chosen — and each change kept at once,
+ *  one at a time, in the order made. */
+function Agents() {
+  const models = useOfferedModels()
+  const [kept, setKept] = useState<Pick<Settings, "lastChoice" | "newConversationChoice">>()
+  const read = useCallback(() => {
+    request("getSettings", {}).then(
+      ({ lastChoice, newConversationChoice }) => setKept({ lastChoice, newConversationChoice }),
+      (e: unknown) => toast.error("The settings could not be read", { description: e instanceof Error ? e.message : String(e) }),
+    )
+  }, [])
+  useEffect(read, [read])
+  const saving = useRef<Promise<unknown>>(Promise.resolve())
+  const choose = (newConversationChoice: Choice | null) => {
+    setKept((was) => was && { ...was, newConversationChoice })
+    // kept as the page goes too (keepalive); not kept, it is as the server has it
+    saving.current = saving.current.then(() =>
+      request("saveSettings", { newConversationChoice }, undefined, true).catch((e: unknown) => {
+        toast.error("The setting was not kept", { description: e instanceof Error ? e.message : String(e) })
+        read()
+      }),
+    )
+  }
+  if (!kept) return null
+
+  const last = kept.lastChoice ?? DEFAULT_CHOICE
+  const fixed = kept.newConversationChoice
+  // the one shown in the lists: the one set, or — not set — the one it would be set to
+  const shown = fixed ?? last
+  const offered = models ?? []
+  // a model not offered (or not yet known to be) is still shown as the one chosen
+  const listed = offered.some((m) => m.value === shown.model) ? offered : [{ value: shown.model, name: modelName(shown.model), efforts: [...EFFORTS] }, ...offered]
+  const efforts = listed.find((m) => m.value === shown.model)!.efforts
+  const gone = fixed !== null && !!models && !models.some((m) => m.value === fixed.model)
+  return (
+    <FieldSet data-new-conversation>
+      <FieldLegend variant="label">New conversations start with</FieldLegend>
+      <RadioGroup value={fixed ? "fixed" : "last"} onValueChange={(value) => choose(value === "fixed" ? shown : null)}>
+        <Field orientation="horizontal">
+          <RadioGroupItem value="last" id="start-last" />
+          <FieldContent>
+            <FieldLabel htmlFor="start-last">The model chosen last</FieldLabel>
+            <FieldDescription data-last-choice>{kept.lastChoice ? said(last, models) : `${said(last, models)}, until one is chosen`}</FieldDescription>
+          </FieldContent>
+        </Field>
+        <Field orientation="horizontal">
+          <RadioGroupItem value="fixed" id="start-fixed" />
+          <FieldContent>
+            <FieldLabel htmlFor="start-fixed">Always the same</FieldLabel>
+            <div className="flex gap-2">
+              <Select
+                items={Object.fromEntries(listed.map((m) => [m.value, m.name]))}
+                value={shown.model}
+                disabled={!fixed}
+                onValueChange={(model) => {
+                  const to = listed.find((m) => m.value === model)
+                  if (to) choose({ model: to.value, effort: fitEffort(to.efforts, shown.effort) })
+                }}
+              >
+                <SelectTrigger aria-label="Model" className="w-40"><SelectValue /></SelectTrigger>
+                <SelectContent>{listed.map((m) => <SelectItem key={m.value} value={m.value}>{m.name}</SelectItem>)}</SelectContent>
+              </Select>
+              <Select
+                items={EFFORT_NAMES}
+                value={shown.effort}
+                disabled={!fixed}
+                onValueChange={(effort) => {
+                  if (effort) choose({ model: shown.model, effort })
+                }}
+              >
+                <SelectTrigger aria-label="Effort" className="w-32"><SelectValue /></SelectTrigger>
+                {/* every effort, those the model cannot run at not to be chosen: a list that changed under the one chosen
+                    would have Base UI put back the one it began with, unasked */}
+                <SelectContent>{EFFORTS.map((e) => <SelectItem key={e} value={e} disabled={efforts.length > 0 && !efforts.includes(e)}>{EFFORT_NAMES[e]}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            {gone && <FieldDescription data-choice-gone>{modelName(fixed.model)} is no longer offered: new conversations start with {said(DEFAULT_CHOICE, models)}.</FieldDescription>}
+          </FieldContent>
+        </Field>
+      </RadioGroup>
+    </FieldSet>
   )
 }

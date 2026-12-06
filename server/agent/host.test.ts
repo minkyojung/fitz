@@ -13,6 +13,7 @@ import type { Checks } from "../../shared/checks.ts"
 import { WRITE_TOOLS, type Ask, type ModelChoice, type Place } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
+import { openSettings } from "../settings.ts"
 import { fixtureBook } from "./fixture-book.ts"
 import type { Sent } from "./egress.ts"
 import { createAgentHost, type HostEvent } from "./host.ts"
@@ -52,7 +53,7 @@ describe("the host of the conversations", () => {
     sql?.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const make = (name = "talk", { idleMs, closingMs = 0, egress, askModels }: { idleMs?: number; closingMs?: number; egress?: (sent: Sent) => void; askModels?: () => Promise<ModelChoice[] | null> } = {}) => {
+  const make = (name = "talk", { idleMs, closingMs = 0, egress, askModels, settings }: { idleMs?: number; closingMs?: number; egress?: (sent: Sent) => void; askModels?: () => Promise<ModelChoice[] | null>; settings?: ReturnType<typeof openSettings> } = {}) => {
     const sessions = stubSessions(name)
     const store = stubStore(name)
     // ending takes a while, as Claude Code's does (0.4–0.5 s): it writes its file on its way out
@@ -60,7 +61,7 @@ describe("the host of the conversations", () => {
       const session = sessions.open(config)
       return closingMs ? { ...session, close: async () => { await new Promise((r) => setTimeout(r, closingMs)); await session.close() } } : session
     }
-    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }), ...(egress && { egress }), ...(askModels && { askModels }) })
+    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }), ...(egress && { egress }), ...(askModels && { askModels }), ...(settings && { settings }) })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
     return { host, sessions, store, heard }
@@ -403,6 +404,37 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
+  test("a new conversation starts at the choice the translator made last, or at the one set in the settings — of a model offered", async () => {
+    const settings = openSettings(join(dir, "starting", "settings.json"))
+    const { host, sessions } = make("talk", { settings, askModels: async () => STUB_MODELS })
+    const row = (id: string) => ({ ...sql.prepare("SELECT model, effort FROM agent_conversation WHERE id = ?").get(id) })
+    assert.deepEqual((await host.start("start-1")).choice, DEFAULTS)
+
+    // a choice made is kept in the settings, and the next new conversation starts at it — kept, and run so
+    await host.choose("start-1", { model: "claude-haiku-5-5", effort: "high" })
+    assert.deepEqual(settings.get().lastChoice, { model: "claude-haiku-5-5", effort: "high" })
+    assert.deepEqual((await host.start("start-2")).choice, { model: "claude-haiku-5-5", effort: "high" })
+    assert.deepEqual(row("start-2"), { model: "claude-haiku-5-5", effort: "high" })
+    await host.send("start-2", "하나")
+    await settle()
+    assert.deepEqual([sessions.opened[0]!.config.model, sessions.opened[0]!.config.effort], ["claude-haiku-5-5", "high"])
+
+    // one set in the settings: every new conversation starts at it, whatever was chosen since
+    settings.save({ newConversationChoice: { model: "claude-opus-5-5", effort: "max" } })
+    await host.choose("start-2", { model: "claude-haiku-5-5", effort: "low" })
+    assert.deepEqual(settings.get().lastChoice, { model: "claude-haiku-5-5", effort: "low" })
+    assert.deepEqual((await host.start("start-3")).choice, { model: "claude-opus-5-5", effort: "max" })
+
+    // a model no longer offered, once what is offered is known: the default instead
+    assert.deepEqual(await host.models(), STUB_MODELS)
+    settings.save({ newConversationChoice: { model: "claude-gone-1", effort: "high" } })
+    assert.deepEqual((await host.start("start-4")).choice, DEFAULTS)
+
+    // a conversation there already keeps its own
+    assert.deepEqual((await host.start("start-2")).choice, { model: "claude-haiku-5-5", effort: "low" })
+    await host.close()
+  })
+
   test("which models there are, while no conversation's Claude Code runs: asked of one started for that alone, once for all who ask", async () => {
     let asked = 0
     let answer: (models: ModelChoice[] | null) => void = () => {}
@@ -452,7 +484,8 @@ describe("the host of the conversations", () => {
         }
       })() }
     }
-    const host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession, askModels: async () => STUB_MODELS })
+    const settings = openSettings(join(dir, "fallback", "settings.json"))
+    const host = createAgentHost({ book, writer, records, settings, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession, askModels: async () => STUB_MODELS })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
     await host.start("fall-1")
@@ -467,6 +500,8 @@ describe("the host of the conversations", () => {
     assert.deepEqual(heard.flatMap((e) => (e.type === "snapshot" && e.convId === "fall-1" ? [e.choice] : [])).at(-1), choice)
     // Claude Code was not told: it is running at it already
     assert.deepEqual(sessions.opened[0]!.chosen, [])
+    // and it is not the translator's choice: a new conversation starts at the one they made
+    assert.deepEqual(settings.get().lastChoice, { model: "claude-opus-5-5", effort: "max" })
     await host.close()
   })
 

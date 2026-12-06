@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 31
+export const PROTOCOL_VERSION = 32
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -150,6 +150,18 @@ const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.in
 const NoteId = z.strictObject({ id: z.int() })
 
 /** How Claude Code is signed in: whether it is, and how — "claude.ai" (a subscription), "apiKey" (billed by use), "none". */
+/** How hard Claude thinks, as the SDK names the levels, lowest first. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
+export const Effort = z.enum(EFFORTS)
+export type Effort = z.infer<typeof Effort>
+
+/** The model and effort a conversation's Claude is run at, as chosen for it. */
+export const Choice = z.strictObject({ model: z.string().min(1).max(200), effort: Effort })
+export type Choice = z.infer<typeof Choice>
+/** What a new conversation starts at while nothing else is chosen: explicit, as Claude Code's own default is the
+ *  terminal's choice. */
+export const DEFAULT_CHOICE: Choice = { model: "claude-opus-5-5", effort: "medium" }
+
 /** The window's theme, as chosen in View ▸ Appearance or in the settings: the Mac's own, or one of them always. The
  *  shell's to keep and apply (electron/window-state.ts); the page asks for it to be changed (docs/settings.md §2.1). */
 export const THEMES = ["system", "light", "dark"] as const
@@ -205,6 +217,11 @@ export const Settings = z.strictObject({
   /** A term's form filled in and not yet saved — one of the glossary's, or (null) a new one: one form is open at a
    *  time — and what the glossary had of it, which the save is made on top of. */
   termDraft: z.strictObject({ term: z.string().nullable(), values: GlossaryTerm, was: GlossarySeen.nullable() }).nullable(),
+  /** The model and effort the translator last chose for a conversation: what a new one starts at (docs/settings.md
+   *  §2.2). Kept by the server as they are chosen; one Claude Code moved to on its own is not chosen. */
+  lastChoice: Choice.nullable(),
+  /** What every new conversation starts at, chosen in the settings; null: the one chosen last. */
+  newConversationChoice: Choice.nullable(),
 })
 export type Settings = z.infer<typeof Settings>
 

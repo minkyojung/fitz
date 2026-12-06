@@ -73,13 +73,15 @@ async function start(config: ServerConfig, appearance: Appearance, listening: (p
   const bootId = randomUUID()
   // Claude Code's sign-in; in tests, a stand-in told whether it is signed in
   const claude = config.claudeRecording ? stubAccount({ signedIn: config.claudeSignedIn ?? true }) : claudeAccount()
-  const server = createBookServer({ book, writer, settings: openSettings(config.settingsPath), claude, appearance, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
+  // one store of the app's settings, the page's and the host's (what a new conversation starts at)
+  const settings = openSettings(config.settingsPath)
+  const server = createBookServer({ book, writer, settings, claude, appearance, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
   const records = openRecords(config.dbPath)
   // the conversations with Claude; in tests, a recording answers and no Claude Code is started
   const stub = config.claudeRecording ? stubSessions(config.claudeRecording, { pace: 2 }) : null
   const host = config.claudeRecording && stub
-    ? createAgentHost({ book, writer, records, agentDir: config.agentDir, store: stubStore(config.claudeRecording), openSession: stub.open, askModels: stub.askModels })
-    : createAgentHost({ book, writer, records, agentDir: config.agentDir, store: claudeCodeStore({ agentDir: config.agentDir, sessionsDir: config.sessionsDir }) })
+    ? createAgentHost({ book, writer, records, settings, agentDir: config.agentDir, store: stubStore(config.claudeRecording), openSession: stub.open, askModels: stub.askModels })
+    : createAgentHost({ book, writer, records, settings, agentDir: config.agentDir, store: claudeCodeStore({ agentDir: config.agentDir, sessionsDir: config.sessionsDir }) })
   const live = attachLive(server, { writer, host, appearance, token: config.token, bootId })
   server.on("error", (e) => die(`could not listen on 127.0.0.1:${config.port}: ${e.message}`))
   server.listen(config.port, "127.0.0.1", () => listening((server.address() as AddressInfo).port))

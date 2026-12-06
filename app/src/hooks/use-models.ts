@@ -24,3 +24,21 @@ export function useModels(convId: string, again: unknown): ModelChoice[] | null 
   }, [convId, again])
   return models
 }
+
+/** The models Claude Code offers, for no conversation (the settings): as any last said, or, none having said, as a
+ *  Claude Code started for that alone says. Asked as this begins and each time the live channel opens again.
+ *  undefined until the server has answered; null while Claude Code cannot be asked. */
+export function useOfferedModels(): ModelChoice[] | null | undefined {
+  const [models, setModels] = useState<ModelChoice[] | null>()
+  useEffect(
+    () =>
+      live().listen({
+        onOpen: () => live().send({ type: "models" }),
+        onMessage: (message) => {
+          if (message.type === "models" && message.convId === undefined) setModels(message.models)
+        },
+      }),
+    [],
+  )
+  return models
+}

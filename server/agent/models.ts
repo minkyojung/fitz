@@ -2,8 +2,13 @@
 // (models.test.ts).
 import { z } from "zod"
 
-import { EFFORTS, type Effort, type ModelChoice } from "../../shared/live-protocol.ts"
+import { fitEffort } from "../../shared/effort.ts"
+import { EFFORTS, type ModelChoice } from "../../shared/live-protocol.ts"
 import { modelName } from "../../shared/model-name.ts"
+import { DEFAULT_CHOICE, type Choice } from "../../shared/protocol.ts"
+
+// the page fits an effort to a model as the server runs it: one rule, in shared/effort.ts
+export { fitEffort }
 
 /** supportedModels()'s answer, as far as it is read. */
 const Answer = z.array(
@@ -38,10 +43,13 @@ export function modelsFrom(answer: unknown): ModelChoice[] | null {
   return offered
 }
 
-/** The effort a model is run at, given the one chosen: that one, if the model can run at it; else the highest the model
- *  can that is below it, or its lowest. A model that takes no effort keeps what was chosen (Claude Code ignores it). */
-export function fitEffort(efforts: readonly Effort[], chosen: Effort): Effort {
-  if (!efforts.length || efforts.includes(chosen)) return chosen
-  const rank = EFFORTS.indexOf(chosen)
-  return [...efforts].reverse().find((e) => EFFORTS.indexOf(e) < rank) ?? efforts[0]!
+/** What a new conversation starts at (docs/settings.md §2.2): the choice set in the settings, else the one the
+ *  translator made last, else the default. One whose model is not offered — when what is offered is known — is not
+ *  had: the default stands instead. Its effort is fitted to the model (fitEffort). */
+export function startingChoice({ lastChoice, newConversationChoice }: { lastChoice: Choice | null; newConversationChoice: Choice | null }, offered: readonly ModelChoice[] | null): Choice {
+  const wanted = newConversationChoice ?? lastChoice
+  if (!wanted) return DEFAULT_CHOICE
+  if (!offered) return wanted
+  const model = offered.find((m) => m.value === wanted.model)
+  return model ? { model: model.value, effort: fitEffort(model.efforts, wanted.effort) } : DEFAULT_CHOICE
 }

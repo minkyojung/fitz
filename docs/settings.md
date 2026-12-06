@@ -42,13 +42,16 @@ shadcn 블록 `sidebar-13`(대화상자 안의 사이드바)을 쓴다. 블록�
 새 대화를 열면 직전에 쓰던 모델·effort가 골라져 있다. 설정에서 "새 대화는 항상 이 모델로 시작"을 켜면 매번 그 값으로 시작한다.
 
 ```ts
-newConversation: { mode: "last" | "fixed", fixed: Choice | null } | null   // null = "last"
-lastChoice: Choice | null                                                   // 번역가가 마지막에 고른 값
+lastChoice: Choice | null              // 번역가가 마지막에 고른 값. 서버가 고를 때마다 둔다
+newConversationChoice: Choice | null   // 설정에서 "Always the same"으로 정한 값. null = 마지막에 고른 값
 ```
+
+처음 설계의 `{ mode, fixed }` 대신 키 둘로 줄였다: "마지막 값"으로 돌아가면 정해 둔 값은 버린다. 다시 "Always"를 고르면 그때 보이는 값(마지막 값)으로 시작한다.
 
 - 이미 있는 대화의 모델은 지금처럼 대화마다 남는다(`agent_conversation.model`).
 - `lastChoice`는 번역가가 고를 때만 바뀐다. 모델이 거절해 Claude Code가 다른 모델로 바꾼 것(`model_refusal_fallback`)은 고른 것이 아니다.
-- 새 대화를 만드는 곳은 서버(`host.start` → `records.create`)다. 거기서 위 규칙으로 값을 정한다. 고른 모델이 지금 제공되지 않으면(목록이 알려진 경우) 기본값(`DEFAULTS`)으로 시작하고, 설정 창에 그렇다고 보인다. effort는 `fitEffort`로 맞춘다.
+- 새 대화를 만드는 곳은 서버(`host.start` → `records.create`)다. 거기서 위 규칙으로 값을 정한다(`startingChoice`, `server/agent/models.ts`). 고른 모델이 지금 제공되지 않으면(목록이 알려진 경우) 기본값(`DEFAULT_CHOICE`, `shared/protocol.ts`)으로 시작하고, 설정 창에 그렇다고 보인다. effort는 `fitEffort`로 맞춘다. 화면도 같은 규칙으로 보이도록 `fitEffort`는 `shared/effort.ts`로 옮겼다.
+- 설정 창은 모델 목록을 대화 없이 묻는다(live `models`에 `convId` 없이). 서버는 마지막으로 들은 목록을, 없으면 그것만을 위해 띄운 Claude Code에게 물어 답한다(비용 없음).
 
 ### 2.3 번역 원칙
 
@@ -68,7 +71,7 @@ lastChoice: Choice | null                                                   // �
 |---|---|---|---|
 | 1 | 창 뼈대: `dialog` 추가, `settings-dialog.tsx`, 섹션 다섯, 사이드바의 Settings와 ⌘,, 열린 동안 뒤의 단축키 막기 | e2e 하나: 사이드바·⌘,로 열고, 섹션을 바꾸고, Esc로 닫힘. 열린 동안 ⌘L이 Claude 패널을 열지 않음 | **끝남(2026-12-06)**: `e2e/settings.spec.ts` 2개. 창이 열린 동안 Escape·Tab 말고는 어떤 키도 뒤의 화면에 가지 않는다(뒤의 단축키는 모두 window에서 듣는다). 길은 둘이다: 창 안에서 누른 키는 창의 컨트롤이 들은 뒤 창을 나가며 멈추고(`onKeyDown`), 창 밖에서 온 키(열리자마자 눌러 포커스가 아직 창에 들어오기 전)는 window의 capture 단계에서 멈춘다. 둘째가 없으면 ⌘, 바로 뒤의 ⌘L이 Claude 패널을 열었다(15번 반복에 2번). 섹션 상태는 창이 열릴 때 만들어지고 닫히면 사라져, 늘 첫 섹션에서 열린다. 블록의 `hidden md:flex`는 뺐다: 창 최소 폭 720이 768보다 좁아 섹션 목록이 사라진다. 폭은 `min(700px, 100%-2rem)` |
 | 2 | 테마: §2.1의 통로, Appearance 섹션 | 단위: 셸 채널 메시지 검사, 서버의 중계. e2e: 셸 없는 서버에서는 고를 수 없음. 진짜 앱 확인은 마지막 `test:app`에 | **끝남(2026-12-06)**, 진짜 앱 테스트만 6번에서 돈다. 규약 31. `server/appearance.ts`가 셸이 말한 테마를 쥐고, 화면의 요청을 셸에 묻는다(화면의 말만으로는 바꾸지 않는다). 셸–서버 채널: `ServerConfig.theme`(없으면 셸이 없는 것), 서버 → 셸 `{ theme }`(첫 메시지 `ready` 뒤에 몇 번이든), 셸 → 서버 `ShellSays { theme }`(시작 뒤에 몇 번이든, 책을 여는 중에도). 셸은 테마를 바꾸고 `window.json`에 두고 메뉴를 다시 만들고 서버에 알린다. 충돌 뒤 다시 띄운 서버에는 그때의 테마를 준다. 화면은 고른 것을 바로 보이고, 서버가 알린 것이 최종이다(늦게 온 `getTheme` 답은 버린다). 테스트: `server/main.test.ts` 3개(프로세스 사이의 중계, 여는 중에 온 테마, 셸 없음), `e2e/settings.spec.ts` 2개와 `e2e/settings-no-shell.spec.ts` 1개(e2e 하네스가 셸 노릇: 시작 테마를 주고, 묻는 테마를 그대로 되돌려 말한다), `e2e/app.spec.ts` 1개(설정에서 Dark → 창·`window.json`·메뉴, 메뉴에서 Light → 열린 설정, 서버 충돌 뒤에도 Light) |
-| 3 | 새 대화의 모델: `settings.json` 두 키, `host`의 규칙, Agents 섹션 | 단위(`host.test.ts`): last / fixed / 제공되지 않는 모델 / 거절 대체는 기억하지 않음. e2e 하나 | |
+| 3 | 새 대화의 모델: `settings.json` 두 키, `host`의 규칙, Agents 섹션 | 단위(`host.test.ts`): last / fixed / 제공되지 않는 모델 / 거절 대체는 기억하지 않음. e2e 하나 | **끝남(2026-12-06)**. 규약 32. `Choice`·`Effort`는 `shared/protocol.ts`로 옮겼다(`Settings`가 쓰므로. `live-protocol.ts`는 다시 내보낸다). 서버의 설정 저장소 하나를 화면 요청과 `host`가 함께 쓴다. 화면: shadcn `radio-group`(새 파일), 모델·effort는 `Select`. effort 목록은 늘 다섯을 보이고 모델이 못 쓰는 것은 막는다: 목록이 줄어 고른 값이 빠지면 Base UI가 처음 값으로 되돌린다(재현: Opus·Max → Haiku를 고르면 High가 아니라 Medium이 저장됐다). 테스트: `models.test.ts` 6개, `host.test.ts` 1개 + 거절 대체 확인, `live.test.ts` 대화 없는 `models`, `e2e/settings-agents.spec.ts` 3개 |
 | 4 | 번역 원칙: resume 측정, `meta` 키와 요청 둘, 프롬프트 조립, 저장 후 쉬는 Claude Code 닫기, Translation 섹션 | 단위: 프롬프트 조립(기본·고침·비움), 저장·읽기. `docs/data-contract.md` 고침. e2e 하나 | |
 | 5 | 보기만 하는 섹션: 계정, 단축키, About | e2e 하나 | |
 | 6 | 전체 검사, 문서 정리 | `.octave/config.toml`의 check 모두 | |

@@ -11,11 +11,13 @@ import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMess
 import type { BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import type { ContextUsage, ModelChoice } from "../../shared/live-protocol.ts"
+import { DEFAULT_CHOICE } from "../../shared/protocol.ts"
 import { modelsFrom } from "./models.ts"
 import { READ_TOOLS, fitzServer } from "./tools.ts"
 import { contextFrom, planFrom, type Plan } from "./usage.ts"
 
-export const DEFAULTS = { model: "claude-opus-5-5", effort: "medium" } as const
+/** The model and effort a conversation is run at while nothing else is chosen (shared/protocol.ts). */
+export const DEFAULTS = DEFAULT_CHOICE
 export type Effort = NonNullable<Options["effort"]>
 
 const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters), read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version, and its notes), glossary (the agreed Korean forms of names and terms), search (where an exact text is, in the source or the translation) set_translation (write a paragraph's translation), edit_translation (change some words of one), set_glossary_term (set a term's agreed Korean form, or add a term), add_translator_note (a translator's note at some words of a translation) and set_note (translate an author's note, or rewrite a translator's). You cannot open files or pages; ask the translator for anything the tools do not give you.

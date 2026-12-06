@@ -60,6 +60,7 @@ Settings = {
   noteDrafts: { [noteId]: { text, was } } | null,       // 주석을 고치다 만 글 (§3.3)
   newNoteDrafts: { [segmentId]: { at, words, text } } | null, // 새 역주를 쓰다 만 글, 단락마다
   termDraft: { term | null, values, was } | null,      // 용어 칸에 쓰다 만 값. 폼은 한 번에 하나만 열린다
+  lastChoice, newConversationChoice,                   // 새 대화의 모델 — 화면 상태가 아니라 설정(docs/settings.md §2.2)
 }   // null은 아직 정한 적 없음
 ```
 

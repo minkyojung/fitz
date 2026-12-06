@@ -10,7 +10,8 @@ import { Kbd } from "@/components/ui/kbd"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
-const EFFORTS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" }
+/** Each effort as it is said. */
+export const EFFORT_NAMES: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" }
 /** Effort as its step is short enough for a segment. */
 const SHORT: Record<Effort, string> = { low: "Low", medium: "Med", high: "High", xhigh: "XHigh", max: "Max" }
 
@@ -47,14 +48,14 @@ export function ModelEffort({
     setOpenState(next)
     onOpenChange?.(next)
   }
-  const chosen = models.find((m) => m.value === model) ?? { value: model, name: modelName(model), efforts: Object.keys(EFFORTS) as Effort[] }
+  const chosen = models.find((m) => m.value === model) ?? { value: model, name: modelName(model), efforts: Object.keys(EFFORT_NAMES) as Effort[] }
   const list = models.some((m) => m.value === model) ? models : [chosen, ...models]
   const efforts = chosen.efforts.length ? chosen.efforts : [effort]
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<InputGroupButton size="sm" className="h-8 min-w-0 gap-1.5 rounded-full px-2 tracking-[-0.03em]" disabled={disabled} aria-label={`Model and effort: ${chosen.name}, ${EFFORTS[effort]}`} title="Model ⌃⌘1–9 · Effort ⇧⌘/" />}>
+      <PopoverTrigger render={<InputGroupButton size="sm" className="h-8 min-w-0 gap-1.5 rounded-full px-2 tracking-[-0.03em]" disabled={disabled} aria-label={`Model and effort: ${chosen.name}, ${EFFORT_NAMES[effort]}`} title="Model ⌃⌘1–9 · Effort ⇧⌘/" />}>
         <span className="truncate text-foreground">{chosen.name}</span>
-        <span className="shrink-0 text-muted-foreground">{EFFORTS[effort]}</span>
+        <span className="shrink-0 text-muted-foreground">{EFFORT_NAMES[effort]}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="shrink-0 text-muted-foreground" />
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="flex w-56 flex-col gap-1 p-1">
@@ -84,7 +85,7 @@ export function ModelEffort({
           }}
         >
           {efforts.map((e) => (
-            <ToggleGroupItem key={e} value={e} aria-label={EFFORTS[e]} title={EFFORTS[e]} className={`${choice} flex-1 px-0`}>
+            <ToggleGroupItem key={e} value={e} aria-label={EFFORT_NAMES[e]} title={EFFORT_NAMES[e]} className={`${choice} flex-1 px-0`}>
               {SHORT[e]}
             </ToggleGroupItem>
           ))}

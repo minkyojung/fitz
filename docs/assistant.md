@@ -60,7 +60,7 @@ SDK의 기본값은 터미널용이라 앱에 맞지 않는 것이 여럿이다.
 | `includePartialMessages` | `true` | 글자가 오는 대로 보인다 |
 | `extraArgs` | `{ "replay-user-messages": null }` | 번역자의 메시지가 uuid와 함께 되돌아온다(턴 기록의 열쇠) |
 | `resume` | 세션 id | 이어 가기 |
-| `model`, `effort`, `thinking` | 명시. 기본 `claude-opus-5-5` / `medium` | 기본값은 터미널의 선택이다 |
+| `model`, `effort`, `thinking` | 명시. 대화마다 고른 값. 새 대화는 마지막에 고른 값이나 설정에서 정한 값으로, 없으면 `claude-opus-5-5` / `medium`(`docs/settings.md` §2.2) | 기본값은 터미널의 선택이다 |
 | `env` | 자기 환경에서 부모 Claude Code의 변수를 걸러 낸 것 | `env`는 환경 전체를 바꾼다. 로그인에 필요한 변수는 남긴다 |
 | `hooks.Stop` | 함수 하나(SDK 콜백). 되돌려 보낼 글이 있으면 `{decision: "block", reason}`, 없으면 `{}` | §7. 물어볼 곳이 없으면 hook도 없다 |
 | `hooks.UserPromptSubmit` | 함수 하나(SDK 콜백). 앱이 준 메모가 있으면 `additionalContext`로, 없거나 앱이 실패하면 `{}`(메시지는 그대로 간다) | §13. 물어볼 곳이 없으면 hook도 없다 |
