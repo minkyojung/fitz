@@ -1,4 +1,4 @@
-import { Add01Icon, Clock01Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 import { cn } from "cn"
@@ -569,22 +569,42 @@ function SidebarAlign() {
   )
 }
 
-/** The sidebar's trigger beside the window's buttons, drawn where the app measured them (2026-12-06): the buttons at
- *  x 20, y 25, 14 px across and 9 apart; where Electron says the title begins (env(titlebar-area-x)), x 100. The
- *  trigger, the shadcn ghost button (32 px, its icon 8 px in), stands 12 px before that (--window-controls-x,
- *  index.css): its icon at 96, 16 px after the buttons. A browser has neither, so this draws them; the app's own
- *  trigger is fixed to the window. */
+/** The window's own controls beside its buttons, drawn where the app measured them (2026-12-06): the buttons at x 20,
+ *  y 25, 14 px across and 9 apart; the sidebar's trigger at 88 (--window-controls-x: its icon 16 px after them). Back
+ *  and forward (App.tsx's WindowControls): with the sidebar open, at its top row's right end — their icons 12 px in from the end of
+ *  its items' ground, as its content is 12 px in on the left (their buttons end at --sidebar-width − 12, 244); with
+ *  it away, after the trigger, 2 px apart. A browser has neither the buttons nor the place, so this draws them. */
 function TriggerBeside() {
+  const lights = (
+    <div aria-hidden className="absolute top-[25px] left-[20px] flex gap-[9px]">
+      {["bg-[#ff5f57]", "bg-[#febc2e]", "bg-[#28c840]"].map((color) => <span key={color} className={cn("size-[14px] rounded-full", color)} />)}
+    </div>
+  )
+  const control = (label: string, icon: typeof SidebarLeftIcon, left: number, more: { pressed?: boolean; disabled?: boolean } = {}) => (
+    <Button variant="ghost" size="icon-sm" aria-label={label} className="absolute top-4 text-muted-foreground aria-pressed:text-foreground" style={{ left }} aria-pressed={more.pressed} disabled={more.disabled}>
+      <HugeiconsIcon icon={icon} strokeWidth={2} />
+    </Button>
+  )
   return (
-    <section className="flex flex-col gap-2">
-      <h3 className="text-xs font-medium text-muted-foreground">Beside the window's buttons: the icon 16 px after them</h3>
-      <div className="relative h-16 w-[17rem] overflow-hidden rounded-xl border bg-sidebar">
-        <div aria-hidden className="absolute top-[25px] left-[20px] flex gap-[9px]">
-          {["bg-[#ff5f57]", "bg-[#febc2e]", "bg-[#28c840]"].map((color) => <span key={color} className={cn("size-[14px] rounded-full", color)} />)}
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2">
+        <h3 className="text-xs font-medium text-muted-foreground">Sidebar open: back and forward at its top row's right end</h3>
+        <div className="relative h-16 w-[16rem] overflow-hidden rounded-xl border bg-sidebar">
+          {lights}
+          {control("Toggle Sidebar", SidebarLeftIcon, 88, { pressed: true })}
+          {control("Back", ArrowLeft01Icon, 244 - 66)}
+          {control("Forward", ArrowRight01Icon, 244 - 32, { disabled: true })}
         </div>
-        <Button variant="ghost" size="icon-sm" aria-label="Toggle Sidebar" className="absolute top-4 left-[88px] text-muted-foreground aria-pressed:text-foreground" aria-pressed>
-          <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={2} />
-        </Button>
+      </div>
+      <div className="flex flex-col gap-2">
+        <h3 className="text-xs font-medium text-muted-foreground">Sidebar away: after the trigger; the header begins 8 px after them</h3>
+        <div className="relative h-16 w-[26rem] overflow-hidden rounded-xl border bg-background">
+          {lights}
+          {control("Toggle Sidebar", SidebarLeftIcon, 88)}
+          {control("Back", ArrowLeft01Icon, 122)}
+          {control("Forward", ArrowRight01Icon, 156, { disabled: true })}
+          <span className="absolute top-[22px] left-[196px] text-sm text-muted-foreground">The Fish That Ate the Whale</span>
+        </div>
       </div>
     </section>
   )

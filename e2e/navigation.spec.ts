@@ -59,6 +59,28 @@ test("back and forward go through the chapters and the glossary gone to, each wh
   await shows(page, long.title)
 })
 
+test("the buttons beside the window's go back and forward as the keys do, and only where there is somewhere to go", async ({ page, door, sql }) => {
+  const [first, second] = sql.prepare("SELECT id, title FROM chapter ORDER BY idx LIMIT 2").all().map((r) => ({ id: Number(r.id), title: String(r.title) }))
+  const backButton = page.getByRole("button", { name: "Back", exact: true })
+  const forwardButton = page.getByRole("button", { name: "Forward", exact: true })
+  await page.goto(door)
+  await shows(page, first!.title)
+  await expect(backButton).toBeDisabled()
+  await expect(forwardButton).toBeDisabled()
+  await page.locator(`[data-chapter-id="${second!.id}"] button`).click()
+  await expect(backButton).toBeEnabled()
+  await backButton.click()
+  await shows(page, first!.title)
+  await expect(backButton).toBeDisabled()
+  await expect(forwardButton).toBeEnabled()
+  // with the sidebar away, they are after its trigger, and still go
+  await page.locator("[data-slot=sidebar-trigger]").click()
+  await expect(page.locator("[data-slot=sidebar][data-state=collapsed]")).toHaveCount(1)
+  await forwardButton.click()
+  await shows(page, second!.title)
+  await expect(forwardButton).toBeDisabled()
+})
+
 test("the stages are places too; the keys work while a paragraph is being written", async ({ page, door, sql }) => {
   const first = sql.prepare("SELECT id, title FROM chapter ORDER BY idx LIMIT 1").get()!
   await page.goto(door)

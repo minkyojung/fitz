@@ -1,6 +1,7 @@
-import { ArrowExpand01Icon } from "@hugeicons/core-free-icons"
+import { ArrowExpand01Icon, ArrowLeft01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
+import { cn } from "cn"
 import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
 
@@ -29,7 +30,7 @@ import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
 import type { ConversationStatus as Status } from "@/lib/conversation-status"
-import { historyOf, leave, replace, step, visit, type History } from "@/lib/nav-history"
+import { canBack, canForward, historyOf, leave, replace, step, visit, type History } from "@/lib/nav-history"
 import { atTop, onScreen } from "@/lib/on-screen"
 import { settingsSaver } from "@/lib/settings-saver"
 
@@ -268,7 +269,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
       <SidebarProvider className="h-svh" open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <title>{book.title}</title>
         {watching && <WatchConversation convId={chat.convId} onStatus={setClosedStatus} />}
-        <WindowControls />
+        <WindowControls back={{ can: !!history && canBack(history), go: () => travel(-1) }} forward={{ can: !!history && canForward(history), go: () => travel(1) }} />
         <Boundary name="sidebar" what="The sidebar could not be shown">
           <AppSidebar
             book={book}
@@ -409,12 +410,24 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
  *  the sidebar is open or away, which a trigger in the sidebar or in the middle's header would not be. Where the
  *  buttons end (--window-controls-x, index.css), 8 px down as the inset sidebar and the middle are, as tall as the
  *  header: level with them. */
-function WindowControls() {
-  const { open } = useSidebar()
+function WindowControls({ back, forward }: { back: { can: boolean; go: () => void }; forward: { can: boolean; go: () => void } }) {
+  const { open, isMobile } = useSidebar()
+  // back and forward at the end of the sidebar's top row while it is beside the middle — their icons as far in from
+  // the end of its items' ground (--sidebar-width less 8) as its content is from their start, 12 px; with it away (or
+  // a sheet, in a narrow window), after the trigger: the three buttons, 2 px apart. They go with the sidebar, as fast.
+  const beside = open && !isMobile
   return (
-    <div className="fixed top-2 left-(--window-controls-x) z-20 flex h-(--header-height) items-center">
+    <div className={cn("fixed top-2 left-(--window-controls-x) z-20 flex h-(--header-height) items-center gap-0.5 transition-[width] duration-200 ease-linear", beside ? "w-[calc(var(--sidebar-width)-var(--window-controls-x)-12px)]" : "w-25")}>
       {/* quiet as the breadcrumb is, and its own colour while the sidebar is open, as the panel's button is */}
       <SidebarTrigger className="app-no-drag text-muted-foreground aria-pressed:text-foreground" aria-pressed={open} />
+      <div className="ml-auto flex items-center gap-0.5">
+        <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Back" title="Back (⌘[)" disabled={!back.can} onClick={back.go}>
+          <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} />
+        </Button>
+        <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Forward" title="Forward (⌘])" disabled={!forward.can} onClick={forward.go}>
+          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} />
+        </Button>
+      </div>
     </div>
   )
 }
@@ -432,8 +445,9 @@ function WindowHeader({ book, crumb, actions, side }: {
 }) {
   return (
     // with the sidebar away, what begins it clears the window's buttons and the sidebar's trigger (WindowControls): the
-    // trigger's x, its 32 px and a gap of 8, less the middle's 8 px margin and the header's own 16 px: 16 px past its x
-    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--window-controls-x)+--spacing(4))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--window-controls-x)+--spacing(4))]">
+    // trigger's x, it and back and forward (100 px) and a gap of 8, less the middle's 8 px margin and the header's own
+    // 16 px: 84 px past its x
+    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--window-controls-x)+--spacing(21))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--window-controls-x)+--spacing(21))]">
       <div className="flex min-w-0 items-center gap-2 px-4">
         <Breadcrumb className="min-w-0">
           <BreadcrumbList className="flex-nowrap">
