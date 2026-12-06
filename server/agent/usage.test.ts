@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { contextFrom, planFrom } from "./usage.ts"
+import { contextFrom, planFrom, planOf } from "./usage.ts"
 
 describe("the context's use", () => {
   test("in all, and by what fills it", () => {
@@ -53,18 +53,34 @@ describe("the plan's limits", () => {
       model_scoped: [{ display_name: "Fable", utilization: 40, resets_at: "2026-12-06T22:59:59.880428+00:00" }],
       extra_usage: { is_enabled: false }, limits: [{ kind: "weekly_all", group: "weekly", percent: 28, severity: "normal", is_active: false }],
     })
-    assert.deepEqual(planFrom(said), {
+    const fable = { label: "Current week (Fable)", percent: 40, resetsAt: "2026-12-06T22:59:59.880428+00:00" }
+    const read = planFrom(said)!
+    assert.deepEqual(read, {
       windows: [
         { label: "Current session", percent: 12, resetsAt: "2026-12-06T23:00:00.778780+00:00" },
         { label: "Current week (all models)", percent: 28, resetsAt: "2026-12-06T23:00:00.778780+00:00" },
-        { label: "Current week (Fable)", percent: 40, resetsAt: "2026-12-06T22:59:59.880428+00:00" },
       ],
+      scoped: [fable],
     })
+    assert.deepEqual(planOf(read, null)!.windows.map((w) => w.label), ["Current session", "Current week (all models)", "Current week (Fable)"])
+  })
+
+  test("each model's week not said is not known — not none: it is shown as last known; said empty, there are none", () => {
+    const fable = { label: "Current week (Fable)", percent: 58, resetsAt: "2026-12-06T22:59:59+00:00" }
+    // as a Claude Code in the middle of a conversation answers: from what it has kept, no model_scoped
+    const kept = planFrom(answer({ five_hour: null, seven_day: window(49) }))!
+    assert.equal(kept.scoped, null)
+    assert.deepEqual(planOf(kept, [fable])!.windows.map((w) => w.label), ["Current week (all models)", "Current week (Fable)"])
+    assert.deepEqual(planOf(kept, null)!.windows.map((w) => w.label), ["Current week (all models)"])
+    // said, and empty: none, whatever was known
+    const none = planFrom(answer({ seven_day: window(49), model_scoped: [] }))!
+    assert.deepEqual(none.scoped, [])
+    assert.deepEqual(planOf(none, [fable])!.windows.map((w) => w.label), ["Current week (all models)"])
   })
 
   test("none where the plan's limits do not apply, are not known, or the answer has another shape", () => {
     assert.equal(planFrom(answer(null, false)), null)
-    assert.equal(planFrom(answer({ five_hour: null, seven_day: null })), null)
+    assert.equal(planOf(planFrom(answer({ five_hour: null, seven_day: null }))!, null), null)
     assert.equal(planFrom(answer({ seven_day: { utilization: "28%", resets_at: null } })), null)
     assert.equal(planFrom({ renamed: true }), null)
   })

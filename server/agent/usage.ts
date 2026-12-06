@@ -37,20 +37,39 @@ const PlanAnswer = z.object({
     .nullable(),
 })
 
+/** The plan's limits as one answer says them: its windows, and each model's own week apart (`scoped`) — null when the
+ *  answer does not say them, which is not that there are none. Claude Code leaves them out of an answer it gives from
+ *  what it has kept rather than asked for (the SDK: "absent when nothing is known about them"; in its code, an
+ *  answer "seeded" has no limits[] to make them from), as a Claude Code in the middle of a conversation answers;
+ *  an empty list is that there are none. */
+export interface Plan {
+  windows: PlanUsage["windows"]
+  scoped: PlanUsage["windows"] | null
+}
+
 /** How much of each of the plan's limits is used, named as Claude Code's own /usage names them. Null when the plan's
  *  limits do not apply (an API key) or are not known, or for an answer of another shape. */
-export function planFrom(answer: unknown): PlanUsage | null {
+export function planFrom(answer: unknown): Plan | null {
   const read = PlanAnswer.safeParse(answer)
   if (!read.success || !read.data.rate_limits_available || !read.data.rate_limits) return null
   const limits = read.data.rate_limits
   const windows: PlanUsage["windows"] = []
-  const add = (label: string, window: z.infer<typeof Window>) => {
-    if (window?.utilization != null) windows.push({ label, percent: window.utilization, resetsAt: window.resets_at })
+  const add = (to: PlanUsage["windows"], label: string, window: z.infer<typeof Window>) => {
+    if (window?.utilization != null) to.push({ label, percent: window.utilization, resetsAt: window.resets_at })
   }
-  add("Current session", limits.five_hour)
-  add("Current week (all models)", limits.seven_day)
-  add("Current week (Opus)", limits.seven_day_opus)
-  add("Current week (Sonnet)", limits.seven_day_sonnet)
-  for (const scoped of limits.model_scoped ?? []) add(`Current week (${scoped.display_name})`, scoped)
+  add(windows, "Current session", limits.five_hour)
+  add(windows, "Current week (all models)", limits.seven_day)
+  add(windows, "Current week (Opus)", limits.seven_day_opus)
+  add(windows, "Current week (Sonnet)", limits.seven_day_sonnet)
+  if (!limits.model_scoped) return { windows, scoped: null }
+  const scoped: PlanUsage["windows"] = []
+  for (const model of limits.model_scoped) add(scoped, `Current week (${model.display_name})`, model)
+  return { windows, scoped }
+}
+
+/** The plan's limits to show: an answer's windows, and each model's week as it says them — or, when it does not, as
+ *  last known (`known`). None when there is nothing to show. */
+export function planOf(plan: Plan, known: PlanUsage["windows"] | null): PlanUsage | null {
+  const windows = [...plan.windows, ...(plan.scoped ?? known ?? [])]
   return windows.length ? { windows } : null
 }

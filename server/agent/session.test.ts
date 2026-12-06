@@ -11,7 +11,7 @@ import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
-import { askModels, openSession, sessionOptions, type SessionConfig } from "./session.ts"
+import { askModels, askPlan, openSession, sessionOptions, type SessionConfig } from "./session.ts"
 
 describe("the options a Claude Code is started with", () => {
   let dir: string
@@ -115,6 +115,23 @@ describe("the options a Claude Code is started with", () => {
     const sent: unknown[] = []
     for await (const message of prompt) sent.push(message)
     assert.deepEqual(sent, [])
+  })
+
+  test("the plan's limits are asked of a Claude Code fenced as a conversation's, that keeps nothing, and ended", async () => {
+    let options: Options | null = null
+    let ended = false
+    const sdk = {
+      query: ((args: { options: Options }) => {
+        options = args.options
+        return {
+          usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({ rate_limits_available: true, rate_limits: { seven_day: { utilization: 49, resets_at: null }, model_scoped: [{ display_name: "Fable", utilization: 58, resets_at: null }] } }),
+          return: async () => { ended = true },
+        }
+      }) as unknown as typeof query,
+    }
+    assert.deepEqual(await askPlan(dir, sdk), { windows: [{ label: "Current week (all models)", percent: 49, resetsAt: null }], scoped: [{ label: "Current week (Fable)", percent: 58, resetsAt: null }] })
+    assert.deepEqual([options!.persistSession, options!.tools, options!.settingSources], [false, [], []])
+    assert.ok(ended)
   })
 
   test("asked and not answered, the Claude Code started to ask is still ended", async () => {

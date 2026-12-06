@@ -19,6 +19,7 @@ import { createAgentHost, type HostEvent } from "./host.ts"
 import { FIXTURE_PARAGRAPHS } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
 import { DEFAULTS, type Session, type SessionConfig } from "./session.ts"
+import type { Plan } from "./usage.ts"
 import { STUB_CONTEXT, STUB_MODELS, STUB_PLAN, recording, stubSessions, stubStore } from "./stub-session.ts"
 import { makeWrite } from "./tools.ts"
 
@@ -495,6 +496,52 @@ describe("the host of the conversations", () => {
     await settle()
     assert.equal(heard.filter((e) => e.type === "titled").length, 1)
     await host.close()
+  })
+
+  test("each model's week the running Claude Code leaves out is asked once of one started for it, then kept", async () => {
+    const week = { label: "Current week (all models)", percent: 49, resetsAt: "2026-12-06T23:00:00+00:00" }
+    const fable = { label: "Current week (Fable)", percent: 58, resetsAt: "2026-12-06T23:00:00+00:00" }
+    const sessions = stubSessions("talk")
+    // as one in the middle of a conversation answers: from what it has kept, each model's week not said
+    let answer: Plan = { windows: [week], scoped: null }
+    const openSession = (config: SessionConfig): Session => ({ ...sessions.open(config), planUsage: async () => answer })
+    let asked = 0
+    const host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession, askPlan: async () => { asked++; return { windows: [week], scoped: [fable] } } })
+    await host.start("plan-1")
+    await host.send("plan-1", "하나")
+    await settle()
+    const labels = async () => (await host.usage("plan-1")).plan?.windows.map((w) => w.label)
+    assert.deepEqual(await labels(), ["Current week (all models)", "Current week (Fable)"])
+    assert.equal(asked, 1)
+    // known now: shown as last known, not asked again
+    assert.deepEqual(await labels(), ["Current week (all models)", "Current week (Fable)"])
+    assert.equal(asked, 1)
+    // said by the running one: as it says; said empty: none
+    answer = { windows: [week], scoped: [{ ...fable, percent: 61 }] }
+    assert.deepEqual((await host.usage("plan-1")).plan?.windows.at(-1)?.percent, 61)
+    answer = { windows: [week], scoped: [] }
+    assert.deepEqual(await labels(), ["Current week (all models)"])
+    answer = { windows: [week], scoped: null }
+    assert.deepEqual(await labels(), ["Current week (all models)"])
+    assert.equal(asked, 1)
+    await host.close()
+  })
+
+  test("each model's week that cannot be asked is left out, and the rest is shown", async () => {
+    const sessions = stubSessions("talk")
+    const openSession = (config: SessionConfig): Session => ({ ...sessions.open(config), planUsage: async () => ({ windows: [{ label: "Current week (all models)", percent: 49, resetsAt: null }], scoped: null }) })
+    const said = mock.method(console, "error", () => {})
+    const host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession, askPlan: async () => { throw new Error("no Claude Code") } })
+    try {
+      await host.start("plan-2")
+      await host.send("plan-2", "하나")
+      await settle()
+      assert.deepEqual((await host.usage("plan-2")).plan?.windows.map((w) => w.label), ["Current week (all models)"])
+      assert.match(String(said.mock.calls[0]?.arguments.join(" ")), /week of the plan could not be asked: no Claude Code/)
+    } finally {
+      said.mock.restore()
+      await host.close()
+    }
   })
 
   test("what Claude Code cannot answer of how much is used is none, and the rest is answered", async () => {

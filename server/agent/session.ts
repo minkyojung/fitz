@@ -10,10 +10,10 @@ import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMess
 
 import type { BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
-import type { ContextUsage, ModelChoice, PlanUsage } from "../../shared/live-protocol.ts"
+import type { ContextUsage, ModelChoice } from "../../shared/live-protocol.ts"
 import { modelsFrom } from "./models.ts"
 import { READ_TOOLS, fitzServer } from "./tools.ts"
-import { contextFrom, planFrom } from "./usage.ts"
+import { contextFrom, planFrom, type Plan } from "./usage.ts"
 
 export const DEFAULTS = { model: "claude-opus-5-5", effort: "medium" } as const
 export type Effort = NonNullable<Options["effort"]>
@@ -206,6 +206,22 @@ export async function askModels(cwd: string, sdk: { query: typeof query } = { qu
 /** How long a Claude Code being ended is given to exit of itself. */
 const CLOSING_MS = 2000
 
+/** How much of the plan's limits is used, asked of a Claude Code started for that alone, as askModels is (nothing is
+ *  sent, nothing is kept): it asks the plan's own answer, each model's week with it, where one in the middle of a
+ *  conversation answers from what it has kept, without them (usage.ts; measured 2026-12-06: Fable's week said each
+ *  time, four times over). Null when the answer cannot be read. */
+export async function askPlan(cwd: string, sdk: { query: typeof query } = { query }): Promise<Plan | null> {
+  mkdirSync(cwd, { recursive: true })
+  const input = inbox()
+  const q = sdk.query({ prompt: input, options: { ...fenced(cwd), persistSession: false } })
+  try {
+    return planFrom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }))
+  } finally {
+    input.close()
+    await q.return(undefined)
+  }
+}
+
 export type Session = ReturnType<typeof openSession>
 
 /** One conversation's Claude Code: started with the first message, kept open between turns. `sdk` is the SDK's query,
@@ -248,7 +264,7 @@ export function openSession(config: SessionConfig, sdk: { query: typeof query } 
     },
     /** How much of the plan's limits is used, as /usage says it — an API the SDK marks experimental: read in usage.ts
      *  alone, and none when it is not as it was. */
-    planUsage: async (): Promise<PlanUsage | null> => planFrom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })),
+    planUsage: async (): Promise<Plan | null> => planFrom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })),
     /** End the session: what it is sent ends, and Claude Code exits of itself, saying what it has left to say on the
      *  way — what of the conversation it could not save comes only then (measured 2026-12-06: idle, it exits 35 ms
      *  after). Then return(), not close(): it resolves once Claude Code has exited — at once if it has, or, if it is

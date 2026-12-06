@@ -18,7 +18,8 @@ import { egressLog, type Sent } from "./egress.ts"
 import type { SessionStore } from "./keep.ts"
 import { describePlace } from "./place.ts"
 import type { Records } from "./records.ts"
-import { DEFAULTS, askModels as askClaudeCode, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
+import { DEFAULTS, askModels as askClaudeCode, askPlan as askClaudeCodePlan, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
+import { planOf, type Plan } from "./usage.ts"
 import { previewWrite } from "./tools.ts"
 
 /** A conversation as it stands. */
@@ -111,7 +112,7 @@ function fallbackOf(message: unknown): string | null {
   return typeof m.fallback_model === "string" && m.fallback_model ? m.fallback_model : null
 }
 
-export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, askModels = openSession === startClaudeCode ? () => askClaudeCode(agentDir) : async () => null, idleMs = IDLE_MS, egress = egressLog(join(agentDir, "egress.jsonl")) }: {
+export function createAgentHost({ book, writer, records, store, agentDir, openSession = startClaudeCode, askModels = openSession === startClaudeCode ? () => askClaudeCode(agentDir) : async () => null, askPlan = openSession === startClaudeCode ? () => askClaudeCodePlan(agentDir) : async () => null, idleMs = IDLE_MS, egress = egressLog(join(agentDir, "egress.jsonl")) }: {
   book: BookReader
   writer: Writer
   records: Records
@@ -124,6 +125,9 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   /** How the models are asked while no conversation's Claude Code runs: of a Claude Code started for that alone — by
    *  default with the real one, and with a stand-in, none (a stand-in's own, or none at all). */
   askModels?: () => Promise<ModelChoice[] | null>
+  /** How the plan's limits are asked with each model's week, once, when no answer has said them: of a Claude Code
+   *  started for that alone, as askModels. */
+  askPlan?: () => Promise<Plan | null>
   /** How long one is left idle before it is ended. */
   idleMs?: number
   /** Where what goes to the model is recorded: by default beside Claude's working folder's files, in egress.jsonl. */
@@ -186,6 +190,10 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
   const conversations = new Map<string, Held>()
   /** How much of the plan's limits is used, as any conversation's Claude Code last said. */
   let lastPlan: PlanUsage | null = null
+  /** Each model's week (Fable's…), as last said: an answer that does not say them is shown with these (usage.ts). */
+  let lastScoped: PlanUsage["windows"] | null = null
+  /** The asking of a Claude Code started for each model's week, while it is under way: one for all who ask meanwhile. */
+  let planning: Promise<Plan | null> | null = null
   /** The models Claude Code offers, as any last said. */
   let lastModels: ModelChoice[] | null = null
   /** The asking of a Claude Code started for that alone, while it is under way: one for all who ask meanwhile. */
@@ -461,7 +469,19 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
         }
       }
       const context = await asked((s) => s.contextUsage(), "How much of the context is used")
-      const plan = await asked((s) => s.planUsage(), "How much of the plan is used")
+      const said = await asked((s) => s.planUsage(), "How much of the plan is used")
+      if (said?.scoped) lastScoped = said.scoped
+      // each model's week never said: asked once of a Claude Code started for it (nothing is spent)
+      if (said && !said.scoped && !lastScoped) {
+        planning ??= askPlan()
+          .catch((e: unknown) => {
+            console.error("Each model's week of the plan could not be asked:", e instanceof Error ? e.message : String(e))
+            return null
+          })
+          .finally(() => { planning = null })
+        lastScoped = (await planning)?.scoped ?? lastScoped
+      }
+      const plan = said && planOf(said, lastScoped)
       if (plan) lastPlan = plan
       return { context, plan: plan ?? lastPlan }
     },

@@ -141,7 +141,8 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         },
         async planUsage() {
           record.usageAsked++
-          return STUB_PLAN
+          // as a Claude Code answers that says each model's week, and has none
+          return { windows: STUB_PLAN.windows, scoped: [] }
         },
         async models() {
           return STUB_MODELS
