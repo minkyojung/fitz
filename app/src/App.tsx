@@ -208,17 +208,20 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   const hereNow = () => (translating ? atTop(body.current) : null) ?? atHere
   // what chapters show, kept: a chapter gone to is asked for first, and the window changes once it is there
   const [chapterData] = useState(() => cacheOf(loadChapter))
+  // and the book's notes tied to no paragraph, which review shows above every chapter's list: under 0, the book's
+  const [unlinkedNotes] = useState(() => cacheOf(() => request("listUnlinkedNotes", {})))
   const [, startTransition] = useTransition()
   const arriving = useRef(0)
-  /** Change the window to show `to`, once what it shows is there: a chapter in translation not yet had is asked for
-   *  first, the window as it is meanwhile (React's transition: nothing between the two, no placeholder), then changed
-   *  at once; anything else at once. Asked to go elsewhere meanwhile, only the last goes. */
+  /** Change the window to show `to`, once what it shows is there: a chapter not yet had (in review, with the notes
+   *  above its list) is asked for first, the window as it is meanwhile (React's transition: nothing between the two, no
+   *  placeholder), then changed at once; anything else at once. Asked to go elsewhere meanwhile, only the last goes. */
   const arrive = (to: { stage: Stage; chapterId: number; middle: Middle }, apply: () => void) => {
     const ticket = ++arriving.current
-    if (to.middle !== "chapter" || to.stage !== "translate" || chapterData.peek(to.chapterId, changes) !== undefined) return apply()
+    const wanted = to.middle !== "chapter" ? [] : [chapterData.peek(to.chapterId, changes) === undefined && chapterData.get(to.chapterId, changes), to.stage === "review" && unlinkedNotes.peek(0, changes) === undefined && unlinkedNotes.get(0, changes)].filter((p) => p !== false)
+    if (wanted.length === 0) return apply()
     startTransition(async () => {
       // one that cannot be had is shown as it fails, in its place
-      await chapterData.get(to.chapterId, changes).catch(() => undefined)
+      await Promise.allSettled(wanted)
       if (ticket === arriving.current) startTransition(apply)
     })
   }
@@ -270,7 +273,6 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
-
   // the settings: ⌘, as a Mac app has it, from anywhere, an editor included; by where the key is, as ⌘[
   const [settingsOpen, setSettingsOpen] = useState(false)
   useEffect(() => {
@@ -386,6 +388,8 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                       <ReviewView
                         key={chapter.id}
                         chapter={chapter}
+                        data={chapterData}
+                        unlinkedNotes={unlinkedNotes}
                         chapters={chapters}
                         pages={pages}
                         arrivalPage={arrivalPage}
@@ -397,9 +401,11 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                         onScanSize={setScanSize}
                         onChapter={(id, pageNo) => {
                           // reading on into the next chapter: where the translator is moves on, no place is added
-                          setHistory((was) => was && replace(was, { stage, chapterId: id, middle, segmentId: null }))
-                          setPickedId(id)
-                          setArrivalPage(pageNo)
+                          arrive({ stage, chapterId: id, middle }, () => {
+                            setHistory((was) => was && replace(was, { stage, chapterId: id, middle, segmentId: null }))
+                            setPickedId(id)
+                            setArrivalPage(pageNo)
+                          })
                         }}
                       />
                     ) : chapter ? (
