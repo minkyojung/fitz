@@ -50,7 +50,7 @@ export function ModelEffort({
   const efforts = chosen.efforts.length ? chosen.efforts : [effort]
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<InputGroupButton size="sm" className="h-8 min-w-0 gap-1.5 rounded-full px-2 tracking-[-0.03em]" disabled={disabled} aria-label={`Model and effort: ${chosen.name}, ${EFFORTS[effort]}`} />}>
+      <PopoverTrigger render={<InputGroupButton size="sm" className="h-8 min-w-0 gap-1.5 rounded-full px-2 tracking-[-0.03em]" disabled={disabled} aria-label={`Model and effort: ${chosen.name}, ${EFFORTS[effort]}`} title="Model ⌃⌘1–9 · Effort ⇧⌘/" />}>
         <span className="truncate text-foreground">{chosen.name}</span>
         <span className="shrink-0 text-muted-foreground">{EFFORTS[effort]}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="shrink-0 text-muted-foreground" />

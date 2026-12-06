@@ -39,4 +39,20 @@ test("the model and effort are chosen in the place to write, kept, and as the se
   await popover.getByRole("button", { name: "Haiku 5.5" }).click()
   await expect(button).toHaveAccessibleName("Model and effort: Haiku 5.5, High")
   await expect(popover.getByRole("group", { name: "Effort" }).getByRole("button")).toHaveText(["Low", "Med", "High"])
+  await page.keyboard.press("Escape")
+
+  // the keys, while writing: ⌃⌘1 the first model offered, ⇧⌘/ the next effort it can run at, round after its highest
+  await composer.click()
+  await page.keyboard.press("Control+Meta+1")
+  await expect(button).toHaveAccessibleName("Model and effort: Opus 5.5, High")
+  await page.keyboard.press("Meta+Shift+Slash")
+  await expect(button).toHaveAccessibleName("Model and effort: Opus 5.5, Extra high")
+  await page.keyboard.press("Control+Meta+2")
+  await expect(button).toHaveAccessibleName("Model and effort: Haiku 5.5, High")
+  await page.keyboard.press("Meta+Shift+Slash")
+  await expect(button).toHaveAccessibleName("Model and effort: Haiku 5.5, Low")
+  // a model there is not is nothing; and nothing was typed
+  await page.keyboard.press("Control+Meta+9")
+  await expect(button).toHaveAccessibleName("Model and effort: Haiku 5.5, Low")
+  await expect(composer).toHaveValue("")
 })

@@ -1,10 +1,10 @@
 import { Add01Icon, Clock01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { emptyConversation } from "@shared/fold.ts"
-import { WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
+import { EFFORTS, WRITE_TOOLS, type Place } from "@shared/live-protocol.ts"
 import type { AgentChange } from "@shared/protocol.ts"
 
 import { ConversationView } from "@/components/agent/conversation-view"
@@ -18,6 +18,7 @@ import { request } from "@/data/api"
 import { chooseConversation, useClaude, useConversations, windowConversation } from "@/hooks/use-claude"
 import { useClaudeAuth } from "@/hooks/use-claude-auth"
 import { useLoad } from "@/hooks/use-load"
+import { modelKey, nextEffort } from "@/lib/model-keys"
 import { useModels } from "@/hooks/use-models"
 import { useNow } from "@/hooks/use-now"
 
@@ -90,9 +91,33 @@ export function ClaudePanel({ changes, place }: {
 /** One conversation: what was said, what Claude is doing, and a place to write. */
 function Thread({ convId, changes, place }: { convId: string; changes: number; place: () => Place | null }) {
   const { conversation, asks, error, working, send, stop, answer, choice, choose } = useClaude(convId)
-  // the models offered, asked for each time the model's popover opens (a Claude Code started since may know them)
+  // the models offered, asked for as the panel opens, each time the model's popover opens and after each turn: a
+  // Claude Code started since knows them
   const [choosing, setChoosing] = useState(false)
-  const models = useModels(convId, choosing)
+  const turnsEnded = conversation?.items.filter((item) => item.type === "turn").length ?? 0
+  const models = useModels(convId, `${choosing}:${turnsEnded}`)
+  // ⌃⌘1… the models as offered, ⇧⌘/ the chosen model's next effort: from anywhere while the panel is open, the place
+  // to write included (model-keys.ts). The server fits an effort to the model, and says back what is chosen.
+  const onModelKey = useEffectEvent((event: KeyboardEvent) => {
+    const key = modelKey(event)
+    if (!key || !choice || signedOut) return
+    const offered = models ?? []
+    if (key.kind === "model") {
+      const model = offered[key.index]
+      if (!model) return
+      event.preventDefault()
+      if (model.value !== choice.model) choose({ model: model.value, effort: choice.effort })
+      return
+    }
+    event.preventDefault()
+    const efforts = offered.find((m) => m.value === choice.model)?.efforts ?? EFFORTS
+    choose({ model: choice.model, effort: nextEffort(efforts, choice.effort) })
+  })
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => onModelKey(event)
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [])
   const items = conversation?.items ?? []
   // asked after as the panel opens, and again after each turn that ended for want of a sign-in
   const { auth, signIn, opened } = useClaudeAuth(items.filter((item) => item.type === "turn" && SIGN_IN_ERRORS.has(item.reason)).length)
