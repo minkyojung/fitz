@@ -132,6 +132,14 @@
 }
 
 @layer base {
+  /* No scrollbar anywhere: everything still scrolls by wheel, trackpad and keys. */
+  * {
+    scrollbar-width: none !important;
+  }
+  *::-webkit-scrollbar {
+    display: none;
+  }
+
   /* The window's buttons are over the page, and do not grow with it: env() says where the title would begin after
      them, and is nothing in a browser and in full screen. The header is as tall as they need, less the margin above
      and below it. What stands beside them (the sidebar's trigger) begins 12 px before that, as Electron leaves 20 px
