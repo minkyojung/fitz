@@ -104,7 +104,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
             for (const use of toolUses(next)) await useTool(use)
           }
         })(),
-        send(text: string) {
+        send(text: string, uuid?: string) {
           record.sent.push(text)
           // the app is asked for a note to go with it, as Claude Code's UserPromptSubmit hook asks (session.ts); one
           // that cannot be given leaves the message to go without it, as there
@@ -116,11 +116,14 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
             }
           }
           interrupted = false
-          const messages = turns[turn++ % turns.length]!
+          const recorded = turns[turn++ % turns.length]!
+          // the uuid Claude Code echoes for this message: the one it was sent under, as Claude Code does — in the
+          // recording, the one it was recorded under, said again wherever the turn names it
+          const echo = recorded.find((m) => m.type === "user" && typeof (m as { message: { content: unknown } }).message.content === "string") as { uuid?: string } | undefined
+          const was = echo?.uuid
+          const messages = uuid && was ? recorded.map((m) => JSON.parse(JSON.stringify(m).replaceAll(was, uuid)) as SDKMessage) : recorded
           for (const message of messages) push(message)
-          // the uuid Claude Code echoes for this message, as recorded
-          const echo = messages.find((m) => m.type === "user" && typeof (m as { message: { content: unknown } }).message.content === "string")
-          return (echo as { uuid?: string } | undefined)?.uuid ?? ""
+          return uuid ?? was ?? ""
         },
         async interrupt() {
           record.interrupted++

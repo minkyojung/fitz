@@ -1,6 +1,6 @@
 // The live channel as a page meets it: a real WebSocket to the real HTTP server on 127.0.0.1.
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -174,9 +174,12 @@ describe("the live channel", () => {
     tell(page.ws, { type: "start", convId: "conv-a" })
     const begun = await page.next()
     assert.deepEqual(begun.type === "snapshot" && { convId: begun.convId, items: begun.state.items, working: begun.working }, { convId: "conv-a", items: [], working: false })
-    tell(page.ws, { type: "send", convId: "conv-a", text: "첫 장을 읽어 줘." })
+    const uuid = randomUUID()
+    tell(page.ws, { type: "send", uuid, convId: "conv-a", text: "첫 장을 읽어 줘." })
     await until(() => follow("conv-a", page.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives")
-    assert.deepEqual(follow("conv-a", page.heard), foldAll(firstTurn()))
+    // the recorded turn, said back under the uuid the page sent it under
+    const recorded = firstTurn().find((m) => m.type === "user" && typeof (m as { message: { content: unknown } }).message.content === "string")!.uuid!
+    assert.deepEqual(follow("conv-a", page.heard), foldAll(JSON.parse(JSON.stringify(firstTurn()).replaceAll(recorded, uuid))))
     assert.deepEqual(follow("conv-a", page.heard), (await host.open("conv-a"))?.state, "the page ends where the server is")
   })
 
@@ -187,7 +190,7 @@ describe("the live channel", () => {
     const page = connect()
     await page.next()
     tell(page.ws, { type: "start", convId: "conv-place" })
-    tell(page.ws, { type: "send", convId: "conv-place", text: "이거 무슨 뜻이야?", place })
+    tell(page.ws, { type: "send", uuid: randomUUID(), convId: "conv-place", text: "이거 무슨 뜻이야?", place })
     await until(() => follow("conv-place", page.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives")
     // what went is recorded by its hash: the note describePlace makes of that place
     const sent = readFileSync(join(dir, "agent", "egress.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((r) => r.convId === "conv-place")
@@ -197,7 +200,7 @@ describe("the live channel", () => {
       ["context", createHash("sha256").update(note).digest("hex")],
     ])
     // a place that is not one is not taken, and nothing of the message goes
-    page.ws.send(JSON.stringify({ type: "send", convId: "conv-place", text: "여기는?", place: { ...place, at: { ...place.at, side: "page" } } }))
+    page.ws.send(JSON.stringify({ type: "send", uuid: randomUUID(), convId: "conv-place", text: "여기는?", place: { ...place, at: { ...place.at, side: "page" } } }))
     await until(() => page.heard.some((m) => m.type === "error"), "it is refused")
     assert.equal(readFileSync(join(dir, "agent", "egress.jsonl"), "utf8").split("\n").filter((line) => line.includes("conv-place") && line.includes('"message"')).length, 1)
   })
@@ -206,7 +209,7 @@ describe("the live channel", () => {
     const first = connect()
     await first.next()
     tell(first.ws, { type: "start", convId: "conv-b" })
-    tell(first.ws, { type: "send", convId: "conv-b", text: "첫 장을 읽어 줘." })
+    tell(first.ws, { type: "send", uuid: randomUUID(), convId: "conv-b", text: "첫 장을 읽어 줘." })
     await until(() => first.heard.filter((m) => m.type === "message").length > 40, "the turn is under way")
     const late = connect()
     await late.next()
@@ -257,11 +260,11 @@ describe("the live channel", () => {
     tell(page.ws, { type: "open", convId: "nobody" })
     const none = await page.next()
     assert.deepEqual(none.type === "error" && none.convId, "nobody")
-    tell(page.ws, { type: "send", convId: "nobody", text: "여보세요" })
+    tell(page.ws, { type: "send", uuid: randomUUID(), convId: "nobody", text: "여보세요" })
     assert.equal((await page.next()).type, "error")
-    page.ws.send(JSON.stringify({ type: "send", convId: "conv-a", text: "" }))
+    page.ws.send(JSON.stringify({ type: "send", uuid: randomUUID(), convId: "conv-a", text: "" }))
     assert.equal((await page.next()).type, "error")
-    page.ws.send(JSON.stringify({ type: "send", convId: "conv-a", text: "x".repeat(20_001) }))
+    page.ws.send(JSON.stringify({ type: "send", uuid: randomUUID(), convId: "conv-a", text: "x".repeat(20_001) }))
     assert.equal((await page.next()).type, "error")
     tell(page.ws, { type: "stop", convId: "conv-a" })
     tell(page.ws, { type: "stop", convId: "nobody" })
@@ -331,7 +334,7 @@ describe("a write Claude asks to make, over the live channel", () => {
   test("the write is put to every page with what it would do; a page's answer makes it, and the book's change is said", async () => {
     const first = await page()
     first.tell({ type: "start", convId: "conv-w" } satisfies ClientMessage)
-    first.tell({ type: "send", convId: "conv-w", text: "¶3을 옮겨서 넣어 줘." } satisfies ClientMessage)
+    first.tell({ type: "send", uuid: randomUUID(), convId: "conv-w", text: "¶3을 옮겨서 넣어 줘." } satisfies ClientMessage)
     await until(() => first.heard.some((m) => m.type === "ask"), "the write is asked about")
     const asked = first.heard.find((m) => m.type === "ask")
     assert.ok(asked?.type === "ask" && asked.convId === "conv-w")

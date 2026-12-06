@@ -466,8 +466,9 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       return { context, plan: plan ?? lastPlan }
     },
     /** Say something to Claude, with a note of where in the book the translator is, if the page said. Claude Code is
-     *  started if it is not running — going on with the conversation's session, if it had one. */
-    async send(convId: string, text: string, place: Place | null = null): Promise<void> {
+     *  started if it is not running — going on with the conversation's session, if it had one. `uuid`: the message's
+     *  own, as the page made it — Claude Code says it back under it, and the page knows its words by it. */
+    async send(convId: string, text: string, place: Place | null = null, uuid?: string): Promise<void> {
       const conversation = find(convId)
       if (!conversation) throw new Error(`no conversation ${convId}`)
       restless(conversation)
@@ -499,7 +500,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, openSe
       // the note waits for Claude Code to take the message; what the book does not bear out is left out of it
       const note = place && describePlace(book, place)
       if (note) conversation.notes.push({ text, note })
-      conversation.session.send(text)
+      conversation.session.send(text, uuid)
     },
     /** The translator's answer to a write Claude asked to make. False when no such write is waiting (answered
      *  already, or withdrawn). */

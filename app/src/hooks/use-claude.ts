@@ -115,7 +115,8 @@ export function useClaude(convId: string) {
     send(text: string, place: Place | null) {
       setError(null)
       setPending(true)
-      live().send({ type: "send", convId, text, place })
+      // the message's own uuid: Claude Code says it back under it
+      live().send({ type: "send", convId, text, place, uuid: crypto.randomUUID() })
     },
     stop() {
       live().send({ type: "stop", convId })

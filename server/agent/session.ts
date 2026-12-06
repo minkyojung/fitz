@@ -227,9 +227,9 @@ export function openSession(config: SessionConfig, sdk: { query: typeof query } 
   return {
     /** Everything Claude Code says, as the SDK gives it. */
     messages: messages(),
-    /** Send what the translator wrote. Returns the message's uuid: Claude Code echoes it back with the same one. */
-    send(text: string): string {
-      const uuid = randomUUID()
+    /** Send what the translator wrote, under its uuid — the page's, or a new one. Returns it: Claude Code echoes the
+     *  message back under the same one. */
+    send(text: string, uuid: string = randomUUID()): string {
       input.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, uuid } as SDKUserMessage)
       return uuid
     },

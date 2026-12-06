@@ -469,6 +469,19 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
+  test("what is said goes under the uuid the page made for it: Claude Code says it back under that, and its turn is kept under it", async () => {
+    const { host, sessions } = make("talk")
+    await host.start("uuid-1")
+    const uuid = "6f1c7a52-3d0e-4b8a-9c2f-1a2b3c4d5e6f"
+    await host.send("uuid-1", "첫 장을 읽어 줘.", null, uuid)
+    await settle()
+    const state = (await host.open("uuid-1"))!.state
+    assert.deepEqual(state.items.filter((i) => i.type === "user").map((i) => i.uuid), [uuid])
+    assert.deepEqual(state.items.flatMap((i) => (i.type === "turn" ? [i.userUuid] : [])), [uuid])
+    assert.deepEqual(sessions.opened[0]!.sent, ["첫 장을 읽어 줘."])
+    await host.close()
+  })
+
   test("a conversation is named from how it begins: told as it is given, without saying it is not at work, and kept", async () => {
     const { host, heard } = make("talk")
     assert.equal((await host.start("name-1")).title, null)
