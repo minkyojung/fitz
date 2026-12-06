@@ -7,8 +7,10 @@ const untranslated = (sql: DatabaseSync) => {
   const s = sql.prepare("SELECT id, chapter_id FROM segment WHERE target_doc IS NULL AND id NOT IN (SELECT segment_id FROM draft) ORDER BY chapter_id DESC, idx DESC LIMIT 1").get()!
   return { id: Number(s.id), chapterId: Number(s.chapter_id) }
 }
-/** The writes the save itself makes; everything else asked for is the page reading the book again. */
-const WRITES = new Set(["saveDraft", "dropDraft", "updateSegment"])
+/** The writes the save makes — its own, and keeping where the translator now is (Tab goes on to the next paragraph: the
+ *  window's place is kept, as it is whenever it changes, sooner or later after the save); everything else asked for is
+ *  the page reading the book again. */
+const WRITES = new Set(["saveDraft", "dropDraft", "updateSegment", "saveSettings"])
 
 test("one save asks for the book again once", async ({ page, door, sql }) => {
   const { id, chapterId } = untranslated(sql)
