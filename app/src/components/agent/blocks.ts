@@ -4,6 +4,8 @@ import type { Checks } from "@shared/checks.ts"
 import type { Conversation, Item, Retry } from "@shared/fold.ts"
 import type { Ask } from "@shared/live-protocol.ts"
 
+import type { Sending } from "../../lib/sending.ts"
+
 export type Step = Extract<Item, { type: "thinking" | "tool" }>
 /** Within one of Claude's messages: its words; a run of thinking and tools, drawn as one trace; or a write it asks to
  *  make, which ends a run. */
@@ -52,7 +54,9 @@ const NO_CHANGES: Changes = { standing: new Set(), undone: new Set() }
  *  its runs of thinking and tools as shadcn's trace pattern groups them, with how it ended under it. A tool waiting for
  *  the translator's answer is its question, in its place. A compaction stands between messages, ending the one before.
  *  What is being written goes at the end, and so does Claude's thinking before anything of it has come — or, while
- *  Claude Code compacts the conversation or tries a request again, that it does. */
+ *  Claude Code compacts the conversation or tries a request again, that it does. What the translator has sent and
+ *  Claude Code has not yet said back (`sending`) is theirs at once, after everything — under its uuid, as the
+ *  message it becomes is, so that its row stays as it is when it does. */
 export function blocksOf({
   items,
   live = null,
@@ -61,6 +65,7 @@ export function blocksOf({
   retry = null,
   asks = [],
   changes = NO_CHANGES,
+  sending = [],
 }: {
   items: Item[]
   live?: Conversation["live"]
@@ -69,6 +74,7 @@ export function blocksOf({
   retry?: Retry | null
   asks?: readonly Ask[]
   changes?: Changes
+  sending?: readonly Sending[]
 }): Block[] {
   const blocks: Block[] = []
   const asked = new Map(asks.map((ask) => [ask.toolUseId, ask]))
@@ -91,7 +97,7 @@ export function blocksOf({
     const key = String(i)
     if (item.type === "user") {
       open = null
-      blocks.push({ type: "user", key, text: item.text, undo: working ? [] : undoFrom(items, i, changes.standing) })
+      blocks.push({ type: "user", key: item.uuid || key, text: item.text, undo: working ? [] : undoFrom(items, i, changes.standing) })
     } else if (item.type === "compact") {
       open = null
       blocks.push({ type: "compact", key, item })
@@ -117,6 +123,10 @@ export function blocksOf({
       } else activity(key, claude(key)).steps.push(item)
     }
   })
+  for (const sent of sending) {
+    open = null
+    blocks.push({ type: "user", key: sent.uuid, text: sent.text, undo: [] })
+  }
   const runs = claude("live")
   // a question whose tool call is not in the conversation (yet): asked all the same, at the end
   for (const ask of asked.values()) runs.push({ type: "approval", key: `ask-${ask.toolUseId}`, ask })

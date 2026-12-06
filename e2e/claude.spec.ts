@@ -67,22 +67,53 @@ test("a question is asked and answered: what was said, the tools Claude used, an
 test("the conversation scrolls as shadcn's chat does: scrolled up to read, a button takes it back to the end", async ({ page, door }) => {
   await page.setViewportSize({ width: 1280, height: 600 })
   const { panel, composer } = await openPanel(page, door)
+  // each turn waited out to its end (its time is said under it): what is sent is shown at once, so neither the
+  // message nor the Stop button says the turn has come and gone
   await composer.fill("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
   await composer.press("Enter")
-  await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+  await expect(panel.locator("[data-turn-time]")).toHaveCount(1)
   await composer.fill("그 단락에서 까다로운 표현 하나만.")
   await composer.press("Enter")
-  await expect(panel.locator("[data-item=user]")).toHaveCount(2)
-  await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+  await expect(panel.locator("[data-turn-time]")).toHaveCount(2)
   const log = panel.getByRole("region", { name: "Messages" })
   const toEnd = panel.getByRole("button", { name: "Scroll to end" })
   const atEnd = () => log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 8)
   await expect(toEnd).toHaveAttribute("data-active", "false")
-  await log.evaluate((el) => el.scrollTo({ top: 0 }))
+  // scrolled up as a reader does (the wheel: what lets go of following, as a script's scrollTo does not)
+  await log.hover()
+  await page.mouse.wheel(0, -2000)
   await expect(toEnd).toHaveAttribute("data-active", "true")
   await toEnd.click()
   await expect.poll(atEnd).toBe(true)
   await expect(toEnd).toHaveAttribute("data-active", "false")
+})
+
+test("what is sent is shown at once, before Claude Code says it back, and is one message once it has", async ({ page, door }) => {
+  // what Claude Code says is held back on its way to the page, until let go: so "at once" is seen, not raced
+  let held: string[] | null = []
+  let toPage: ((data: string) => void) | null = null
+  await page.routeWebSocket(/\/live/, (ws) => {
+    const server = ws.connectToServer()
+    toPage = (data) => ws.send(data)
+    server.onMessage((data) => {
+      const said = String(data)
+      if (held && JSON.parse(said).type === "message") held.push(said)
+      else ws.send(said)
+    })
+  })
+  const { panel, composer } = await openPanel(page, door)
+  await composer.fill("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
+  await composer.press("Enter")
+  // nothing of Claude Code's has come, and the message is there, as written
+  await expect(panel.locator("[data-item=user]")).toHaveText("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
+  expect(held!.length).toBe(0)
+  await expect.poll(() => held!.length).toBeGreaterThan(0)
+  // let go: said back (in the recording's words), it is the one message
+  const release = held!
+  held = null
+  for (const said of release) toPage!(said)
+  await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+  await expect(panel.locator("[data-item=user]")).toHaveText("이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.")
 })
 
 test("Shift+Enter makes a new line, an empty message is not sent, and Enter while Korean is being composed does not send", async ({ page, door }) => {

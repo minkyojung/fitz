@@ -132,7 +132,7 @@ function Thread({ convId, draft, setDraft, changes, place, actions, head, column
   head?: Head
   column?: string
 }) {
-  const { conversation, asks, error, working, send, stop, answer, choice, choose, title } = useClaude(convId)
+  const { conversation, asks, error, working, send, stop, answer, choice, choose, title, sending } = useClaude(convId)
   // the models offered, asked for as the panel opens, each time the model's popover opens and after each turn: a
   // Claude Code started since knows them
   const [choosing, setChoosing] = useState(false)
@@ -222,6 +222,7 @@ function Thread({ convId, draft, setDraft, changes, place, actions, head, column
           changes={writes}
           onAnswer={answer}
           onUndo={(toolUseIds) => void undo(toolUseIds)}
+          sending={sending}
         />
         {error && (
           <MessageScrollerItem>

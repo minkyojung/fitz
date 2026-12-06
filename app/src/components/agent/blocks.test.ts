@@ -81,6 +81,19 @@ describe("blocksOf: what goes where", () => {
     assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], working: true, asks: [ask("w9")] })), ["u:q", "a[r1] ?w9"])
   })
 
+  test("what is sent is the translator's at once, at the end, before Claude Code says it back — under the row it will keep", () => {
+    const sent = { uuid: "u-new", text: "다음 단락도" }
+    // after everything said before; Claude, at work, below it
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), said("a"), ended()], sending: [sent], working: true })), ["u:q", "t:a", "u:다음 단락도", "a[…]"])
+    // said back: the same row, under the same key
+    const before = blocksOf({ items: [user("q")], sending: [sent] }).at(-1)!
+    const after = blocksOf({ items: [user("q"), { type: "user", uuid: "u-new", text: "다음 단락도" }] }).at(-1)!
+    assert.deepEqual([before.type, before.key], ["user", "u-new"])
+    assert.equal(after.key, before.key)
+    // nothing to take back yet
+    assert.deepEqual(before.type === "user" && before.undo, [])
+  })
+
   test("a refusal and Claude Code's lines are in Claude's message, where they were said", () => {
     const refusal: Item = { type: "refusal", model: "claude-opus-5-5", fallback: "claude-sonnet-5-5", explanation: null }
     const notice: Item = { type: "notice", level: "notice", content: "Context left: 12%", toolUseId: null }

@@ -4,6 +4,7 @@ import { applyMessage, type Conversation } from "@shared/fold.ts"
 import type { Ask, Choice, Place, ServerMessage } from "@shared/live-protocol.ts"
 
 import { live } from "@/lib/live"
+import { afterMessage, afterSnapshot, type Sending } from "@/lib/sending"
 
 const KEY = "fitz:conversation"
 /** This window's conversation: an id the page makes, kept for the window's life so that loading the page again opens
@@ -75,6 +76,8 @@ export function useClaude(convId: string) {
   const [choice, setChoice] = useState<Choice | null>(null)
   // its name, as the server says: null until something is said in it
   const [title, setTitle] = useState<string | null>(null)
+  // what was sent and Claude Code has not yet said back: shown at once, as the translator's, until it does
+  const [sending, setSending] = useState<Sending[]>([])
 
   useEffect(
     () =>
@@ -87,10 +90,13 @@ export function useClaude(convId: string) {
             setChoice(message.choice)
             setTitle(message.title)
             setPending(false)
+            setSending((sending) => afterSnapshot(sending, message.state))
           } else if (message.type === "message" && message.convId === convId) {
             // before the snapshot there is nothing to fold onto: the snapshot will hold what these said
             setConversation((state) => (state ? applyMessage(state, message.message) : state))
             setPending(false)
+            // said back: from here on it is the conversation's
+            setSending((sending) => afterMessage(sending, message.message))
           } else if (message.type === "titled" && message.convId === convId) {
             setTitle(message.title)
           } else if (message.type === "ask" && message.convId === convId) {
@@ -100,6 +106,8 @@ export function useClaude(convId: string) {
           } else if (message.type === "error" && message.convId === convId) {
             setError(message.message)
             setPending(false)
+            // it may not have gone: not shown as sent. (If it had, Claude Code says it back, and it is there again.)
+            setSending([])
           }
         },
       }),
@@ -111,12 +119,16 @@ export function useClaude(convId: string) {
     asks,
     error,
     working: pending || conversation?.status === "running",
-    /** Say something to Claude, with where in the book the translator is, if they are somewhere. */
+    /** What was sent and Claude Code has not yet said back. */
+    sending,
+    /** Say something to Claude, with where in the book the translator is, if they are somewhere. It is shown at once,
+     *  under the uuid made for it here: Claude Code says it back under the same one, and it is the conversation's. */
     send(text: string, place: Place | null) {
+      const uuid = crypto.randomUUID()
       setError(null)
       setPending(true)
-      // the message's own uuid: Claude Code says it back under it
-      live().send({ type: "send", convId, text, place, uuid: crypto.randomUUID() })
+      setSending((sending) => [...sending, { uuid, text }])
+      live().send({ type: "send", convId, text, place, uuid })
     },
     stop() {
       live().send({ type: "stop", convId })

@@ -16,6 +16,7 @@ import { WriteApproval, type Decision } from "@/components/agent/write-approval"
 import { Message, MessageContent } from "@/components/ui/message"
 import { MessageScrollerItem } from "@/components/ui/message-scroller"
 import { Trace } from "@/components/ui/trace"
+import type { Sending } from "@/lib/sending"
 
 /** What was said in a conversation with Claude, what Claude is doing now, and the writes it waits to be let make: the
  *  rows of a conversation log (conversation-log.tsx), inside which it is drawn. `changes`: Claude's writes as the book has them now — what Undo takes back, and which are struck out. */
@@ -26,6 +27,7 @@ export function ConversationView({
   changes,
   onAnswer,
   onUndo,
+  sending,
 }: {
   conversation: Pick<Conversation, "items" | "live" | "compacting" | "retry">
   working: boolean
@@ -34,6 +36,8 @@ export function ConversationView({
   onAnswer?: (toolUseId: string, decision: Decision) => void
   /** Take back these writes of Claude's: a turn's and every later one's. */
   onUndo?: (toolUseIds: string[]) => void
+  /** What the translator sent and Claude Code has not yet said back: theirs at once, at the end. */
+  sending?: readonly Sending[]
 }) {
   const undone = changes?.undone ?? new Set<string>()
   const draw = (block: Block) =>
@@ -69,7 +73,7 @@ export function ConversationView({
     )
   // each its own row of shadcn's message scroller: what the translator says is where a turn begins, brought up as it is
   // sent (scrollAnchor), as shadcn's chat has it
-  return blocksOf({ items: conversation.items, live: conversation.live, working, compacting: conversation.compacting, retry: conversation.retry, asks, changes }).map((block) => (
+  return blocksOf({ items: conversation.items, live: conversation.live, working, compacting: conversation.compacting, retry: conversation.retry, asks, changes, sending }).map((block) => (
     <MessageScrollerItem key={block.key} messageId={block.key} scrollAnchor={block.type === "user"}>
       {draw(block)}
     </MessageScrollerItem>
