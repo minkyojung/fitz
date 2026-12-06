@@ -9,8 +9,10 @@ import { expect, test } from "./server.ts"
 const row = (sql: DatabaseSync, id: number) => ({ ...sql.prepare("SELECT target_text, status, version FROM segment WHERE id = ?").get(id) })
 const draftOf = (sql: DatabaseSync, id: number) => { const d = sql.prepare("SELECT doc FROM draft WHERE segment_id = ? AND side = 'target'").get(id); return d ? JSON.parse(String(d.doc)).content.map((p: { content?: { text: string }[] }) => (p.content ?? []).map((n) => n.text).join("")).join("\n") : null }
 const drafts = (sql: DatabaseSync) => Number(Object.values(sql.prepare("SELECT count(*) FROM draft").get() ?? {})[0])
+/** A paragraph not translated and with no draft — and with another after it in its chapter, for Tab to go on to: the
+ *  first such in the book as the tests before have left it (the last of a chapter, Tab has nowhere to go). */
 const untranslated = (sql: DatabaseSync) => {
-  const s = sql.prepare("SELECT id, chapter_id FROM segment WHERE target_doc IS NULL AND id NOT IN (SELECT segment_id FROM draft) ORDER BY chapter_id, idx LIMIT 1").get()!
+  const s = sql.prepare("SELECT id, chapter_id FROM segment s WHERE target_doc IS NULL AND id NOT IN (SELECT segment_id FROM draft) AND EXISTS (SELECT 1 FROM segment n WHERE n.chapter_id = s.chapter_id AND n.idx > s.idx) ORDER BY chapter_id, idx LIMIT 1").get()!
   return { id: Number(s.id), chapterId: Number(s.chapter_id) }
 }
 async function open(page: Page, door: string, chapterId: number, segmentId: number) {
