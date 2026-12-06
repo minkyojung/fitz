@@ -1,8 +1,10 @@
 import { Book02Icon, BubbleChatIcon, DocumentValidationIcon, TextFontIcon, TranslateIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { cn } from "cn"
 
 import type { Book, Chapter } from "@shared/protocol.ts"
 
+import { Badge } from "@/components/ui/badge"
 import {
   Sidebar,
   SidebarContent,
@@ -14,6 +16,12 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
+
+/** What is not chosen is quieter than what is, as shadcn's sidebar has its groups' labels: the sidebar's colour at
+ *  70%. Hovered or chosen, shadcn's menu button gives it its full colour again. Its icon follows its text. */
+const QUIET = "text-sidebar-foreground/70"
+/** A count beside a menu item: what only counts, quieter than what it counts, its digits in columns. */
+const COUNT = "font-normal text-muted-foreground tabular-nums"
 
 /** The two stages of the work on a book: checking the source against the scan, then translating it. */
 export type Stage = "review" | "translate"
@@ -63,7 +71,7 @@ export function AppSidebar({
           </div>
           <div className="grid flex-1 text-left text-sm leading-tight">
             <span className="truncate font-medium">{book.title}</span>
-            {book.author && <span className="truncate text-xs">{book.author}</span>}
+            {book.author && <span className="truncate text-xs text-sidebar-foreground/70">{book.author}</span>}
           </div>
         </div>
       </SidebarHeader>
@@ -73,7 +81,7 @@ export function AppSidebar({
           <SidebarMenu>
             {STAGES.map((s) => (
               <SidebarMenuItem key={s.stage} data-stage={s.stage}>
-                <SidebarMenuButton isActive={middle === "chapter" && s.stage === stage} aria-current={middle === "chapter" && s.stage === stage ? "true" : undefined} onClick={() => onStage(s.stage)}>
+                <SidebarMenuButton className={QUIET} isActive={middle === "chapter" && s.stage === stage} aria-current={middle === "chapter" && s.stage === stage ? "true" : undefined} onClick={() => onStage(s.stage)}>
                   <HugeiconsIcon icon={s.icon} strokeWidth={2} />
                   <span>{s.label}</span>
                 </SidebarMenuButton>
@@ -85,11 +93,11 @@ export function AppSidebar({
           <SidebarGroupLabel>Reference</SidebarGroupLabel>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton isActive={middle === "glossary"} aria-current={middle === "glossary" ? "true" : undefined} onClick={glossary.onOpen}>
+              <SidebarMenuButton className={QUIET} isActive={middle === "glossary"} aria-current={middle === "glossary" ? "true" : undefined} onClick={glossary.onOpen}>
                 <HugeiconsIcon icon={TextFontIcon} strokeWidth={2} />
                 <span>Glossary</span>
               </SidebarMenuButton>
-              {glossary.undecided > 0 && <SidebarMenuBadge data-glossary-undecided title="Terms with no form decided">{glossary.undecided}</SidebarMenuBadge>}
+              {glossary.undecided > 0 && <SidebarMenuBadge data-glossary-undecided title="Terms with no form decided" className={COUNT}>{glossary.undecided}</SidebarMenuBadge>}
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
@@ -97,7 +105,7 @@ export function AppSidebar({
           <SidebarGroupLabel>Claude</SidebarGroupLabel>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton isActive={middle === "chat"} aria-current={middle === "chat" ? "true" : undefined} onClick={onChat}>
+              <SidebarMenuButton className={QUIET} isActive={middle === "chat"} aria-current={middle === "chat" ? "true" : undefined} onClick={onChat}>
                 <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} />
                 <span>Chat</span>
               </SidebarMenuButton>
@@ -112,15 +120,15 @@ export function AppSidebar({
                 <SidebarMenuButton
                   isActive={middle === "chapter" && chapter.id === selectedId}
                   aria-current={middle === "chapter" && chapter.id === selectedId ? "true" : undefined}
-                  className={chapter.sourceChangedCount > 0 && stage === "translate" ? "pr-20" : "pr-14"}
+                  className={cn(QUIET, chapter.sourceChangedCount > 0 && stage === "translate" ? "pr-20" : "pr-14")}
                   onClick={() => onPick(chapter.id)}
                 >
                   <span>{chapter.title}</span>
                 </SidebarMenuButton>
-                <SidebarMenuBadge>
+                <SidebarMenuBadge className={COUNT}>
                   {/* translations to look at again: their source changed when the book moved to another edition */}
                   {stage === "translate" && chapter.sourceChangedCount > 0 && (
-                    <span data-source-changed-count title="Translations whose source changed" className="mr-1.5 rounded-full bg-primary px-1.5 text-primary-foreground">{chapter.sourceChangedCount}</span>
+                    <Badge data-source-changed-count title="Translations whose source changed" variant="outline" className="mr-1.5 h-4 px-1.5">{chapter.sourceChangedCount}</Badge>
                   )}
                   {stage === "review" ? chapter.verifiedCount : chapter.translatedCount}/{chapter.segmentCount}
                 </SidebarMenuBadge>

@@ -19,7 +19,7 @@ import { ReviewView } from "@/components/review-view"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
+import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { hello, request } from "@/data/api"
 import { useBookUndo } from "@/hooks/use-book-undo"
 import { useChat } from "@/hooks/use-claude"
@@ -279,7 +279,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                       changes={changes}
                       place={placeNow}
                       actions={
-                        <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Open as a page" title="Open as a page" onClick={() => setMiddle("chat")}>
+                        <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Open as a page" title="Open as a page" onClick={() => setMiddle("chat")}>
                           <HugeiconsIcon icon={ArrowExpand01Icon} strokeWidth={2} />
                         </Button>
                       }
@@ -300,9 +300,11 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
  *  buttons end (env(titlebar-area-x)), 8 px down as the inset sidebar and the middle are, as tall as the header: level
  *  with them. With no buttons (a browser, full screen), 8 px in. */
 function WindowControls() {
+  const { open } = useSidebar()
   return (
     <div className="fixed top-2 left-[max(env(titlebar-area-x,0px),--spacing(2))] z-20 flex h-(--header-height) items-center">
-      <SidebarTrigger className="app-no-drag" />
+      {/* quiet as the breadcrumb is, and its own colour while the sidebar is open, as the panel's button is */}
+      <SidebarTrigger className="app-no-drag text-muted-foreground aria-pressed:text-foreground" aria-pressed={open} />
     </div>
   )
 }

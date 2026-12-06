@@ -42,7 +42,7 @@ function ConversationList({ current, onPick }: { current: string; onPick: (convI
   const listed = useConversations(open)
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="Conversations" title="Conversations" />}>
+      <PopoverTrigger render={<Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Conversations" title="Conversations" />}>
         <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} />
       </PopoverTrigger>
       <PopoverContent align="end" className="flex max-h-96 w-80 flex-col gap-0.5 overflow-auto p-1">
@@ -110,7 +110,7 @@ export function ChatView({ chat, changes, place, actions, head, column }: {
         actions={
           <>
             <ConversationList current={convId} onPick={open} />
-            <Button variant="ghost" size="icon-sm" className="app-no-drag" aria-label="New conversation" title="New conversation" onClick={() => open(crypto.randomUUID())}>
+            <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="New conversation" title="New conversation" onClick={() => open(crypto.randomUUID())}>
               <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
             </Button>
             {actions}
