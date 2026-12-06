@@ -102,6 +102,7 @@ export function ChatView({ chat, changes, place, actions, head, column }: {
         convId={convId}
         draft={chat.draft}
         setDraft={chat.setDraft}
+        know={chat.know}
         changes={changes}
         place={place}
         head={head}
@@ -122,10 +123,11 @@ export function ChatView({ chat, changes, place, actions, head, column }: {
 
 /** One conversation: its name and what Claude is doing, what was said, and a place to write. `actions`: what is done
  *  with conversations, at the head beside its name. */
-function Thread({ convId, draft, setDraft, changes, place, actions, head, column }: {
+function Thread({ convId, draft, setDraft, know, changes, place, actions, head, column }: {
   convId: string
   draft: string
   setDraft: (draft: string) => void
+  know: (convId: string) => void
   changes: number
   place: () => Place | null
   actions: ReactNode
@@ -133,6 +135,11 @@ function Thread({ convId, draft, setDraft, changes, place, actions, head, column
   column?: string
 }) {
   const { conversation, asks, error, working, send, stop, answer, choice, choose, title, sending } = useClaude(convId)
+  // the server has it once it gives it: from then on it is looked at while not shown
+  const given = conversation !== null
+  useEffect(() => {
+    if (given) know(convId)
+  }, [given, convId, know])
   // the models offered, asked for as the panel opens, each time the model's popover opens and after each turn: a
   // Claude Code started since knows them
   const [choosing, setChoosing] = useState(false)

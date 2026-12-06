@@ -1,4 +1,4 @@
-import { ArrowExpand01Icon, SidebarRightIcon } from "@hugeicons/core-free-icons"
+import { ArrowExpand01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { usePanelRef } from "react-resizable-panels"
@@ -14,6 +14,7 @@ import { ChapterView, type ChapterPlace } from "@/components/chapter-view"
 import { ChatView } from "@/components/chat-view"
 import { GlossaryView } from "@/components/glossary-view"
 import { LoadError } from "@/components/load-error"
+import { PanelButton, WatchConversation } from "@/components/panel-button"
 import { ReviewView } from "@/components/review-view"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
@@ -26,6 +27,7 @@ import { useChat } from "@/hooks/use-claude"
 import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
+import type { ConversationStatus as Status } from "@/lib/conversation-status"
 import { onScreen } from "@/lib/on-screen"
 
 const CLAUDE_OPEN = "fitz:claude-open"
@@ -92,6 +94,10 @@ export function App() {
   const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
   // the conversation is never shown twice: in the middle, it is not beside it, and there is nothing else to show there
   const chatInMiddle = middle === "chat"
+  // while the panel is closed, what Claude is doing is said on its button: looked at only then, and only once the
+  // server has the conversation
+  const watching = chat.known && !claudeOpen && !chatInMiddle
+  const [closedStatus, setClosedStatus] = useState<Status>(null)
   const onToggleKey = useEffectEvent(() => {
     if (!chatInMiddle) toggleClaude()
   })
@@ -121,6 +127,7 @@ export function App() {
   return (
     <SidebarProvider className="h-svh">
       <title>{book.title}</title>
+      {watching && <WatchConversation convId={chat.convId} onStatus={setClosedStatus} />}
       <Boundary name="sidebar" what="The sidebar could not be shown">
         <AppSidebar
           book={book}
@@ -175,7 +182,7 @@ export function App() {
                         </BreadcrumbItem>
                       }
                       actions={actions}
-                      side={{ open: false, disabled: true, onToggle: toggleClaude }}
+                      side={{ open: false, disabled: true, onToggle: toggleClaude, status: null }}
                     />
                   )}
                 />
@@ -191,7 +198,7 @@ export function App() {
                       </BreadcrumbItem>
                     )
                   }
-                  side={{ open: claudeOpen, disabled: false, onToggle: toggleClaude }}
+                  side={{ open: claudeOpen, disabled: false, onToggle: toggleClaude, status: watching ? closedStatus : null }}
                 />
                 {/* another place in the book is drawn afresh, past whatever broke where the reader was */}
                 <Boundary key={middle === "glossary" ? "glossary" : `${stage}:${chapter?.id}`} name="body" what="This part of the book could not be shown">
@@ -272,7 +279,7 @@ function WindowHeader({ book, crumb, actions, side }: {
   /** Where in the book, after its title: a breadcrumb's item. */
   crumb: ReactNode
   actions?: ReactNode
-  side: { open: boolean; disabled: boolean; onToggle: () => void }
+  side: { open: boolean; disabled: boolean; onToggle: () => void; status: Status }
 }) {
   return (
     <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
@@ -293,18 +300,7 @@ function WindowHeader({ book, crumb, actions, side }: {
       </div>
       <div className="mr-3 ml-auto flex shrink-0 items-center gap-1">
         {actions}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="app-no-drag"
-          aria-label="Claude"
-          title={side.disabled ? "Nothing to show beside the conversation" : "Claude"}
-          aria-pressed={side.open}
-          disabled={side.disabled}
-          onClick={side.onToggle}
-        >
-          <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
-        </Button>
+        <PanelButton status={side.status} open={side.open} disabled={side.disabled} onToggle={side.onToggle} />
       </div>
     </header>
   )

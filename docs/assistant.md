@@ -225,7 +225,7 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | AI 출구 기록(`docs/architecture.md`의 0단계) | 됐다(2026-12-03, §12) |
 | 저녁 퀴즈(Session) | 따로 |
 | 답의 마크다운 꾸밈 | 됐다(2026-12-04): react-markdown + remark-gfm(`~` 하나는 취소선 아님) + remark-breaks. 그림은 받아 오지 않고 HTML은 글자로. `docs/agent-messages.md` §5 |
-| 패널이 닫혀 있을 때 Claude가 묻거나 일하는 중임을 머리줄 버튼에 표시 | UI 다듬기 때. 지금은 패널을 열어야 물음이 보인다 |
+| 패널이 닫혀 있을 때 Claude가 묻거나 일하는 중임을 머리줄 버튼에 표시 | 됐다(2026-12-06): 버튼 모서리의 점(`panel-button.tsx`). 일하는 중은 회색으로 천천히 깜빡이고, 답을 기다리면 주황. 닫힌 동안만 `open`으로 엿보고(`useClaude`의 `create: false`, 대화를 만들지 않음), 서버가 가진 것으로 확인된 대화만 엿본다(`useChat`의 `known`): 없는 대화의 `open`은 그 대화의 오류로 돌아와, 그 사이 열린 패널에 보이기 때문이다 |
 
 ## 12. AI 출구
 

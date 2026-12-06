@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
 import { applyMessage, type Conversation } from "@shared/fold.ts"
 import type { Ask, Choice, Place, ServerMessage } from "@shared/live-protocol.ts"
@@ -18,6 +18,8 @@ function chooseConversation(convId: string): string {
   return convId
 }
 
+const KNOWN = "fitz:conversation-known"
+
 /** What of the conversation is the window's, not the server's: which one it is, and what is being written to it. Held
  *  above wherever the conversation is shown, so that it is the same wherever that is; what was said in it is the
  *  server's, asked for where it is shown (useClaude). */
@@ -27,16 +29,28 @@ export type Chat = {
   open: (convId: string) => void
   draft: string
   setDraft: (draft: string) => void
+  /** Whether the server is known to have it: it has been shown, and the server gave it. Only then is it looked at
+   *  where it is not shown (useClaude's `create: false`): of one it does not have, the server says so as an error of
+   *  that conversation, which a view of it opening meanwhile would show. Kept with the window's conversation. */
+  known: boolean
+  /** The server gave this conversation where it is shown. */
+  know: (convId: string) => void
 }
 
 export function useChat(): Chat {
   const [convId, setConvId] = useState(windowConversation)
   const [draft, setDraft] = useState("")
+  const [knownId, setKnownId] = useState(() => sessionStorage.getItem(KNOWN))
   const open = (next: string) => {
     setConvId(chooseConversation(next))
     setDraft("")
   }
-  return { convId, open, draft, setDraft }
+  // the same function from one drawing to the next: what it is given to calls it from an effect
+  const know = useCallback((id: string) => {
+    sessionStorage.setItem(KNOWN, id)
+    setKnownId(id)
+  }, [])
+  return { convId, open, draft, setDraft, known: knownId === convId, know }
 }
 
 /** One of the conversations there are. */
@@ -64,8 +78,9 @@ export function useConversations(wanted: boolean): Listed[] | null {
 
 /** The conversation with Claude, followed over the live channel: the server's snapshot, then each message folded onto
  *  it as the server folds it. Whenever the channel opens — the first time, or again after a drop — the conversation is
- *  asked for anew, so what was missed is in the snapshot. */
-export function useClaude(convId: string) {
+ *  asked for anew, so what was missed is in the snapshot. `create: false` only looks: a conversation not yet begun is
+ *  not begun by being looked at, and nothing is known of it (the server says there is none). */
+export function useClaude(convId: string, { create = true }: { create?: boolean } = {}) {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   // the writes Claude is waiting to be allowed
   const [asks, setAsks] = useState<Ask[]>([])
@@ -82,7 +97,7 @@ export function useClaude(convId: string) {
   useEffect(
     () =>
       live().listen({
-        onOpen: () => live().send({ type: "start", convId }),
+        onOpen: () => live().send(create ? { type: "start", convId } : { type: "open", convId }),
         onMessage: (message) => {
           if (message.type === "snapshot" && message.convId === convId) {
             setConversation(message.state)
@@ -111,7 +126,7 @@ export function useClaude(convId: string) {
           }
         },
       }),
-    [convId],
+    [convId, create],
   )
 
   return {

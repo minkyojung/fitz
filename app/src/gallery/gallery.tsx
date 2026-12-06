@@ -1,4 +1,4 @@
-import { Add01Icon, Clock01Icon, Loading03Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, Clock01Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 
@@ -25,6 +25,7 @@ import { TurnEnd } from "@/components/agent/turn-end"
 import { UserMessage } from "@/components/agent/user-message"
 import { WriteApproval } from "@/components/agent/write-approval"
 import { WritesLost } from "@/components/agent/writes-lost"
+import { PanelButton } from "@/components/panel-button"
 import { useTheme } from "@/components/theme-provider"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
@@ -171,51 +172,28 @@ const NOW = Math.floor(Date.now() / 1000)
 /** The compaction in the recording of one (compact.jsonl): its real summary. */
 const compacted = recordings.find((r) => r.name === "compact")?.end.items.find((i) => i.type === "compact") as Extract<Item, { type: "compact" }> | undefined
 
-/** What Claude is doing, as the header's panel button says it while the panel is closed. */
-type Doing = "idle" | "working" | "waiting"
-const DOING: { doing: Doing; said: string }[] = [
-  { doing: "idle", said: "at rest: nothing" },
-  { doing: "working", said: "at work" },
-  { doing: "waiting", said: "waiting for the translator's answer" },
-]
-
-/** The panel button with a mark at its corner, as shadcn's examples put a notification on a button. Draft A: a dot,
- *  grey and slowly pulsing at work, amber and still while it waits. Draft B: at work, the panel's own spinner. */
-function PanelButton({ doing, draft }: { doing: Doing; draft: "A" | "B" }) {
-  const said = { idle: "Claude", working: "Claude is working", waiting: "Claude is waiting for your answer" }[doing]
-  return (
-    <Button variant="ghost" size="icon-sm" className="relative" aria-label="Claude" title={said}>
-      <HugeiconsIcon icon={SidebarRightIcon} strokeWidth={2} />
-      {doing === "waiting" && <span aria-hidden className="absolute top-0.5 right-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-background" />}
-      {doing === "working" && draft === "A" && <span aria-hidden className="absolute top-0.5 right-0.5 size-2 animate-pulse rounded-full bg-muted-foreground/70 ring-2 ring-background motion-reduce:animate-none" />}
-      {doing === "working" && draft === "B" && (
-        <span aria-hidden className="absolute -top-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full bg-background">
-          <HugeiconsIcon icon={Loading03Icon} strokeWidth={2.5} className="size-3 animate-spin text-muted-foreground motion-reduce:animate-none" />
-        </span>
-      )}
-    </Button>
-  )
-}
-
-/** Each draft in each state, at the right end of the window's header as it stands there. */
+/** The panel button in each state it has, at the right end of the window's header as it stands there. */
 function PanelButtons() {
   return (
     <>
-      {(["A", "B"] as const).map((draft) => (
-        <div key={draft} className="flex flex-col gap-1">
-          <span className="text-xs font-medium">Draft {draft}{draft === "A" ? ": a dot (recommended)" : ": a spinner while at work"}</span>
-          {DOING.map(({ doing, said }) => (
-            <div key={doing} className="-mx-3 flex h-12 items-center gap-2 border-y bg-background px-4">
-              <span className="truncate text-muted-foreground">The Fish That Ate the Whale</span>
-              <span className="text-muted-foreground">›</span>
-              <span className="truncate">Prologue</span>
-              <span className="ml-auto shrink-0 text-xs text-muted-foreground">{said}</span>
-              <PanelButton doing={doing} draft={draft} />
-            </div>
-          ))}
+      {([
+        [null, false, false, "closed, Claude at rest: nothing"],
+        ["working", false, false, "closed, Claude at work"],
+        ["waiting", false, false, "closed, Claude waiting for the translator's answer"],
+        [null, true, false, "open: the conversation's head says it"],
+        [null, false, true, "the conversation in the book's place: nothing to show beside it"],
+      ] as const).map(([status, open, disabled, label]) => (
+        <div key={label} className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">{label}</span>
+          <div className="-mx-3 flex h-12 items-center gap-2 border-y bg-background px-4">
+            <span className="truncate text-muted-foreground">The Fish That Ate the Whale</span>
+            <span className="text-muted-foreground">›</span>
+            <span className="truncate">Prologue</span>
+            <span className="ml-auto" />
+            <PanelButton status={status} open={open} disabled={disabled} onToggle={() => {}} />
+          </div>
         </div>
       ))}
-      <p className="text-xs text-muted-foreground">Open, or with the conversation in the book's place, the button has no mark: the conversation's own head says it. Hover a button for what it says.</p>
     </>
   )
 }
@@ -248,7 +226,7 @@ function Pieces() {
           </div>
         ))}
       </Panel>
-      <Panel title="Panel button, while the panel is closed: two drafts">
+      <Panel title="PanelButton: what Claude is doing, while the panel is closed">
         <PanelButtons />
       </Panel>
       <Panel title="UserMessage">

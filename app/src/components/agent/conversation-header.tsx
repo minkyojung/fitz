@@ -16,7 +16,7 @@ export function ConversationTitle({ title }: { title: string | null }) {
   )
 }
 
-const SAID = { working: "Claude is working", waiting: "Claude is waiting for your answer", idle: "Claude is idle" } as const
+export const SAID = { working: "Claude is working", waiting: "Claude is waiting for your answer", idle: "Claude is idle" } as const
 
 /** What Claude is doing, as a mark before the name rather than a word — as agents' own lists mark theirs: at work, the
  *  spinner the panel turns elsewhere (quiet, and turned by the compositor: one transform); waiting for the translator,

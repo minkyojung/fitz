@@ -66,7 +66,7 @@ Settings = {
 
 **테마.** 기본은 `system`(맥의 설정을 따름)이다. `light`나 `dark`를 고르면 서버에 남는다. `theme-provider.tsx`는 `localStorage` 대신 이 값을 받아 쓰고, 바꿀 때 `keep`을 부른다. 설정은 책을 열 때 함께 오므로, 그 전의 "Opening the book…" 화면은 시스템 테마로 그려진다. 맥과 다른 테마를 골랐다면 그 짧은 순간에 색이 한 번 바뀐다.
 
-**지울 것.** `sessionStorage`(`App.tsx`의 `CLAUDE_OPEN`, `use-claude.ts`의 `fitz:conversation`)와 `localStorage`(`theme-provider.tsx`). 이로써 화면은 브라우저 저장소를 쓰지 않는다.
+**지울 것.** `sessionStorage`(`App.tsx`의 `CLAUDE_OPEN`, `use-claude.ts`의 `fitz:conversation`, `fitz:conversation-known`)와 `localStorage`(`theme-provider.tsx`). 이로써 화면은 브라우저 저장소를 쓰지 않는다.
 
 ## 4. 고르지 않은 길
 
