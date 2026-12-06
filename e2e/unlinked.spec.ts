@@ -26,7 +26,7 @@ test("the review stage says how many author's notes are tied to no paragraph, an
   await expect(panel(page).locator("summary")).toContainText(`${notes.length} author's note${notes.length > 1 ? "s" : ""} not tied to a paragraph`)
   await panel(page).locator("summary").click()
   const shown = await panel(page).locator("[data-unlinked-note]").evaluateAll((items) =>
-    items.map((el) => ({ id: Number((el as HTMLElement).dataset.unlinkedNote), quote: el.querySelector("[data-quote]")?.textContent ?? null, body: el.querySelector("[data-body]")?.textContent })),
+    items.map((el) => ({ id: Number((el as HTMLElement).dataset.unlinkedNote), quote: el.querySelector("[data-quote]")?.textContent ?? null, body: el.querySelector("[data-note-body]")?.textContent })),
   )
   expect(shown).toEqual(notes.map((n) => ({ id: n.id, quote: n.quote && `“${n.quote}”`, body: n.body })))
 })
