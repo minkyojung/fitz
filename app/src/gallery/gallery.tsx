@@ -158,16 +158,16 @@ const USAGES: { label: string; usage: { context: ContextUsage | null; plan: Plan
   {
     label: "a long conversation (Octave's figures)",
     usage: {
-      context: { used: 686500, max: 1000000, percent: 69, rows: [row("system_prompt", "System prompt", 3000), row("system_tools", "System tools", 8000), row("mcp_instructions", "MCP server instructions", 1000), row("skills", "Skills", 6000), row("messages", "Messages", 670000), row("autocompact_buffer", "Autocompact buffer", 33000, "buffer"), row("free_space", "Free space", 280000, "free")] },
+      context: { used: 686500, max: 1000000, percent: 68.65, rows: [row("system_prompt", "System prompt", 3000), row("system_tools", "System tools", 8000), row("mcp_instructions", "MCP server instructions", 1000), row("skills", "Skills", 6000), row("messages", "Messages", 670000), row("autocompact_buffer", "Autocompact buffer", 33000, "buffer"), row("free_space", "Free space", 280000, "free")] },
       plan: PLAN,
     },
   },
   {
     label: "after one answer (as measured 2026-12-05)",
-    usage: { context: { used: 35246, max: 1000000, percent: 4, rows: [row("mcp_tools", "MCP tools", 32957), row("mcp_instructions", "MCP server instructions", 767), row("messages", "Messages", 1522), row("autocompact_buffer", "Autocompact buffer", 33000, "buffer"), row("free_space", "Free space", 931754, "free")] }, plan: { windows: [{ label: "Current week (all models)", percent: 28, resetsAt: WEEK }, { label: "Current week (Fable)", percent: 40, resetsAt: WEEK }] } },
+    usage: { context: { used: 35246, max: 1000000, percent: 3.5246, rows: [row("mcp_tools", "MCP tools", 32957), row("mcp_instructions", "MCP server instructions", 767), row("messages", "Messages", 1522), row("autocompact_buffer", "Autocompact buffer", 33000, "buffer"), row("free_space", "Free space", 931754, "free")] }, plan: { windows: [{ label: "Current week (all models)", percent: 28, resetsAt: WEEK }, { label: "Current week (Fable)", percent: 40, resetsAt: WEEK }] } },
   },
   { label: "Claude Code not running", usage: { context: null, plan: PLAN } },
-  { label: "with an API key (no plan)", usage: { context: { used: 35246, max: 1000000, percent: 4, rows: [row("messages", "Messages", 35246), row("free_space", "Free space", 964754, "free")] }, plan: null } },
+  { label: "with an API key (no plan)", usage: { context: { used: 35246, max: 1000000, percent: 3.5246, rows: [row("messages", "Messages", 35246), row("free_space", "Free space", 964754, "free")] }, plan: null } },
   { label: "being asked", usage: undefined },
 ]
 

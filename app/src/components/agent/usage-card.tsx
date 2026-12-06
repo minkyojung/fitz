@@ -98,7 +98,7 @@ export function UsageCard({ convId, onCompact, canCompact }: { convId: string; o
   const said = ["Context and plan usage", usage?.context && `context ${share(usage.context.used, usage.context.max)}`, week && `${week.label.toLowerCase()} ${Math.round(week.percent)}%`].filter(Boolean).join(" · ")
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<InputGroupButton size="icon-sm" variant="ghost" className="rounded-full" aria-label="Context and plan usage" title={said} data-usage-gauge={Math.round(context)} />}>
+      <PopoverTrigger render={<InputGroupButton size="icon-sm" variant="ghost" className="rounded-full" aria-label="Context and plan usage" title={said} data-usage-gauge={context} />}>
         <UsageGauge percent={context} arc />
       </PopoverTrigger>
       <PopoverContent side="top" align="end" className="w-72">

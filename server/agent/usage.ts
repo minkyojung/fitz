@@ -9,17 +9,18 @@ import type { ContextUsage, PlanUsage } from "../../shared/live-protocol.ts"
 /** getContextUsage()'s answer, as far as it is read. */
 const ContextAnswer = z.object({
   totalTokens: z.number(),
-  maxTokens: z.number(),
-  percentage: z.number(),
+  rawMaxTokens: z.number(),
   categories: z.array(z.object({ id: z.string().optional(), name: z.string(), tokens: z.number(), kind: z.enum(["used", "free", "buffer", "deferred"]) })),
 })
 
-/** How much of the context window is used, and by what. Null for an answer of another shape. */
+/** How much of the context window is used, and by what. Null for an answer of another shape. Measured as Claude Code
+ *  measures it — against the window it compacts at (rawMaxTokens; maxTokens may be the model's whole window) — but not
+ *  rounded, as its percentage is: the gauge and the words say one number, rounded only as it is written. */
 export function contextFrom(answer: unknown): ContextUsage | null {
   const read = ContextAnswer.safeParse(answer)
   if (!read.success) return null
-  const { totalTokens, maxTokens, percentage, categories } = read.data
-  return { used: totalTokens, max: maxTokens, percent: percentage, rows: categories.map((c) => ({ id: c.id ?? c.name, name: c.name, tokens: c.tokens, kind: c.kind })) }
+  const { totalTokens, rawMaxTokens, categories } = read.data
+  return { used: totalTokens, max: rawMaxTokens, percent: rawMaxTokens > 0 ? (totalTokens * 100) / rawMaxTokens : 0, rows: categories.map((c) => ({ id: c.id ?? c.name, name: c.name, tokens: c.tokens, kind: c.kind })) }
 }
 
 const Window = z.object({ utilization: z.number().nullable(), resets_at: z.string().nullable() }).nullable().optional()

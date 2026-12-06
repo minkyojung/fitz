@@ -20,7 +20,7 @@ describe("the context's use", () => {
     assert.deepEqual(contextFrom(answer), {
       used: 35246,
       max: 1000000,
-      percent: 4,
+      percent: 3.5246,
       rows: [
         { id: "mcp_tools", name: "MCP tools", tokens: 32957, kind: "used" },
         { id: "messages", name: "Messages", tokens: 1522, kind: "used" },
@@ -28,6 +28,12 @@ describe("the context's use", () => {
         { id: "Free space", name: "Free space", tokens: 931754, kind: "free" },
       ],
     })
+  })
+
+  test("measured as Claude Code measures it, against the window it compacts at, and not rounded: one number for the gauge and the words", () => {
+    // a model of a million tokens compacting at 200K: its percentage is 35246 / 200000, rounded
+    const answer = { totalTokens: 35246, maxTokens: 1000000, rawMaxTokens: 200000, percentage: 18, categories: [] }
+    assert.deepEqual(contextFrom(answer), { used: 35246, max: 200000, percent: 17.623, rows: [] })
   })
 
   test("an answer of another shape is none", () => {

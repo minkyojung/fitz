@@ -32,7 +32,7 @@ const isSentBack = (message: SDKMessage): boolean =>
 const ranToItsEnd = (message: SDKMessage): boolean => message.type === "result" && message.terminal_reason === "completed"
 
 /** How much is used, as a stand-in session says it. */
-export const STUB_CONTEXT: ContextUsage = { used: 35246, max: 1000000, percent: 4, rows: [{ id: "messages", name: "Messages", tokens: 35246, kind: "used" }, { id: "free_space", name: "Free space", tokens: 964754, kind: "free" }] }
+export const STUB_CONTEXT: ContextUsage = { used: 35246, max: 1000000, percent: 3.5246, rows: [{ id: "messages", name: "Messages", tokens: 35246, kind: "used" }, { id: "free_space", name: "Free space", tokens: 964754, kind: "free" }] }
 export const STUB_MODELS: ModelChoice[] = [
   { value: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
   { value: "claude-haiku-5-5", name: "Haiku 5.5", efforts: ["low", "medium", "high"] },

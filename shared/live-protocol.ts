@@ -129,7 +129,7 @@ export type Place = z.infer<typeof Place>
 export const ContextUsage = z.strictObject({
   used: z.number(),
   max: z.number(),
-  /** Of the window, 0 to 100. */
+  /** `used` of `max`, in percent, not rounded (past 100 once over the window). */
   percent: z.number(),
   rows: z.array(z.strictObject({ id: z.string(), name: z.string(), tokens: z.number(), kind: z.enum(["used", "free", "buffer", "deferred"]) })),
 })
