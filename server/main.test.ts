@@ -2,6 +2,7 @@
 // signal or by the shell going away. Run with the same binary as the tests (node, or Electron as node).
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -109,7 +110,7 @@ describe("the server as a process", () => {
     ws.on("message", (data) => heard.push(JSON.parse(String(data))))
     await new Promise((done) => ws.once("open", done))
     ws.send(JSON.stringify({ type: "start", convId: "conv-main" }))
-    ws.send(JSON.stringify({ type: "send", convId: "conv-main", text: "첫 장을 읽어 줘." }))
+    ws.send(JSON.stringify({ type: "send", convId: "conv-main", text: "첫 장을 읽어 줘.", uuid: randomUUID() }))
     await within(10_000, "the turn's end", (async () => { while (!heard.some((m) => m.type === "message" && m.message?.type === "result")) await new Promise((r) => setTimeout(r, 20)) })())
     assert.equal(heard.find((m) => m.type === "snapshot")?.convId, "conv-main")
     child.kill("SIGTERM")
