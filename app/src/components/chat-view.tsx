@@ -58,7 +58,7 @@ function ConversationList({ current, onPick }: { current: string; onPick: (convI
               type="button"
               data-conversation-id={conversation.id}
               aria-current={conversation.id === current || undefined}
-              className="flex items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted aria-[current=true]:bg-muted"
+              className="flex items-baseline gap-2 rounded-[calc(var(--radius-3xl)-(--spacing(1)))] px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted aria-[current=true]:bg-muted"
               onClick={() => {
                 setOpen(false)
                 onPick(conversation.id)
