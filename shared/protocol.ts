@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 28
+export const PROTOCOL_VERSION = 29
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -170,8 +170,12 @@ export const View = z.strictObject({
 })
 export type View = z.infer<typeof View>
 
-/** The most of what is being written to Claude that is kept: five times what one message may be. */
-export const CLAUDE_DRAFT_MAX = 100_000
+/** The most of what is being written and not yet sent or saved that is kept: five times what one message to Claude may be. */
+export const DRAFT_MAX = 100_000
+/** The most of the words a note is being written at that is kept, to say where it is. */
+export const DRAFT_WORDS_MAX = 1000
+/** Kept by a note's or a paragraph's id. */
+const ById = z.string().regex(/^[1-9]\d*$/)
 
 /** How the window is laid out and where the translator was, as the app keeps them between launches: the app's own,
  *  not the book's (server/settings.ts, docs/view-state.md). Each is null while it was never set. */
@@ -186,7 +190,12 @@ export const Settings = z.strictObject({
   /** The conversation with Claude opened last. */
   conversationId: z.string().min(1).max(100).nullable(),
   /** What was being written to Claude and not yet sent, in the conversation it was written in. */
-  claudeDraft: z.strictObject({ convId: z.string().min(1).max(100), text: z.string().min(1).max(CLAUDE_DRAFT_MAX) }).nullable(),
+  claudeDraft: z.strictObject({ convId: z.string().min(1).max(100), text: z.string().min(1).max(DRAFT_MAX) }).nullable(),
+  /** A note's words being written and not yet saved, by the note: and what it said as the writing began, which the save
+   *  is made on top of. Empty is something written: an author's note's translation is taken away so. */
+  noteDrafts: z.record(ById, z.strictObject({ text: z.string().max(DRAFT_MAX), was: z.string().nullable() })).nullable(),
+  /** A translator's note being written at some words and not yet added, by the paragraph. */
+  newNoteDrafts: z.record(ById, z.strictObject({ at: Place, words: z.string().max(DRAFT_WORDS_MAX), text: z.string().min(1).max(DRAFT_MAX) })).nullable(),
 })
 export type Settings = z.infer<typeof Settings>
 

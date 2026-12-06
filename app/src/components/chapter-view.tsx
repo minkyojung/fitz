@@ -109,7 +109,7 @@ export function ChapterView({ chapter, glossary, changes, goTo, openAt, onChange
           // in a translation: notes, at words within one block, counted in the version they were chosen in
           if (!chosen.at || chosen.version === null) return null
           const pending = (notes.get(chosen.segmentId)?.notes ?? []).filter((n) => n.note.kind === "author" && n.at === null)
-          return <NoteActions segmentId={chosen.segmentId} at={{ ...chosen.at, expectVersion: chosen.version }} pending={pending} bar={bar} onChanged={onChanged} />
+          return <NoteActions segmentId={chosen.segmentId} at={{ ...chosen.at, expectVersion: chosen.version }} words={chosen.words} pending={pending} bar={bar} onChanged={onChanged} />
         }}
       />
       <TermPopover handle={terms.form} terms={glossary} onChanged={onChanged} />

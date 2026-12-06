@@ -7,7 +7,7 @@ import { dirname } from "node:path"
 import { Settings } from "../shared/protocol.ts"
 
 /** Every setting, none of them set. */
-export const NOTHING_SET: Settings = { claudeWidth: null, claudeOpen: null, sidebarOpen: null, scanSize: null, view: null, conversationId: null, claudeDraft: null }
+export const NOTHING_SET: Settings = { claudeWidth: null, claudeOpen: null, sidebarOpen: null, scanSize: null, view: null, conversationId: null, claudeDraft: null, noteDrafts: null, newNoteDrafts: null }
 const KEYS = Object.keys(Settings.shape) as (keyof Settings)[]
 
 export type SettingsStore = ReturnType<typeof openSettings>

@@ -339,3 +339,102 @@ test("words chosen across two blocks of a translation offer no note; Escape whil
   await page.waitForTimeout(300)
   expect(notesOfSegment(sql, segmentId)).toEqual(before)
 })
+
+// ── what is written and not yet saved (docs/view-state.md §3.3) ──
+
+/** An author's note of a translated paragraph, not yet translated, that the tests above do not write in. */
+const untranslatedNote = (sql: import("node:sqlite").DatabaseSync, skip: number) =>
+  Number(sql.prepare("SELECT n.id FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.kind = 'author' AND n.body_target IS NULL AND s.target_doc IS NOT NULL ORDER BY n.id LIMIT 1 OFFSET ?").get(skip)!.id)
+
+test("a note written and not saved is there after a reload, said unsaved: saved from there, or let go", async ({ page, door, sql }) => {
+  const noteId = untranslatedNote(sql, 3)
+  const unsaved = noteRow(page, noteId).locator("[data-draft]")
+  await openChapterOf(page, door, sql, noteId)
+  await box(page, noteId).click()
+  await page.keyboard.insertText("쓰다 만 번역")
+  // loaded again at once: kept as the page goes
+  await page.reload()
+  await noteRow(page, noteId).scrollIntoViewIfNeeded()
+  await expect(box(page, noteId)).toHaveValue("쓰다 만 번역")
+  await expect(unsaved).toContainText("Unsaved draft")
+  expect(bodyOf(sql, noteId)).toBeNull()
+
+  await unsaved.getByRole("button", { name: "Save" }).click()
+  await expect.poll(() => bodyOf(sql, noteId)).toBe("쓰다 만 번역")
+  await expect(unsaved).toHaveCount(0)
+  await page.reload()
+  await expect(box(page, noteId)).toHaveValue("쓰다 만 번역")
+  await expect(unsaved).toHaveCount(0)
+
+  await box(page, noteId).click()
+  await page.keyboard.press("End")
+  await page.keyboard.insertText(", 버릴 글")
+  await page.reload()
+  await expect(box(page, noteId)).toHaveValue("쓰다 만 번역, 버릴 글")
+  await unsaved.getByRole("button", { name: "Discard" }).click()
+  await expect(box(page, noteId)).toHaveValue("쓰다 만 번역")
+  await page.reload()
+  await expect(box(page, noteId)).toHaveValue("쓰다 만 번역")
+  await expect(unsaved).toHaveCount(0)
+  expect(bodyOf(sql, noteId)).toBe("쓰다 만 번역")
+})
+
+test("a note written before a reload is saved on top of what it said then: changed elsewhere meanwhile, the reason is said", async ({ page, door, api, sql, complaints }) => {
+  const noteId = untranslatedNote(sql, 4)
+  await openChapterOf(page, door, sql, noteId)
+  await box(page, noteId).click()
+  await page.keyboard.insertText("내 번역")
+  await page.reload()
+  expect((await api("setNoteBody", { id: noteId, body: "다른 쪽 번역", was: null })).status).toBe(200)
+  await noteRow(page, noteId).locator("[data-draft]").getByRole("button", { name: "Save" }).click()
+  await expect(noteRow(page, noteId).locator("[data-note-problem]")).toContainText("다른 쪽 번역")
+  await expect(box(page, noteId)).toHaveValue("내 번역")
+  expect(bodyOf(sql, noteId)).toBe("다른 쪽 번역")
+  expect(complaints).toEqual([expect.stringContaining("409")])
+  complaints.length = 0
+})
+
+test("a translator's note written in the bar and not added waits under its paragraph — after a reload, or a press elsewhere — to be added or let go", async ({ page, door, api, sql }) => {
+  const s = multiBlock(sql)
+  const segmentId = Number(s.id)
+  const before = notesOfSegment(sql, segmentId)
+  const waiting = page.locator(`[data-segment-id="${segmentId}"] [data-new-note-draft]`)
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${s.chapter_id}"] button`).click()
+
+  // Escape lets it go
+  await chooseInTranslation(page, segmentId, 1)
+  const bar = page.locator("[data-selection-bar]")
+  await bar.getByRole("button", { name: "Translator's note" }).click()
+  await page.keyboard.insertText("버릴 역주")
+  await page.keyboard.press("Escape")
+  await expect(bar).toHaveCount(0)
+  await expect(waiting).toHaveCount(0)
+  await page.reload()
+  await page.locator(`[data-segment-id="${segmentId}"]`).scrollIntoViewIfNeeded()
+  await expect(waiting).toHaveCount(0)
+
+  // a press elsewhere does not: it waits under the paragraph, and after a reload
+  const { word } = await chooseInTranslation(page, segmentId, 1)
+  await bar.getByRole("button", { name: "Translator's note" }).click()
+  await expect(waiting).toHaveCount(0)
+  await page.keyboard.insertText("다시 열 역주")
+  await page.locator("header").click()
+  await expect(bar).toHaveCount(0)
+  await expect(waiting).toContainText(`“${word}”`)
+  await expect(waiting.getByRole("textbox")).toHaveValue("다시 열 역주")
+  await page.reload()
+  await expect(waiting.getByRole("textbox")).toHaveValue("다시 열 역주")
+  await expect(waiting).toContainText("Unsaved draft")
+  expect(notesOfSegment(sql, segmentId)).toEqual(before)
+
+  await waiting.getByRole("button", { name: "Add note" }).click()
+  await expect.poll(() => notesOfSegment(sql, segmentId).length).toBe(before.length + 1)
+  expect(notesOfSegment(sql, segmentId).at(-1)).toMatchObject({ kind: "translator", exact: word, body: "다시 열 역주" })
+  await expect(waiting).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator(`[data-segment-id="${segmentId}"]`)).toBeVisible()
+  await expect(waiting).toHaveCount(0)
+  expect((await api("undo", {})).status).toBe(200)
+  await expect.poll(() => notesOfSegment(sql, segmentId)).toEqual(before)
+})

@@ -8,7 +8,7 @@ import { after, before, describe, test } from "node:test"
 import type { Settings } from "../shared/protocol.ts"
 import { openSettings } from "./settings.ts"
 
-const NOTHING: Settings = { claudeWidth: null, claudeOpen: null, sidebarOpen: null, scanSize: null, view: null, conversationId: null, claudeDraft: null }
+const NOTHING: Settings = { claudeWidth: null, claudeOpen: null, sidebarOpen: null, scanSize: null, view: null, conversationId: null, claudeDraft: null, noteDrafts: null, newNoteDrafts: null }
 const SOME: Settings = {
   claudeWidth: 480,
   claudeOpen: true,
@@ -17,6 +17,9 @@ const SOME: Settings = {
   view: { stage: "review", chapterId: 3, middle: "chapter", segmentId: 42 },
   conversationId: "c0ffee00-0000-4000-8000-000000000000",
   claudeDraft: { convId: "c0ffee00-0000-4000-8000-000000000000", text: "이 단락의 어조는" },
+  // an author's note's translation cleared and not yet saved is something written too
+  noteDrafts: { "12": { text: "역주를 고치는 중", was: "역주" }, "40": { text: "", was: "Translation" } },
+  newNoteDrafts: { "7": { at: { start: 3, end: 9, expectVersion: 4 }, words: "바나나 장수", text: "새 역주" } },
 }
 
 describe("the app's settings", () => {
@@ -86,6 +89,15 @@ describe("the app's settings", () => {
     delete written.sidebarOpen
     delete written.view
     assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), written)
+  })
+
+  test("notes being written are kept by the note, or the paragraph, they are written in: a key that names none is not read", () => {
+    const path = fresh()
+    openSettings(path).save({ claudeWidth: 400 })
+    writeFileSync(path, JSON.stringify({ claudeWidth: 400, noteDrafts: { twelve: { text: "x", was: null } }, newNoteDrafts: { "7": { at: { start: 3, end: 9, expectVersion: 4 }, words: "", text: "" } } }))
+    const said: string[] = []
+    assert.deepEqual(openSettings(path, (words) => said.push(words)).get(), { ...NOTHING, claudeWidth: 400 })
+    assert.match(said[0]!, /noteDrafts, newNoteDrafts/)
   })
 
   test("a view kept before the middle could show the conversation is nothing set", () => {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import { applyMessage, type Conversation } from "@shared/fold.ts"
 import type { Ask, Choice, Place, ServerMessage } from "@shared/live-protocol.ts"
-import { CLAUDE_DRAFT_MAX, type Settings } from "@shared/protocol.ts"
+import { DRAFT_MAX, type Settings } from "@shared/protocol.ts"
 
 import type { Keep } from "@/hooks/use-kept"
 
@@ -13,7 +13,7 @@ import { afterMessage, afterSnapshot, type Sending } from "@/lib/sending"
 const TYPED_MS = 300
 
 /** What is being written to a conversation, as it is kept: nothing, when nothing but spaces is. */
-export const keptDraft = (convId: string, draft: string): Settings["claudeDraft"] => (draft.trim() ? { convId, text: draft.slice(0, CLAUDE_DRAFT_MAX) } : null)
+export const keptDraft = (convId: string, draft: string): Settings["claudeDraft"] => (draft.trim() ? { convId, text: draft.slice(0, DRAFT_MAX) } : null)
 
 /** What of the conversation is the window's, not the server's: which one it is, and what is being written to it. Held
  *  above wherever the conversation is shown, so that it is the same wherever that is; what was said in it is the

@@ -23,6 +23,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/com
 import { hello, request } from "@/data/api"
 import { useBookUndo } from "@/hooks/use-book-undo"
 import { keptDraft, useChat } from "@/hooks/use-claude"
+import { DraftsContext, newDraftStore } from "@/hooks/use-drafts"
 import { useKept, type Keep } from "@/hooks/use-kept"
 import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
@@ -115,6 +116,8 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   const [at, setAt] = useState(settings.view && settings.view.segmentId !== null ? { chapterId: settings.view.chapterId, segmentId: settings.view.segmentId } : null)
   const onAt = useCallback((chapterId: number, segmentId: number) => setAt((was) => (was?.chapterId === chapterId && was.segmentId === segmentId ? was : { chapterId, segmentId })), [])
   const [scanSize, setScanSize] = useState(settings.scanSize ?? SCAN_SIZE)
+  // notes written and not yet saved, wherever they are written in the window
+  const [drafts] = useState(() => newDraftStore(settings, keep))
   // the paragraph the chapter is opened at, when it was come to from elsewhere; a new object goes there again
   const [goTo, setGoTo] = useState<{ segmentId: number } | null>(null)
   // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
@@ -191,6 +194,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
     const top = topOfChapter()
     if (chapter && top !== null) keep({ view: { stage, chapterId: chapter.id, middle, segmentId: top } })
     keep({ claudeDraft: keptDraft(chat.convId, chat.draft) })
+    drafts.keepNow()
     flushKept()
   })
   useEffect(() => {
@@ -200,151 +204,153 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   }, [])
 
   return (
-    <SidebarProvider className="h-svh" open={sidebarOpen} onOpenChange={setSidebarOpen}>
-      <title>{book.title}</title>
-      {watching && <WatchConversation convId={chat.convId} onStatus={setClosedStatus} />}
-      <WindowControls />
-      <Boundary name="sidebar" what="The sidebar could not be shown">
-        <AppSidebar
-          book={book}
-          stage={stage}
-          onStage={(next) => {
-            setStage(next)
-            setMiddle("chapter")
-            setGoTo(null)
-          }}
-          chapters={chapters}
-          selectedId={chapter?.id ?? null}
-          onPick={(id) => {
-            setPickedId(id)
-            setArrivalPage(null)
-            setMiddle("chapter")
-            setGoTo(null)
-            body.current?.scrollTo({ top: 0 })
-          }}
-          middle={middle}
-          glossary={{ undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setMiddle("glossary") }}
-          onChat={() => setMiddle("chat")}
-        />
-      </Boundary>
-      {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
-      <SidebarInset className="min-w-0 overflow-hidden">
-        <ResizablePanelGroup
-          orientation="horizontal"
-          onLayoutChanged={(_, { isUserInteraction }) => {
-            if (!isUserInteraction || !claude.current) return
-            setClaudeWidth(Math.round(claude.current.getSize().inPixels))
-          }}
-        >
-          <ResizablePanel id="book" minSize="40%" className="flex flex-col">
-            {middle === "chat" ? (
-              <Boundary name="chat" what="The conversation could not be shown">
-                {/* in the book's place, under the window's own header: one row, as sidebar-08 has it; what is said keeps
-                    to the book's line */}
-                <ChatView
-                  chat={chat}
-                  changes={changes}
-                  place={placeNow}
-                  column="max-w-[38rem]"
-                  head={({ title, status, actions }) => (
-                    <WindowHeader
-                      book={book.title}
-                      crumb={
-                        <BreadcrumbItem className="min-w-0 gap-2">
-                          <ConversationStatus status={status} />
-                          <BreadcrumbPage className="flex min-w-0"><ConversationTitle title={title} /></BreadcrumbPage>
+    <DraftsContext value={drafts}>
+      <SidebarProvider className="h-svh" open={sidebarOpen} onOpenChange={setSidebarOpen}>
+        <title>{book.title}</title>
+        {watching && <WatchConversation convId={chat.convId} onStatus={setClosedStatus} />}
+        <WindowControls />
+        <Boundary name="sidebar" what="The sidebar could not be shown">
+          <AppSidebar
+            book={book}
+            stage={stage}
+            onStage={(next) => {
+              setStage(next)
+              setMiddle("chapter")
+              setGoTo(null)
+            }}
+            chapters={chapters}
+            selectedId={chapter?.id ?? null}
+            onPick={(id) => {
+              setPickedId(id)
+              setArrivalPage(null)
+              setMiddle("chapter")
+              setGoTo(null)
+              body.current?.scrollTo({ top: 0 })
+            }}
+            middle={middle}
+            glossary={{ undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setMiddle("glossary") }}
+            onChat={() => setMiddle("chat")}
+          />
+        </Boundary>
+        {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
+        <SidebarInset className="min-w-0 overflow-hidden">
+          <ResizablePanelGroup
+            orientation="horizontal"
+            onLayoutChanged={(_, { isUserInteraction }) => {
+              if (!isUserInteraction || !claude.current) return
+              setClaudeWidth(Math.round(claude.current.getSize().inPixels))
+            }}
+          >
+            <ResizablePanel id="book" minSize="40%" className="flex flex-col">
+              {middle === "chat" ? (
+                <Boundary name="chat" what="The conversation could not be shown">
+                  {/* in the book's place, under the window's own header: one row, as sidebar-08 has it; what is said keeps
+                      to the book's line */}
+                  <ChatView
+                    chat={chat}
+                    changes={changes}
+                    place={placeNow}
+                    column="max-w-[38rem]"
+                    head={({ title, status, actions }) => (
+                      <WindowHeader
+                        book={book.title}
+                        crumb={
+                          <BreadcrumbItem className="min-w-0 gap-2">
+                            <ConversationStatus status={status} />
+                            <BreadcrumbPage className="flex min-w-0"><ConversationTitle title={title} /></BreadcrumbPage>
+                          </BreadcrumbItem>
+                        }
+                        actions={actions}
+                        side={{ open: false, disabled: true, onToggle: toggleClaude, status: null }}
+                      />
+                    )}
+                  />
+                </Boundary>
+              ) : (
+                <>
+                  <WindowHeader
+                    book={book.title}
+                    crumb={
+                      (middle === "glossary" || chapter) && (
+                        <BreadcrumbItem className="min-w-0">
+                          <BreadcrumbPage className="block truncate" title={middle === "glossary" ? "Glossary" : chapter!.title}>{middle === "glossary" ? "Glossary" : chapter!.title}</BreadcrumbPage>
                         </BreadcrumbItem>
-                      }
-                      actions={actions}
-                      side={{ open: false, disabled: true, onToggle: toggleClaude, status: null }}
-                    />
-                  )}
-                />
-              </Boundary>
-            ) : (
-              <>
-                <WindowHeader
-                  book={book.title}
-                  crumb={
-                    (middle === "glossary" || chapter) && (
-                      <BreadcrumbItem className="min-w-0">
-                        <BreadcrumbPage className="block truncate" title={middle === "glossary" ? "Glossary" : chapter!.title}>{middle === "glossary" ? "Glossary" : chapter!.title}</BreadcrumbPage>
-                      </BreadcrumbItem>
-                    )
-                  }
-                  side={{ open: claudeOpen, disabled: false, onToggle: toggleClaude, status: watching ? closedStatus : null }}
-                />
-                {/* another place in the book is drawn afresh, past whatever broke where the reader was */}
-                <Boundary key={middle === "glossary" ? "glossary" : `${stage}:${chapter?.id}`} name="body" what="This part of the book could not be shown">
-                  {middle === "glossary" ? (
-                    <div key="glossary" ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                      <GlossaryView
-                        terms={glossary}
+                      )
+                    }
+                    side={{ open: claudeOpen, disabled: false, onToggle: toggleClaude, status: watching ? closedStatus : null }}
+                  />
+                  {/* another place in the book is drawn afresh, past whatever broke where the reader was */}
+                  <Boundary key={middle === "glossary" ? "glossary" : `${stage}:${chapter?.id}`} name="body" what="This part of the book could not be shown">
+                    {middle === "glossary" ? (
+                      <div key="glossary" ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                        <GlossaryView
+                          terms={glossary}
+                          onChanged={bookChanged}
+                          onGo={({ segmentId, chapterId }) => {
+                            setMiddle("chapter")
+                            setStage("translate")
+                            setPickedId(chapterId)
+                            setArrivalPage(null)
+                            setGoTo({ segmentId })
+                          }}
+                        />
+                      </div>
+                    ) : chapter && stage === "review" ? (
+                      <ReviewView
+                        key={chapter.id}
+                        chapter={chapter}
+                        chapters={chapters}
+                        pages={pages}
+                        arrivalPage={arrivalPage}
+                        openAt={atHere}
+                        scanSize={scanSize}
+                        changes={changes}
                         onChanged={bookChanged}
-                        onGo={({ segmentId, chapterId }) => {
-                          setMiddle("chapter")
-                          setStage("translate")
-                          setPickedId(chapterId)
-                          setArrivalPage(null)
-                          setGoTo({ segmentId })
+                        onAt={onAt}
+                        onScanSize={setScanSize}
+                        onChapter={(id, pageNo) => {
+                          setPickedId(id)
+                          setArrivalPage(pageNo)
                         }}
                       />
-                    </div>
-                  ) : chapter && stage === "review" ? (
-                    <ReviewView
-                      key={chapter.id}
-                      chapter={chapter}
-                      chapters={chapters}
-                      pages={pages}
-                      arrivalPage={arrivalPage}
-                      openAt={atHere}
-                      scanSize={scanSize}
-                      changes={changes}
-                      onChanged={bookChanged}
-                      onAt={onAt}
-                      onScanSize={setScanSize}
-                      onChapter={(id, pageNo) => {
-                        setPickedId(id)
-                        setArrivalPage(pageNo)
-                      }}
-                    />
-                  ) : chapter ? (
-                    <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                      <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} openAt={atHere} onChanged={bookChanged} onPlace={onPlace} />
-                    </div>
-                  ) : (
-                    <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
-                  )}
-                </Boundary>
+                    ) : chapter ? (
+                      <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+                        <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} openAt={atHere} onChanged={bookChanged} onPlace={onPlace} />
+                      </div>
+                    ) : (
+                      <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>
+                    )}
+                  </Boundary>
+                </>
+              )}
+            </ResizablePanel>
+            {claudeOpen && !chatInMiddle && (
+              <>
+                {/* its top is where the window is moved by: there too it is dragged, not the window */}
+                <ResizableHandle className="app-no-drag" />
+                <ResizablePanel id="claude" panelRef={claude} defaultSize={`${claudeWidth}px`} minSize="320px" maxSize="50%" groupResizeBehavior="preserve-pixel-size">
+                  <Boundary name="claude" what="Claude's panel could not be shown">
+                    {/* beside the book, a part of the window that goes with what it shows */}
+                    <aside className="h-full">
+                      <ChatView
+                        chat={chat}
+                        changes={changes}
+                        place={placeNow}
+                        actions={
+                          <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Open as a page" title="Open as a page" onClick={() => setMiddle("chat")}>
+                            <HugeiconsIcon icon={ArrowExpand01Icon} strokeWidth={2} />
+                          </Button>
+                        }
+                      />
+                    </aside>
+                  </Boundary>
+                </ResizablePanel>
               </>
             )}
-          </ResizablePanel>
-          {claudeOpen && !chatInMiddle && (
-            <>
-              {/* its top is where the window is moved by: there too it is dragged, not the window */}
-              <ResizableHandle className="app-no-drag" />
-              <ResizablePanel id="claude" panelRef={claude} defaultSize={`${claudeWidth}px`} minSize="320px" maxSize="50%" groupResizeBehavior="preserve-pixel-size">
-                <Boundary name="claude" what="Claude's panel could not be shown">
-                  {/* beside the book, a part of the window that goes with what it shows */}
-                  <aside className="h-full">
-                    <ChatView
-                      chat={chat}
-                      changes={changes}
-                      place={placeNow}
-                      actions={
-                        <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Open as a page" title="Open as a page" onClick={() => setMiddle("chat")}>
-                          <HugeiconsIcon icon={ArrowExpand01Icon} strokeWidth={2} />
-                        </Button>
-                      }
-                    />
-                  </aside>
-                </Boundary>
-              </ResizablePanel>
-            </>
-          )}
-        </ResizablePanelGroup>
-      </SidebarInset>
-    </SidebarProvider>
+          </ResizablePanelGroup>
+        </SidebarInset>
+      </SidebarProvider>
+    </DraftsContext>
   )
 }
 

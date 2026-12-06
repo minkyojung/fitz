@@ -99,7 +99,7 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
             <Button variant="ghost" size="xs" onClick={onDiscard}>Discard</Button>
           </div>
         )}
-        <NoteList notes={notes.notes} onChanged={onNotesChanged} />
+        <NoteList segmentId={segment.id} notes={notes.notes} onChanged={onNotesChanged} />
       </div>
     </article>
   )
