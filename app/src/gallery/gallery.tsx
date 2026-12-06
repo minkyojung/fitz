@@ -182,9 +182,14 @@ function Pieces() {
       </Panel>
       <Panel title="Reasoning">
         <Trace>
-          <Reasoning text="I need to find out which paragraph the user means by ¶5, so I'll read paragraph id 5 along with the paragraphs around it." />
-          <Reasoning text="" />
-          <Reasoning text="Still thinking about it" running />
+          <Reasoning text="I need to find out which paragraph the user means by ¶5, so I'll read paragraph id 5 along with the paragraphs around it." ms={2932} />
+          <Reasoning text="Weighing the two readings of the clause against the glossary before I answer." ms={14_380} />
+          <Reasoning text="" ms={1240} />
+          {/* its time not known: none said */}
+          <Reasoning text="An older thought, with no time." />
+          <Reasoning text="Still thinking about it" running tokens={279} />
+          <Reasoning text="" running tokens={1_204} />
+          {/* before Claude Code has said a count */}
           <Reasoning text="" running />
         </Trace>
       </Panel>
