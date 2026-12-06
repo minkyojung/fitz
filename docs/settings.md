@@ -15,7 +15,7 @@ shadcn 블록 `sidebar-13`(대화상자 안의 사이드바)을 쓴다. 블록�
 | Appearance | 테마: System · Light · Dark |
 | Agents | 새 대화의 모델, 계정(로그인 상태, Sign in). 아이콘은 AI 표시(`AiMagicIcon`) |
 | Translation | 번역 원칙 |
-| Shortcuts | 단축키 목록(보기만) |
+| Shortcuts | 단축키 목록(보기만). 목록은 `app/src/lib/shortcuts.ts` 한 곳 |
 | About | 앱·Claude Code 버전, 책·백업·로그 폴더(보기만, Finder에서 보기) |
 
 ## 2. 값과 자리
@@ -31,8 +31,9 @@ shadcn 블록 `sidebar-13`(대화상자 안의 사이드바)을 쓴다. 블록�
 화면에는 preload가 없다(`electron/main.ts`). 그래서 새 통로를 열지 않고, 이미 있는 셸–서버 IPC(`shared/shellChannel.ts`)로 전한다. 진실은 셸 하나다.
 
 - 시작: 셸이 `ServerConfig`에 지금 테마를 함께 보낸다.
-- 화면에서 고름: 화면 → `setTheme` 요청 → 서버 → `ToShell { theme }` → 셸이 `nativeTheme`을 바꾸고 `window.json`에 두고 메뉴의 라디오를 고친다 → `ToServer { theme }` → 서버가 모든 화면에 알린다.
-- 메뉴에서 고름: 셸 → `ToServer { theme }` → 서버가 모든 화면에 알린다.
+- 화면에서 고름: 화면 → `setTheme` 요청 → 서버 → `ToShell { theme }` → 셸이 `nativeTheme`을 바꾸고 `window.json`에 두고 메뉴를 다시 만든다 → `ShellSays { theme }` → 서버가 모든 화면에 알린다(live `theme`).
+- 메뉴에서 고름: 셸 → `ShellSays { theme }` → 서버가 모든 화면에 알린다.
+- 같은 통로로 About의 "Show in Finder"도 간다: 화면 → `reveal { what }` → 서버 → `ToShell { reveal }` → 셸. 이름(`book`·`backups`·`logs`)만 오가고, 경로는 셸이 아는 것만 연다.
 - 셸 없이 서버만 띄운 경우(`pnpm run server`): 테마는 고를 수 없다고 말하고, 맥의 설정을 따른다.
 
 `docs/view-state.md` §4의 "테마를 화면 안의 버튼으로 고르기: 하지 않는다"는 이 설계로 바뀐다(2026-12-06 사용자 결정). preload 없이 된다.
@@ -77,4 +78,4 @@ newConversationChoice: Choice | null   // 설정에서 "Always the same"으로 �
 | 3 | 새 대화의 모델: `settings.json` 두 키, `host`의 규칙, Agents 섹션 | 단위(`host.test.ts`): last / fixed / 제공되지 않는 모델 / 거절 대체는 기억하지 않음. e2e 하나 | **끝남(2026-12-06)**. 규약 32. `Choice`·`Effort`는 `shared/protocol.ts`로 옮겼다(`Settings`가 쓰므로. `live-protocol.ts`는 다시 내보낸다). 서버의 설정 저장소 하나를 화면 요청과 `host`가 함께 쓴다. 화면: shadcn `radio-group`(새 파일), 모델·effort는 `Select`. effort 목록은 늘 다섯을 보이고 모델이 못 쓰는 것은 막는다: 목록이 줄어 고른 값이 빠지면 Base UI가 처음 값으로 되돌린다(재현: Opus·Max → Haiku를 고르면 High가 아니라 Medium이 저장됐다). 테스트: `models.test.ts` 6개, `host.test.ts` 1개 + 거절 대체 확인, `live.test.ts` 대화 없는 `models`, `e2e/settings-agents.spec.ts` 3개 |
 | 4 | 번역 원칙: resume 측정, `meta` 키와 요청 둘, 프롬프트 조립, 저장 후 쉬는 Claude Code 닫기, Translation 섹션 | 단위: 프롬프트 조립(기본·고침·비움), 저장·읽기. `docs/data-contract.md` 고침. e2e 하나 | **끝남(2026-12-06)**. 측정 결과로 "저장 후 쉬는 Claude Code 닫기"는 하지 않는다(새 대화에만 닿는다, §2.3). 규약 33. `meta.translator_principles`(`writer.setPrinciples`, `book.principles()`), 요청 `getPrinciples`·`setPrinciples`, `systemPrompt(principles)`, `host`가 Claude Code를 띄울 때 책의 원칙을 준다. 테스트: `session.test.ts`(기본·고침·비움), `commands.test.ts`(기록 밖, 마지막 편집 그대로, null이면 지움), `http.test.ts`(기본값, 저장, 4,001자 거절, 되돌리기), `host.test.ts`(띄울 때의 원칙), `drafts.test.ts`(쓰다 만 원칙), `e2e/settings-principles.spec.ts` 2개 |
 | 5 | 보기만 하는 섹션: 계정, 단축키, About | e2e 하나 | ① 계정 **끝남(2026-12-06)**: Agents 섹션 맨 위. `useClaudeAuth`를 그대로 쓰고 `asked`(서버가 답했는지)만 더했다: 묻는 중과 물을 수 없음이 둘 다 null이었다. 로그인 방식만 보이고 이메일·조직은 읽지 않는다. 로그아웃이면 Sign in(터미널), 창에 포커스가 돌아오면 다시 묻는다. 테스트: `e2e/claude-sign-in.spec.ts`의 첫 테스트에 더함(로그아웃 → 설정의 Sign in → 패널에서 로그인 → 설정이 로그인을 말함), `settings-agents.spec.ts`에 로그인 표시. 처음에는 파일을 따로 두었는데 전체 실행에서 실패했다: 같은 조건(로그아웃으로 시작)의 테스트 파일은 테스트 서버를 순서 없이 나눠 쓰고, 기존 파일이 먼저 로그인해 버렸다. 로그인 흐름을 순서대로 다루는 파일 안으로 옮겼다. ② 단축키 **끝남**: 목록은 `app/src/lib/shortcuts.ts` 한 곳, 항목마다 그 키를 듣는 파일을 적었다(키를 바꾸면 거기서 함께 고친다. 목록과 실제 키가 같은지를 기계로 맞춰 보지는 않는다: 키마다의 동작은 이미 각자의 테스트가 있다). 같이 누르는 키는 붙여, 다른 길은 `/`로 나눠 보인다(처음에는 둘이 같아 보여 "⌘[ ⌘]"가 네 키 조합처럼 읽혔다). 테스트: `settings.spec.ts` 1개. ③ About **끝남**: 규약 34. `server/about.ts`: fitz 버전(`package.json`), Claude Code 버전(SDK `package.json`의 `claudeCodeVersion`. SDK의 exports가 그 파일을 막아 진입 파일 옆에서 읽는다), 책·백업·로그(셸이 `ServerConfig.logFile`로 준다). "Show in Finder"는 화면 → 서버 → 셸, 이름(`book`·`backups`·`logs`)으로만: 셸은 자기가 아는 경로만 연다(책·로그는 `showItemInFolder`, 백업 폴더는 `openPath`). 셸이 없으면(테마를 받지 못한 서버) 단추가 없다. 테스트: `main.test.ts` 2개(중계, 경로 거절, 셸 없음), `settings.spec.ts` 1개(하네스가 셸 노릇을 하며 받은 부탁을 남긴다), `settings-no-shell.spec.ts` 1개, `app.spec.ts` 1개(6번에서) |
-| 6 | 전체 검사, 문서 정리 | `.octave/config.toml`의 check 모두 | |
+| 6 | 전체 검사, 문서 정리 | `.octave/config.toml`의 check 모두 | **끝남(2026-12-06)**, `60f7404`을 커밋된 그대로(다른 세션의 커밋 안 된 변경 없이) 따로 꺼내 돌렸다: types·lint·build 통과, server 504/504, server-electron 422/422, browser `test:e2e` 149/149, `test:app` 13/14. 실패한 하나("the page's header is the window's", 끌기 영역 높이 52 대신 56)는 설정 작업 전 커밋 `6f39274`에서도 같은 값으로 실패한다: 이 작업과 무관(창 머리 배치). 처음 돌린 전체 browser에서 설정 계정 테스트가 실패했다: 같은 조건의 테스트 파일이 서버를 나눠 쓰며 먼저 로그인해 버렸다(5번 ① 참고). 고친 뒤 전부 통과 |
