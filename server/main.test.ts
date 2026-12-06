@@ -13,7 +13,7 @@ import { after, before, describe, test } from "node:test"
 import { WebSocket } from "ws"
 
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
-import { ToShell, type ServerConfig } from "../shared/shellChannel.ts"
+import { Ready, ToShell, type ServerConfig } from "../shared/shellChannel.ts"
 import { LATEST } from "./migrate.ts"
 import { NOTHING_SET } from "./settings.ts"
 import { PAGES, bookCopy } from "./testing.ts"
@@ -50,7 +50,7 @@ describe("the server as a process", () => {
   const within = <T>(ms: number, what: string, promise: Promise<T>) =>
     Promise.race([promise, new Promise<never>((_, fail) => setTimeout(() => fail(new Error(`${what}: nothing within ${ms} ms`)), ms).unref())])
   const ready = (child: ChildProcess) =>
-    within(10_000, "ready", new Promise<number>((done) => child.once("message", (m) => done(ToShell.parse(m).ready.port))))
+    within(10_000, "ready", new Promise<number>((done) => child.once("message", (m) => done(Ready.parse(m).ready.port))))
   const hello = (port: number, token = TOKEN) =>
     fetch(`http://127.0.0.1:${port}/api/hello`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ protocol: PROTOCOL_VERSION }) })
   const refusesConnections = (port: number) => assert.rejects(fetch(`http://127.0.0.1:${port}/`), "nothing listens once the server has stopped")
@@ -59,8 +59,8 @@ describe("the server as a process", () => {
     const { child, output, exited } = run()
     child.send({ start: config() })
     const message = await within(10_000, "ready", new Promise((done) => child.once("message", done)))
-    assert.deepEqual(Object.keys(ToShell.parse(message).ready).sort(), ["port", "protocol"])
-    const { port, protocol } = ToShell.parse(message).ready
+    assert.deepEqual(Object.keys(Ready.parse(message).ready).sort(), ["port", "protocol"])
+    const { port, protocol } = Ready.parse(message).ready
     assert.equal(protocol, PROTOCOL_VERSION)
     const reply = await hello(port)
     assert.equal(reply.status, 200)
@@ -209,6 +209,64 @@ describe("the server as a process", () => {
     assert.deepEqual(await ask("claudeAuth"), [200, { loggedIn: false, method: "none" }])
     assert.deepEqual(await ask("signInToClaude"), [200, null])
     assert.deepEqual(await ask("claudeAuth"), [200, { loggedIn: true, method: "claude.ai" }])
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
+  test("the window's theme is the shell's: given to the page as the shell has it, changed when the shell says so, and every page hears it", async () => {
+    const { child, exited } = run()
+    child.send({ start: config({ theme: "dark" }) })
+    const port = await ready(child)
+    const ask = async (name: string, params: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+      return [res.status, await res.json()]
+    }
+    assert.deepEqual(await ask("getTheme", {}), [200, "dark"])
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    const heard: { type: string; theme?: string }[] = []
+    ws.on("message", (data) => heard.push(JSON.parse(String(data))))
+    await new Promise((done) => ws.once("open", done))
+
+    // the page asks; the server asks the shell, and changes nothing on the page's word alone
+    const asked = new Promise((done) => child.once("message", done))
+    assert.deepEqual(await ask("setTheme", { theme: "light" }), [200, null])
+    assert.deepEqual(ToShell.parse(await within(3000, "the shell asked", asked)), { theme: "light" })
+    assert.deepEqual(await ask("getTheme", {}), [200, "dark"])
+    assert.equal(heard.filter((m) => m.type === "theme").length, 0)
+
+    // the shell says what it changed to: the server has it, and every page hears it
+    child.send({ theme: "light" })
+    await within(3000, "the theme heard", (async () => { while (!heard.some((m) => m.type === "theme")) await new Promise((r) => setTimeout(r, 20)) })())
+    assert.deepEqual(heard.filter((m) => m.type === "theme"), [{ type: "theme", theme: "light" }])
+    assert.deepEqual(await ask("getTheme", {}), [200, "light"])
+
+    // what the shell says that the server does not know is let be: it goes on
+    child.send({ theme: "sepia" })
+    assert.deepEqual(await ask("getTheme", {}), [200, "light"])
+    ws.close()
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
+  test("a theme the shell says while the book is still being opened is the one given once it is open", async () => {
+    const { child, exited } = run()
+    child.send({ start: config({ theme: "system" }) })
+    child.send({ theme: "dark" })
+    const port = await ready(child)
+    const res = await fetch(`http://127.0.0.1:${port}/api/getTheme`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: "{}" })
+    assert.deepEqual([res.status, await res.json()], [200, "dark"])
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
+  test("with no theme from the shell there is none to give, and none can be chosen", async () => {
+    const { child, exited } = run()
+    child.send({ start: config() })
+    const port = await ready(child)
+    const ask = (name: string, params: unknown) => fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+    const given = await ask("getTheme", {})
+    assert.deepEqual([given.status, await given.json()], [200, null])
+    assert.equal((await ask("setTheme", { theme: "dark" })).status, 409)
     child.kill("SIGTERM")
     assert.equal(await within(5000, "exit", exited), 0)
   })

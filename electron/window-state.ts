@@ -6,19 +6,18 @@ import { dirname } from "node:path"
 
 import { z } from "zod"
 
+import { Theme } from "../shared/protocol.ts"
+
 const Rect = z.strictObject({ x: z.int(), y: z.int(), width: z.int().min(1), height: z.int().min(1) })
 export type Rect = z.infer<typeof Rect>
-
-export const THEMES = ["system", "light", "dark"] as const
-export type Theme = (typeof THEMES)[number]
 
 export const WindowState = z.strictObject({
   /** Where it was and how large, as it was before it was maximized or made full screen. */
   bounds: Rect.nullable(),
   maximized: z.boolean(),
   fullScreen: z.boolean(),
-  /** The theme chosen in View ▸ Appearance: the Mac's own, or one of them always. */
-  theme: z.enum(THEMES),
+  /** The theme chosen in View ▸ Appearance or in the settings: the Mac's own, or one of them always. */
+  theme: Theme,
 })
 export type WindowState = z.infer<typeof WindowState>
 

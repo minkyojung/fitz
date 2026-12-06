@@ -9,6 +9,7 @@ import { _electron as electron, expect, test, type ElectronApplication } from "@
 import { LATEST } from "../server/migrate.ts"
 import { PAGES, bookCopy } from "../server/testing.ts"
 import { leaveEditor } from "./editing.ts"
+import { openSettings, pressedTheme } from "./settings.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
 
@@ -374,4 +375,39 @@ test("the window opens where it was left, as large, in the theme chosen from Vie
   const checked = await second.app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.filter((item) => item.checked).map((item) => item.label))
   expect(checked).toEqual(["Dark"])
+})
+
+test("a theme chosen in the settings is the window's, as one chosen in the menu is: applied, kept, checked in the menu — and given again by a server started after a crash", async () => {
+  const launched = await launch()
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  await page.emulateMedia({ colorScheme: null })
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)
+  const checked = () => launched.app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.filter((item) => item.checked).map((item) => item.label))
+  const kept = join(dirname(launched.book.path), "window.json")
+
+  await openSettings(page)
+  await expect(pressedTheme(page)).toHaveText("System")
+  await page.locator("[data-theme-choice]").getByRole("button", { name: "Dark" }).click()
+  await expect.poll(() => launched.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("dark")
+  await expect.poll(scheme).toBe("dark")
+  await expect.poll(() => existsSync(kept) && JSON.parse(readFileSync(kept, "utf8")).theme).toBe("dark")
+  expect(await checked()).toEqual(["Dark"])
+
+  // chosen in the menu, it shows in the settings still open
+  await launched.app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!
+    view.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.find((item) => item.label === "Light")!.click()
+  })
+  await expect(pressedTheme(page)).toHaveText("Light")
+  await expect.poll(scheme).toBe("light")
+
+  // the server started again is told the theme as it is now, not as it was at launch
+  const [first] = await launched.serverPids()
+  process.kill(first!, "SIGKILL")
+  await launched.serverPids(2)
+  await openSettings(page)
+  await expect(pressedTheme(page)).toHaveText("Light")
 })

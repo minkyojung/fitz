@@ -12,6 +12,7 @@ import { RequestError, openBook } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { openSettings } from "./settings.ts"
 import { stubAccount } from "./agent/stub-session.ts"
+import { openAppearance } from "./appearance.ts"
 import { newBook } from "./testing.ts"
 
 const doc = (text: string) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] })
@@ -31,7 +32,7 @@ describe("the source a paragraph had before", () => {
     seed.exec("INSERT INTO source_before(segment_id, source_text, flagged) VALUES (1, 'He has forty men.', 1), (2, 'The same as ever.', 0), (3, 'She wrote from Royal Street.', 1)")
     seed.close()
 
-    const library = { book: openBook(path), writer: openWriter(path), settings: openSettings(join(dir, "settings.json")), claude: stubAccount() }
+    const library = { book: openBook(path), writer: openWriter(path), settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance: openAppearance(null) }
     const sql = new DatabaseSync(path, { readOnly: true })
     try {
       const before = () => answer(library, "listSegments", { chapterId: 1 }).map((s) => s.sourceBefore)

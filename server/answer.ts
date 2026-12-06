@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { REQUESTS, isRequestName, type Params, type RequestName, type Result, type Segment } from "../shared/protocol.ts"
 import type { ClaudeAccount } from "./agent/auth.ts"
+import type { Appearance } from "./appearance.ts"
 import { RequestError, type BookReader } from "./book.ts"
 import type { Writer } from "./commands.ts"
 import type { SettingsStore } from "./settings.ts"
@@ -14,11 +15,12 @@ export interface Library {
   /** Every change goes through here. */
   writer: Writer
 }
-/** What the page's requests are answered from: the book, the app's own settings, which are not the book's, and Claude
- *  Code's sign-in. */
+/** What the page's requests are answered from: the book, the app's own settings, which are not the book's, Claude
+ *  Code's sign-in, and the window's theme, which is the shell's. */
 export interface Desk extends Library {
   settings: SettingsStore
   claude: ClaudeAccount
+  appearance: Appearance
 }
 
 /** The requests answered later: they ask Claude Code, which takes a moment. Every other is answered at once. */
@@ -27,7 +29,7 @@ export type Answer<N extends RequestName> = N extends Later ? Promise<Result<N>>
 
 export function answer<N extends RequestName>(desk: Desk, name: N, params: unknown): Answer<N>
 export function answer(desk: Desk, name: string, params: unknown): unknown
-export function answer({ book, writer, settings, claude }: Desk, name: string, params: unknown): unknown {
+export function answer({ book, writer, settings, claude, appearance }: Desk, name: string, params: unknown): unknown {
   if (!isRequestName(name)) throw new RequestError(404, `unknown request ${name}`)
   const parsed = REQUESTS[name].params.safeParse(params)
   if (!parsed.success) throw new RequestError(400, `${name}: ${z.prettifyError(parsed.error)}`)
@@ -105,6 +107,11 @@ export function answer({ book, writer, settings, claude }: Desk, name: string, p
       const { id, segmentId } = sent(name)
       return writer.execute("setNoteAnchor", { noteId: id, segmentId, anchored: true })
     }
+    case "getTheme":
+      return appearance.get()
+    case "setTheme":
+      appearance.choose(sent(name).theme)
+      return null
     case "getSettings":
       return settings.get()
     case "saveSettings":

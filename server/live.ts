@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { ClientMessage, type ServerMessage } from "../shared/live-protocol.ts"
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
 import type { AgentHost } from "./agent/host.ts"
+import type { Appearance } from "./appearance.ts"
 import type { Writer } from "./commands.ts"
 import { holdsToken, strangerTo } from "./http.ts"
 
@@ -18,7 +19,7 @@ const MAX_MESSAGE = 256 * 1024
 /** A connection that does not answer a ping within this is gone, and is dropped. */
 const BEAT_MS = 30_000
 
-export function attachLive(server: Server, o: { writer: Writer; host: AgentHost; token: string; bootId: string }) {
+export function attachLive(server: Server, o: { writer: Writer; host: AgentHost; appearance: Appearance; token: string; bootId: string }) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE })
   const say = (ws: WebSocket, message: ServerMessage) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message))
@@ -78,6 +79,10 @@ export function attachLive(server: Server, o: { writer: Writer; host: AgentHost;
   const unhear = o.host.watch((event) => {
     for (const ws of sockets.clients) say(ws, event)
   })
+  // the window's theme, as the shell changed it: every window shows the settings as they are
+  const unsee = o.appearance.watch((theme) => {
+    for (const ws of sockets.clients) say(ws, { type: "theme", theme })
+  })
   const beat = setInterval(() => {
     for (const ws of sockets.clients) {
       if (!answered.has(ws)) {
@@ -95,6 +100,7 @@ export function attachLive(server: Server, o: { writer: Writer; host: AgentHost;
     close(): void {
       unwatch()
       unhear()
+      unsee()
       clearInterval(beat)
       for (const ws of sockets.clients) ws.terminate()
       sockets.close()

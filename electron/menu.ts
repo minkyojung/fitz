@@ -4,7 +4,7 @@
 // Full Screen) and in place of Electron's links under Help.
 import { Menu, shell } from "electron"
 
-import { THEMES, type Theme } from "./window-state.ts"
+import { THEMES, type Theme } from "../shared/protocol.ts"
 
 const THEME_NAMES: Record<Theme, string> = { system: "System", light: "Light", dark: "Dark" }
 

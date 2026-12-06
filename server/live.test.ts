@@ -17,6 +17,7 @@ import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
+import { openAppearance } from "./appearance.ts"
 import { createAgentHost, type AgentHost } from "./agent/host.ts"
 import { describePlace } from "./agent/place.ts"
 import { openRecords, type Records } from "./agent/records.ts"
@@ -73,16 +74,18 @@ describe("the live channel", () => {
     return { ws, heard, next, opened }
   }
 
+  const appearance = openAppearance(null)
+
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "fitz-live-"))
     const { path } = await bookCopy(join(dir, "book"), "migrated")
     book = openBook(path)
     writer = openWriter(path)
-    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance, pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
     // Claude Code is a recording here, played a message every 2 ms so that a turn takes a while
     host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession: stubSessions("talk", { pace: 2 }).open })
-    live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
+    live = attachLive(server, { writer, host, appearance, token: TOKEN, bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
   })
@@ -293,16 +296,18 @@ describe("a write Claude asks to make, over the live channel", () => {
   let port: number
   const sockets: WebSocket[] = []
 
+  const appearance = openAppearance(null)
+
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "fitz-live-write-"))
     // the book the recording was made on
     const path = await fixtureBook(join(dir, "book.db"))
     book = openBook(path)
     writer = openWriter(path)
-    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), pagesDir: dir, token: TOKEN, clientDir: dir, bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance, pagesDir: dir, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
     host = createAgentHost({ book, writer, records, store: stubStore("write"), agentDir: join(dir, "agent"), openSession: stubSessions("write", { pace: 1 }).open })
-    live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
+    live = attachLive(server, { writer, host, appearance, token: TOKEN, bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
   })

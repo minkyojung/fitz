@@ -2,9 +2,14 @@ import { AiMagicIcon, CommandIcon, InformationCircleIcon, PaintBoardIcon, Transl
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useLayoutEffect, useState } from "react"
 
+import { THEMES, type Theme } from "@shared/protocol.ts"
+
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Field, FieldDescription, FieldTitle } from "@/components/ui/field"
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from "@/components/ui/sidebar"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useThemeChoice } from "@/hooks/use-theme-choice"
 
 /** The settings, by section (docs/settings.md §1). */
 export type SettingsSection = "appearance" | "agents" | "translation" | "shortcuts" | "about"
@@ -92,9 +97,39 @@ function Sections() {
           </Breadcrumb>
         </header>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 pt-0">
-          <p className="text-muted-foreground">{shown.what}</p>
+          {section === "appearance" ? <Appearance /> : <p className="text-muted-foreground">{shown.what}</p>}
         </div>
       </main>
     </SidebarProvider>
+  )
+}
+
+const THEME_NAMES: Record<Theme, string> = { system: "System", light: "Light", dark: "Dark" }
+
+/** The window's theme, the same as View ▸ Appearance: either changes it, and both show what it is. While it is not yet
+ *  known nothing is chosen; with no shell to change it (the server run alone), none can be. */
+function Appearance() {
+  const { theme, choose } = useThemeChoice()
+  return (
+    <Field data-theme-choice>
+      <FieldTitle id="theme-title">Theme</FieldTitle>
+      <ToggleGroup
+        aria-labelledby="theme-title"
+        spacing={0.5}
+        disabled={!theme}
+        value={theme ? [theme] : []}
+        onValueChange={(values) => {
+          // pressing the one chosen again leaves it chosen
+          if (values[0]) choose(values[0] as Theme)
+        }}
+      >
+        {THEMES.map((t) => (
+          <ToggleGroupItem key={t} value={t} className="px-3">
+            {THEME_NAMES[t]}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <FieldDescription>{theme === null ? "Chosen in fitz's app window. Here the Mac's own appearance is followed." : "System follows the Mac's own appearance. Also in View ▸ Appearance."}</FieldDescription>
+    </Field>
   )
 }

@@ -1,12 +1,13 @@
 // The server as the shell runs it: one child process — this same Electron binary run as plain Node, so the app
 // does not depend on whatever node the machine has — told its settings over the IPC channel (shared/shellChannel.ts).
 // A server that stops unasked has crashed, and that is the caller's to hear (`onCrash`). What it says is the caller's
-// too, a line at a time (`onLine`).
+// too, a line at a time (`onLine`), and so is a theme the page asks for (`onTheme`): the shell keeps the theme, and
+// tells the server what it is as it starts it (`theme`) and whenever it changes (`tell`).
 import { spawn, type ChildProcess } from "node:child_process"
 import { createInterface } from "node:readline"
 
-import { PROTOCOL_VERSION } from "../shared/protocol.ts"
-import { ToShell, type ServerConfig, type ToServer } from "../shared/shellChannel.ts"
+import { PROTOCOL_VERSION, type Theme } from "../shared/protocol.ts"
+import { Ready, ToShell, type ServerConfig, type ShellSays, type ToServer } from "../shared/shellChannel.ts"
 
 /** How many of the server's lines are kept to say why it stopped: the first few (what went wrong) and the last. */
 const KEPT = 12
@@ -23,14 +24,18 @@ export interface RunningServer {
   door: string
 }
 
-export function createServerProcess({ entry, config, onCrash, onLine }: {
+export function createServerProcess({ entry, config, theme, onCrash, onLine, onTheme }: {
   /** The server's entry file. */
   entry: string
-  config: ServerConfig
+  config: Omit<ServerConfig, "theme">
+  /** The window's theme now: given to each server started, a server started again after a crash too. */
+  theme: () => Theme
   /** A started server ended without being asked to. `words` is what it last said. */
   onCrash: (words: string[]) => void
   /** A line the server wrote: to its standard output ("info") or its standard error ("error"). */
   onLine: (level: "info" | "error", line: string) => void
+  /** The page asks for this theme (docs/settings.md §2.1). */
+  onTheme: (theme: Theme) => void
 }) {
   let child: ChildProcess | null = null
   let stopping = false
@@ -63,18 +68,24 @@ export function createServerProcess({ entry, config, onCrash, onLine }: {
         if (!ready) reject(new Error(words.join("\n") || `the server ended (${code ?? signal}) before it was ready`))
         else if (!stopping) onCrash(words.length ? words : [`the server ended (${code ?? signal})`])
       })
-      c.once("message", (message) => {
-        const told = ToShell.safeParse(message)
-        if (!told.success || told.data.ready.protocol !== PROTOCOL_VERSION) {
-          c.kill()
-          return reject(new Error(`the server is not of this app's protocol ${PROTOCOL_VERSION}: ${JSON.stringify(message)}`))
+      // first that it is ready, of this app's protocol; then the themes the page asks for
+      c.on("message", (message) => {
+        if (!ready) {
+          const told = Ready.safeParse(message)
+          if (!told.success || told.data.ready.protocol !== PROTOCOL_VERSION) {
+            c.kill()
+            return reject(new Error(`the server is not of this app's protocol ${PROTOCOL_VERSION}: ${JSON.stringify(message)}`))
+          }
+          ready = true
+          port = told.data.ready.port
+          const url = `http://127.0.0.1:${port}/`
+          return resolve({ pid: c.pid ?? 0, port, url, door: `${url}?token=${config.token}` })
         }
-        ready = true
-        port = told.data.ready.port
-        const url = `http://127.0.0.1:${port}/`
-        resolve({ pid: c.pid ?? 0, port, url, door: `${url}?token=${config.token}` })
+        const told = ToShell.safeParse(message)
+        if (told.success && "theme" in told.data) onTheme(told.data.theme)
+        else onLine("error", `the server said what the shell does not know, and it is let be: ${JSON.stringify(message)}`)
       })
-      c.send({ start: { ...config, port }, ...(restore ? { restore } : {}) } satisfies ToServer)
+      c.send({ start: { ...config, port, theme: theme() }, ...(restore ? { restore } : {}) } satisfies ToServer)
     })
   }
 
@@ -90,5 +101,10 @@ export function createServerProcess({ entry, config, onCrash, onLine }: {
     clearTimeout(hard)
   }
 
-  return { start, stop }
+  /** Tell the running server something after its start; nothing, if none runs (the next is told as it starts). */
+  function tell(said: ShellSays): void {
+    if (child?.connected) child.send(said)
+  }
+
+  return { start, stop, tell }
 }

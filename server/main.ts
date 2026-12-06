@@ -11,7 +11,8 @@ import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
 
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
-import { ServerConfig, ToServer, type ToShell } from "../shared/shellChannel.ts"
+import { ServerConfig, ShellSays, ToServer, type ToShell } from "../shared/shellChannel.ts"
+import { openAppearance, type Appearance } from "./appearance.ts"
 import { createAgentHost } from "./agent/host.ts"
 import { claudeAccount } from "./agent/auth.ts"
 import { dailyBackups, restoreBook } from "./backup.ts"
@@ -39,7 +40,7 @@ const die = (message: string): never => {
 /** Put back the copy `restore` names, if any; bring the book to this app's version, open it and listen. Returns what
  *  stops it. A copy that cannot be put back, a book that cannot be migrated or opened, or a port that cannot be had, ends
  *  the process — the book left as it was found. */
-async function start(config: ServerConfig, listening: (port: number) => void, restore?: string): Promise<() => void> {
+async function start(config: ServerConfig, appearance: Appearance, listening: (port: number) => void, restore?: string): Promise<() => void> {
   let book: ReturnType<typeof openBook>
   let writer: ReturnType<typeof openWriter>
   let daily: ReturnType<typeof dailyBackups>
@@ -72,14 +73,14 @@ async function start(config: ServerConfig, listening: (port: number) => void, re
   const bootId = randomUUID()
   // Claude Code's sign-in; in tests, a stand-in told whether it is signed in
   const claude = config.claudeRecording ? stubAccount({ signedIn: config.claudeSignedIn ?? true }) : claudeAccount()
-  const server = createBookServer({ book, writer, settings: openSettings(config.settingsPath), claude, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
+  const server = createBookServer({ book, writer, settings: openSettings(config.settingsPath), claude, appearance, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
   const records = openRecords(config.dbPath)
   // the conversations with Claude; in tests, a recording answers and no Claude Code is started
   const stub = config.claudeRecording ? stubSessions(config.claudeRecording, { pace: 2 }) : null
   const host = config.claudeRecording && stub
     ? createAgentHost({ book, writer, records, agentDir: config.agentDir, store: stubStore(config.claudeRecording), openSession: stub.open, askModels: stub.askModels })
     : createAgentHost({ book, writer, records, agentDir: config.agentDir, store: claudeCodeStore({ agentDir: config.agentDir, sessionsDir: config.sessionsDir }) })
-  const live = attachLive(server, { writer, host, token: config.token, bootId })
+  const live = attachLive(server, { writer, host, appearance, token: config.token, bootId })
   server.on("error", (e) => die(`could not listen on 127.0.0.1:${config.port}: ${e.message}`))
   server.listen(config.port, "127.0.0.1", () => listening((server.address() as AddressInfo).port))
 
@@ -114,9 +115,9 @@ let stop = (): void => {
   if (starting) stopRequested = true
   else process.exit(0)
 }
-const begin = (config: ServerConfig, listening: (port: number) => void, restore?: string) => {
+const begin = (config: ServerConfig, appearance: Appearance, listening: (port: number) => void, restore?: string) => {
   starting = true
-  void start(config, listening, restore).then((stopper) => {
+  void start(config, appearance, listening, restore).then((stopper) => {
     stop = stopper
     if (stopRequested) stopper()
   })
@@ -127,10 +128,20 @@ process.on("SIGINT", () => stop())
 if (process.send) {
   const tellShell = (message: ToShell) => process.send?.(message)
   process.on("disconnect", () => stop())
-  process.once("message", (first) => {
-    const told = ToServer.safeParse(first)
-    if (!told.success) return die(`the shell's first message is not a start:\n${z.prettifyError(told.error)}`)
-    begin(told.data.start, (port) => tellShell({ ready: { port, protocol: PROTOCOL_VERSION } }), told.data.restore)
+  // the first message starts the server; each after it says the window's theme changed, and may come at any time —
+  // while the book is still being opened, too: the theme is held from the first message on
+  let appearance: Appearance | null = null
+  process.on("message", (message) => {
+    if (!appearance) {
+      const told = ToServer.safeParse(message)
+      if (!told.success) return die(`the shell's first message is not a start:\n${z.prettifyError(told.error)}`)
+      const { theme } = told.data.start
+      appearance = openAppearance(theme ? { theme, ask: (next) => tellShell({ theme: next }) } : null)
+      return begin(told.data.start, appearance, (port) => tellShell({ ready: { port, protocol: PROTOCOL_VERSION } }), told.data.restore)
+    }
+    const said = ShellSays.safeParse(message)
+    if (!said.success) return console.error(`the shell said what this server does not know, and it is let be: ${JSON.stringify(message)}`)
+    appearance.changed(said.data.theme)
   })
 } else {
   const root = resolve(import.meta.dirname, "..")
@@ -147,5 +158,5 @@ if (process.send) {
     clientDir: process.env.FITZ_CLIENT_DIR ?? join(root, "app/dist"),
   })
   if (!config.success) die(`the settings in the environment are not usable:\n${z.prettifyError(config.error)}`)
-  else begin(config.data, (port) => console.log(`fitz server ready: http://127.0.0.1:${port}/?token=${config.data.token}`))
+  else begin(config.data, openAppearance(null), (port) => console.log(`fitz server ready: http://127.0.0.1:${port}/?token=${config.data.token}`))
 }

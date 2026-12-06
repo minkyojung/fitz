@@ -4,7 +4,7 @@ import { z } from "zod"
 
 import { Checks } from "./checks.ts"
 import type { Conversation } from "./fold.ts"
-import { SIDES } from "./protocol.ts"
+import { SIDES, Theme } from "./protocol.ts"
 
 /** The book changed: a change was made, taken back or done again — by the translator or by Claude. Said to every page
  *  once it is committed; a page asks again for what it shows. */
@@ -209,5 +209,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("asked"), convId: ConvId, toolUseId: z.string(), decision: z.enum(["allow", "always", "deny", "cancelled"]) }),
   /** What the page sent could not be taken, or a conversation's Claude Code failed. */
   z.strictObject({ type: z.literal("error"), convId: ConvId.optional(), message: z.string() }),
+  /** The window's theme changed, in the menu or as a page asked. */
+  z.strictObject({ type: z.literal("theme"), theme: Theme }),
 ])
 export type ServerMessage = z.infer<typeof ServerMessage>

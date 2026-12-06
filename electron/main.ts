@@ -10,12 +10,14 @@ import { basename, dirname, join, resolve } from "node:path"
 
 import { BrowserWindow, Menu, app, dialog, nativeTheme, screen, session, shell } from "electron"
 
+import type { Theme } from "../shared/protocol.ts"
+
 import { crashCounter } from "./crashes.ts"
 import { openLog, type Level } from "./log.ts"
 import { appMenu } from "./menu.ts"
 import { recover } from "./recover.ts"
 import { createServerProcess, type RunningServer } from "./server-process.ts"
-import { openWindowState, placeWindow, type Theme } from "./window-state.ts"
+import { openWindowState, placeWindow } from "./window-state.ts"
 
 // compiled code is kept between launches, so the next one starts faster
 enableCompileCache()
@@ -57,6 +59,20 @@ function keepWindow(some: Parameters<typeof windowState.save>[0]): void {
     say("warn", `the window's state was not kept: ${messageOf(e)}`)
   }
 }
+/** The window's theme, as kept: applied, kept and told to the running server whenever it is chosen — in the menu, or
+ *  as the page asked through the server (docs/settings.md §2.1). The menu is made again to show it. */
+let theme: Theme = windowState.get().theme
+function chooseTheme(chosen: Theme): void {
+  theme = chosen
+  nativeTheme.themeSource = chosen
+  keepWindow({ theme: chosen })
+  setMenu()
+  server.tell({ theme: chosen })
+}
+function setMenu(): void {
+  Menu.setApplicationMenu(appMenu({ logFile: log.file, onRestore: () => void restoreFromBackup(), theme: { now: theme, choose: chooseTheme } }))
+}
+
 /** The window as on a first launch, and the least it is made: below 768 px the sidebar slides over instead, and the
  *  book and Claude's panel (at most half) share the window — at 720 the book keeps 360 px; below 480 px high, the header
  *  leaves the text no room. */
@@ -89,6 +105,8 @@ const server = createServerProcess({
     settingsPath: process.env.FITZ_SETTINGS ?? join(dirname(dbPath), "settings.json"),
     clientDir: join(ROOT, "app/dist"),
   },
+  theme: () => theme,
+  onTheme: chooseTheme,
   onCrash(words) {
     if (quitting) return
     const n = serverCrashes.count()
@@ -270,15 +288,8 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false))
     // the theme chosen, before the window is made: its background, and the page, are drawn in it from the first
-    nativeTheme.themeSource = windowState.get().theme
-    const theme = {
-      now: windowState.get().theme,
-      choose: (chosen: Theme) => {
-        nativeTheme.themeSource = chosen
-        keepWindow({ theme: chosen })
-      },
-    }
-    Menu.setApplicationMenu(appMenu({ logFile: log.file, onRestore: () => void restoreFromBackup(), theme }))
+    nativeTheme.themeSource = theme
+    setMenu()
     let running: RunningServer | null
     try {
       running = await starting

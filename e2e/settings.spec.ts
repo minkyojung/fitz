@@ -1,6 +1,7 @@
 // The settings dialog (docs/settings.md §1): opened from the sidebar or with ⌘,, on its first section; its sections
 // chosen down its side; closed with Escape. While it is open, the window's own keys do nothing behind it.
 import { expect, test } from "./server.ts"
+import { openSettings, pressedTheme } from "./settings.ts"
 
 test("the settings open from the sidebar on their first section, show another section, and close with Escape", async ({ page, door }) => {
   await page.goto(door)
@@ -46,4 +47,28 @@ test("while the settings are open, the window's keys change nothing behind them"
   await expect(settings).toHaveCount(0)
   await page.keyboard.press("ControlOrMeta+l")
   await expect(page.locator("[data-claude]")).toHaveCount(1)
+})
+
+
+test("a theme chosen in the settings is asked of the shell, and is the theme after a reload", async ({ page, door, api }) => {
+  await page.goto(door)
+  await openSettings(page)
+  const choice = page.locator("[data-theme-choice]")
+  await expect(pressedTheme(page)).toHaveText("System")
+
+  await choice.getByRole("button", { name: "Dark" }).click()
+  await expect(pressedTheme(page)).toHaveText("Dark")
+  await expect.poll(async () => (await api("getTheme", {})).body).toBe("dark")
+
+  await page.reload()
+  await openSettings(page)
+  await expect(pressedTheme(page)).toHaveText("Dark")
+})
+
+test("a theme chosen in the menu shows in the settings while they are open", async ({ page, door, shellSays }) => {
+  await page.goto(door)
+  await openSettings(page)
+  await expect(pressedTheme(page)).toHaveText("System")
+  shellSays("light")
+  await expect(pressedTheme(page)).toHaveText("Light")
 })

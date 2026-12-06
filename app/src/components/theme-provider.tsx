@@ -47,7 +47,7 @@ function disableTransitionsTemporarily() {
   }
 }
 
-// The window's theme is the shell's: chosen in View ▸ Appearance, it sets what the system says to the page
+// The window's theme is the shell's: chosen in View ▸ Appearance or the settings, it sets what the system says to the page
 // (prefers-color-scheme), which "system" follows (docs/view-state.md §3.2). Nothing is kept here — a browser keeps what
 // it stores by address, and the server's port is another at every launch — and no key changes it; a theme set here
 // (the gallery's) lasts as long as the page.

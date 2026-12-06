@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 30
+export const PROTOCOL_VERSION = 31
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -150,6 +150,12 @@ const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.in
 const NoteId = z.strictObject({ id: z.int() })
 
 /** How Claude Code is signed in: whether it is, and how — "claude.ai" (a subscription), "apiKey" (billed by use), "none". */
+/** The window's theme, as chosen in View ▸ Appearance or in the settings: the Mac's own, or one of them always. The
+ *  shell's to keep and apply (electron/window-state.ts); the page asks for it to be changed (docs/settings.md §2.1). */
+export const THEMES = ["system", "light", "dark"] as const
+export const Theme = z.enum(THEMES)
+export type Theme = z.infer<typeof Theme>
+
 export const ClaudeAuth = z.strictObject({ loggedIn: z.boolean(), method: z.string() })
 export type ClaudeAuth = z.infer<typeof ClaudeAuth>
 
@@ -268,6 +274,11 @@ export const REQUESTS = {
   claudeAuth: { params: none, result: ClaudeAuth.nullable() },
   /** Open Claude Code's own sign-in, in Terminal, for the translator to go through. The app sees no credential. */
   signInToClaude: { params: none, result: z.null() },
+  /** The window's theme; null when there is no shell to change it (the server run alone): the Mac's own is followed. */
+  getTheme: { params: none, result: Theme.nullable() },
+  /** Have the shell change the window's theme. Answered once it is asked: every page hears the theme it changed to over
+   *  the live channel. Refused (409) when there is no shell. */
+  setTheme: { params: z.strictObject({ theme: Theme }), result: z.null() },
   /** The app's settings. */
   getSettings: { params: none, result: Settings },
   /** Keep some of the settings: what is not named stays as it was. Not a change of the book: ⌘Z does not take it back. */
