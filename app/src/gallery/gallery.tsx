@@ -591,7 +591,7 @@ function Corners() {
   )
 }
 
-/** The window's sidebar under the window's buttons, where Electron puts them (electron/main.ts: x 20, y 25), with a
+/** The window's sidebar under the window's buttons, where Electron puts them (electron/main.ts: x 16, y 21), with a
  *  line at their left edge: what is under them starts on it. */
 function SidebarAlign() {
   return (
@@ -599,15 +599,15 @@ function SidebarAlign() {
       <Corners />
       <TriggerBeside />
       <section className="flex flex-col gap-2">
-        <h3 className="text-xs font-medium text-muted-foreground">Under the window's buttons: everything starts at 20 px, as they do</h3>
+        <h3 className="text-xs font-medium text-muted-foreground">Under the window's buttons: everything starts at 16 px, as they do</h3>
         <div className="relative h-[34rem] w-[17rem] overflow-hidden rounded-xl border bg-sidebar">
-          <div aria-hidden className="pointer-events-none absolute top-[25px] left-[20px] z-20 flex gap-[9px]">
+          <div aria-hidden className="pointer-events-none absolute top-[21px] left-[16px] z-20 flex gap-[9px]">
             {["bg-[#ff5f57]", "bg-[#febc2e]", "bg-[#28c840]"].map((color) => <span key={color} className={cn("size-[14px] rounded-full", color)} />)}
           </div>
-          <div aria-hidden className="pointer-events-none absolute inset-y-0 left-[20px] z-20 w-px bg-red-500/40" />
+          <div aria-hidden className="pointer-events-none absolute inset-y-0 left-[16px] z-20 w-px bg-red-500/40" />
           <SidebarProvider className="h-full min-h-0">
-            {/* the inset sidebar's own frame (its container's p-2), which the static one has not */}
-            <div className="h-full p-2">
+            {/* the inset sidebar's own frame (its container's --frame-gap), which the static one has not */}
+            <div className="h-full p-(--frame-gap)">
               <AppSidebar collapsible="none" book={SIDEBAR_BOOK} stage="translate" onStage={() => {}} chapters={SIDEBAR_CHAPTERS} selectedId={2} onPick={() => {}} middle="chapter" glossary={{ undecided: 3, onOpen: () => {} }} onChat={() => {}} />
             </div>
           </SidebarProvider>
@@ -617,19 +617,19 @@ function SidebarAlign() {
   )
 }
 
-/** The window's own controls beside its buttons, drawn where the app measured them (2026-12-06): the buttons at x 20,
- *  y 25, 14 px across and 9 apart; the sidebar's trigger at 88 (--window-controls-x: its icon 16 px after them). Back
- *  and forward (App.tsx's WindowControls): with the sidebar open, at its top row's right end — their icons 12 px in from the end of
- *  its items' ground, as its content is 12 px in on the left (their buttons end at --sidebar-width − 12, 244); with
- *  it away, after the trigger, 2 px apart. A browser has neither the buttons nor the place, so this draws them. */
+/** The window's own controls beside its buttons, drawn where the app measured them (2026-12-06): the buttons at x 16,
+ *  y 21, 14 px across and 9 apart, their middle at 28; the sidebar's trigger 12 px before where Electron begins the
+ *  title (its icon at 88); back and forward, with the sidebar open, ending as far in from its items' ground as its
+ *  content starts (their icons end at 240); with it away, after the trigger, 2 px apart. A browser has neither the
+ *  buttons nor the place, so this draws them. */
 function TriggerBeside() {
   const lights = (
-    <div aria-hidden className="absolute top-[25px] left-[20px] flex gap-[9px]">
+    <div aria-hidden className="absolute top-[21px] left-[16px] flex gap-[9px]">
       {["bg-[#ff5f57]", "bg-[#febc2e]", "bg-[#28c840]"].map((color) => <span key={color} className={cn("size-[14px] rounded-full", color)} />)}
     </div>
   )
-  const control = (label: string, icon: typeof SidebarLeftIcon, left: number, more: { pressed?: boolean; disabled?: boolean } = {}) => (
-    <Button variant="ghost" size="icon-sm" aria-label={label} className="absolute top-4 text-muted-foreground" style={{ left }} aria-pressed={more.pressed} disabled={more.disabled}>
+  const control = (label: string, icon: typeof SidebarLeftIcon, left: number, more: { disabled?: boolean } = {}) => (
+    <Button variant="ghost" size="icon-sm" aria-label={label} className="absolute top-3 text-muted-foreground" style={{ left }} disabled={more.disabled}>
       <HugeiconsIcon icon={icon} strokeWidth={2} />
     </Button>
   )
@@ -637,21 +637,21 @@ function TriggerBeside() {
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">Sidebar open: back and forward at its top row's right end</h3>
-        <div className="relative h-16 w-[16rem] overflow-hidden rounded-xl border bg-sidebar">
+        <div className="relative h-14 w-[16rem] overflow-hidden rounded-[16px] border bg-sidebar">
           {lights}
-          {control("Toggle Sidebar", SidebarLeftIcon, 88, { pressed: true })}
-          {control("Back", ArrowLeft01Icon, 244 - 66)}
-          {control("Forward", ArrowRight01Icon, 244 - 32, { disabled: true })}
+          {control("Toggle Sidebar", SidebarLeftIcon, 80)}
+          {control("Back", ArrowLeft01Icon, 248 - 66)}
+          {control("Forward", ArrowRight01Icon, 248 - 32, { disabled: true })}
         </div>
       </div>
       <div className="flex flex-col gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">Sidebar away: after the trigger; the header begins 8 px after them</h3>
-        <div className="relative h-16 w-[26rem] overflow-hidden rounded-xl border bg-background">
+        <div className="relative h-14 w-[26rem] overflow-hidden rounded-[16px] border bg-background">
           {lights}
-          {control("Toggle Sidebar", SidebarLeftIcon, 88)}
-          {control("Back", ArrowLeft01Icon, 122)}
-          {control("Forward", ArrowRight01Icon, 156, { disabled: true })}
-          <span className="absolute top-[22px] left-[196px] text-sm text-muted-foreground">The Fish That Ate the Whale</span>
+          {control("Toggle Sidebar", SidebarLeftIcon, 80)}
+          {control("Back", ArrowLeft01Icon, 114)}
+          {control("Forward", ArrowRight01Icon, 148, { disabled: true })}
+          <span className="absolute top-[18px] left-[188px] text-sm text-muted-foreground">The Fish That Ate the Whale</span>
         </div>
       </div>
     </section>

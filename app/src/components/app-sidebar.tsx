@@ -61,7 +61,8 @@ export function AppSidebar({
   onChat: () => void
 }) {
   return (
-    <Sidebar variant="inset" {...props}>
+    // as far in from the window's edge as the middle is (--frame-gap), in place of shadcn's 8
+    <Sidebar variant="inset" className="p-(--frame-gap)" {...props}>
       {/* the window's buttons stand here. What is under them starts where they do (electron/main.ts, x 20): the inset
           sidebar's own 8 px, then the 12 px shadcn's labels and buttons keep inside — so the header and the groups
           keep none of their own at the sides */}

@@ -42,7 +42,7 @@ export function ConversationStatus({ status }: { status: Status }) {
  *  it: the conversation fades into it (conversation-log.tsx). */
 export function ConversationHeader({ title, status, children }: { title: string | null; status: Status; children?: React.ReactNode }) {
   return (
-    <Item size="xs" className="h-(--header-height) shrink-0 flex-nowrap gap-2 rounded-none border-0 py-0 pr-3 pl-3">
+    <Item size="xs" className="h-(--header-height) shrink-0 flex-nowrap gap-2 rounded-none border-0 py-0 pr-(--header-end) pl-3">
       {/* the item's media, first: where the eye starts */}
       <ItemMedia>
         <ConversationStatus status={status} />

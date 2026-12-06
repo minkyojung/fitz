@@ -414,11 +414,11 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
 function WindowControls({ back, forward }: { back: { can: boolean; go: () => void }; forward: { can: boolean; go: () => void } }) {
   const { open, isMobile } = useSidebar()
   // back and forward at the end of the sidebar's top row while it is beside the middle — their icons as far in from
-  // the end of its items' ground (--sidebar-width less 8) as its content is from their start, 12 px; with it away (or
+  // the end of its items' ground (--sidebar-width less its padding) as its content is from their start, 12 px; with it away (or
   // a sheet, in a narrow window), after the trigger: the three buttons, 2 px apart. They go with the sidebar, as fast.
   const beside = open && !isMobile
   return (
-    <div className={cn("fixed top-2 left-(--window-controls-x) z-20 flex h-(--header-height) items-center gap-0.5 transition-[width] duration-200 ease-linear", beside ? "w-[calc(var(--sidebar-width)-var(--window-controls-x)-12px)]" : "w-25")}>
+    <div className={cn("fixed top-(--controls-top) left-(--window-controls-x) z-20 flex h-(--header-height) items-center gap-0.5 transition-[width] duration-200 ease-linear", beside ? "w-[calc(var(--sidebar-width)-var(--window-controls-x)-var(--frame-gap)-4px)]" : "w-25")}>
       {/* quiet as the breadcrumb is, open or not (as a window's toggles are: the sidebar shows that it is open); its
           own colour on hover. Whether it is open is said to assistive technology */}
       <SidebarTrigger className="app-no-drag text-muted-foreground" aria-pressed={open} />
@@ -447,9 +447,9 @@ function WindowHeader({ book, crumb, actions, side }: {
 }) {
   return (
     // with the sidebar away, what begins it clears the window's buttons and the sidebar's trigger (WindowControls): the
-    // trigger's x, it and back and forward (100 px) and a gap of 8, less the middle's margin and the header's own 16 px:
-    // 84 px past its x, and the 4 px the middle comes out by (--frame-lift)
-    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--window-controls-x)+--spacing(21))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--window-controls-x)+--spacing(21)+var(--frame-lift))]">
+    // trigger's x, it and back and forward (100 px) and a gap of 8, less the header's own 16 px and how far in the
+    // middle stands (--frame-gap; none when the sidebar is a sheet): 92 px past its x, less that
+    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--window-controls-x)+--spacing(23))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--window-controls-x)+--spacing(23)-var(--frame-gap))]">
       <div className="flex min-w-0 items-center gap-2 px-4">
         <Breadcrumb className="min-w-0">
           <BreadcrumbList className="flex-nowrap">
@@ -463,7 +463,7 @@ function WindowHeader({ book, crumb, actions, side }: {
           </BreadcrumbList>
         </Breadcrumb>
       </div>
-      <div className="mr-3 ml-auto flex shrink-0 items-center gap-1">
+      <div className="mr-(--header-end) ml-auto flex shrink-0 items-center gap-1">
         {actions}
         <PanelButton status={side.status} open={side.open} disabled={side.disabled} onToggle={side.onToggle} />
       </div>
