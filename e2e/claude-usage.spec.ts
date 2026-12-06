@@ -22,6 +22,10 @@ test("the usage card says what the server answers, and its Compact sends to Clau
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
   await expect(panel.locator("[data-item=text]")).toHaveCount(1)
 
+  // the button's gauge: how full the context is, asked after the turn without the card opened (the stand-in: 4%)
+  await expect(opener).toHaveAttribute("data-usage-gauge", "4")
+  await expect(opener).toHaveAttribute("title", /context 3\.5% · current week \(all models\) 28%/)
+
   // while its Claude Code runs: the context and the plan's limits, as the stand-in says them
   await opener.click()
   await expect(card.getByRole("region", { name: "Context" })).toContainText("35.2k / 1000k")

@@ -1,9 +1,8 @@
-import { DashboardSpeed02Icon } from "@hugeicons/core-free-icons"
-import { HugeiconsIcon } from "@hugeicons/react"
 import { useState } from "react"
 
 import type { ContextUsage, PlanUsage } from "@shared/live-protocol.ts"
 
+import { UsageGauge } from "@/components/agent/usage-gauge"
 import { Button } from "@/components/ui/button"
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -88,14 +87,19 @@ export function UsageDetails({
 }
 
 /** The usage card, opened from the place to write's row, beside Send: shadcn's context pattern (a card over a bar), as a popover
- *  rather than its hover card — it holds a button, which a hover card is no place for. Asked for each time it opens. */
+ *  rather than its hover card — it holds a button, which a hover card is no place for. Asked for each time it opens,
+ *  and after each turn: the button's own mark is a gauge of how full the context is (UsageGauge), amber and red as it
+ *  nears the end, and says it and the plan's first limit on hover. */
 export function UsageCard({ convId, onCompact, canCompact }: { convId: string; onCompact: () => void; canCompact: boolean }) {
   const [open, setOpen] = useState(false)
   const usage = useUsage(convId, open)
+  const context = usage?.context?.percent ?? 0
+  const week = usage?.plan?.windows[0]
+  const said = ["Context and plan usage", usage?.context && `context ${share(usage.context.used, usage.context.max)}`, week && `${week.label.toLowerCase()} ${Math.round(week.percent)}%`].filter(Boolean).join(" · ")
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<InputGroupButton size="icon-sm" variant="ghost" className="rounded-full" aria-label="Context and plan usage" title="Context and plan usage" />}>
-        <HugeiconsIcon icon={DashboardSpeed02Icon} strokeWidth={2} />
+      <PopoverTrigger render={<InputGroupButton size="icon-sm" variant="ghost" className="rounded-full" aria-label="Context and plan usage" title={said} data-usage-gauge={Math.round(context)} />}>
+        <UsageGauge percent={context} arc />
       </PopoverTrigger>
       <PopoverContent side="top" align="end" className="w-72">
         <UsageDetails

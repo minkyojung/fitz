@@ -14,6 +14,7 @@ import { Retrying } from "@/components/agent/retrying"
 import { ModelEffort } from "@/components/agent/model-effort"
 import { PromptInput } from "@/components/agent/prompt-input"
 import { UsageCard, UsageDetails } from "@/components/agent/usage-card"
+import { UsageGauge } from "@/components/agent/usage-gauge"
 import { UsageLimit } from "@/components/agent/usage-limit"
 import type { End } from "@/components/agent/blocks"
 import { ConversationHeader, ConversationStatus, ConversationTitle } from "@/components/agent/conversation-header"
@@ -303,6 +304,23 @@ function Pieces() {
       </Panel>
       <Panel title="PromptInput: not signed in">
         <Composer disabled />
+      </Panel>
+      <Panel title="UsageGauge: the usage button's own mark, its needle at how full the context is">
+        {[false, true].map((arc) => (
+          <div key={String(arc)} className="flex flex-col gap-1">
+            <span className="text-xs text-muted-foreground">{arc ? "the needle, and what is used of the arc" : "the needle alone"}</span>
+            <div className="flex items-center gap-3">
+              {[0, 25, 50, 85, 97].map((percent) => (
+                <div key={percent} className="flex flex-col items-center gap-1">
+                  <Button variant="ghost" size="icon-sm" className="rounded-full text-muted-foreground" aria-label={`${percent}%`}>
+                    <UsageGauge percent={percent} arc={arc} />
+                  </Button>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">{percent}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
       </Panel>
       <Panel title="UsageLimit">
         <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />
