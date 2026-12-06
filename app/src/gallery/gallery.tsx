@@ -548,19 +548,43 @@ const SIDEBAR_CHAPTERS = [
  *  line at their left edge: what is under them starts on it. */
 function SidebarAlign() {
   return (
+    <div className="flex flex-wrap items-start gap-6">
+      <TriggerBeside />
+      <section className="flex flex-col gap-2">
+        <h3 className="text-xs font-medium text-muted-foreground">Under the window's buttons: everything starts at 20 px, as they do</h3>
+        <div className="relative h-[34rem] w-[17rem] overflow-hidden rounded-xl border bg-sidebar">
+          <div aria-hidden className="pointer-events-none absolute top-[25px] left-[20px] z-20 flex gap-[9px]">
+            {["bg-[#ff5f57]", "bg-[#febc2e]", "bg-[#28c840]"].map((color) => <span key={color} className={cn("size-[14px] rounded-full", color)} />)}
+          </div>
+          <div aria-hidden className="pointer-events-none absolute inset-y-0 left-[20px] z-20 w-px bg-red-500/40" />
+          <SidebarProvider className="h-full min-h-0">
+            {/* the inset sidebar's own frame (its container's p-2), which the static one has not */}
+            <div className="h-full p-2">
+              <AppSidebar collapsible="none" book={SIDEBAR_BOOK} stage="translate" onStage={() => {}} chapters={SIDEBAR_CHAPTERS} selectedId={2} onPick={() => {}} middle="chapter" glossary={{ undecided: 3, onOpen: () => {} }} onChat={() => {}} />
+            </div>
+          </SidebarProvider>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+/** The sidebar's trigger beside the window's buttons, drawn where the app measured them (2026-12-06): the buttons at
+ *  x 20, y 25, 14 px across and 9 apart; where Electron says the title begins (env(titlebar-area-x)), x 100. The
+ *  trigger, the shadcn ghost button (32 px, its icon 8 px in), stands 12 px before that (--window-controls-x,
+ *  index.css): its icon at 96, 16 px after the buttons. A browser has neither, so this draws them; the app's own
+ *  trigger is fixed to the window. */
+function TriggerBeside() {
+  return (
     <section className="flex flex-col gap-2">
-      <h3 className="text-xs font-medium text-muted-foreground">Under the window's buttons: everything starts at 20 px, as they do</h3>
-      <div className="relative h-[34rem] w-[17rem] overflow-hidden rounded-xl border bg-sidebar">
-        <div aria-hidden className="pointer-events-none absolute top-[25px] left-[20px] z-20 flex gap-[9px]">
+      <h3 className="text-xs font-medium text-muted-foreground">Beside the window's buttons: the icon 16 px after them</h3>
+      <div className="relative h-16 w-[17rem] overflow-hidden rounded-xl border bg-sidebar">
+        <div aria-hidden className="absolute top-[25px] left-[20px] flex gap-[9px]">
           {["bg-[#ff5f57]", "bg-[#febc2e]", "bg-[#28c840]"].map((color) => <span key={color} className={cn("size-[14px] rounded-full", color)} />)}
         </div>
-        <div aria-hidden className="pointer-events-none absolute inset-y-0 left-[20px] z-20 w-px bg-red-500/40" />
-        <SidebarProvider className="h-full min-h-0">
-          {/* the inset sidebar's own frame (its container's p-2), which the static one has not */}
-          <div className="h-full p-2">
-            <AppSidebar collapsible="none" book={SIDEBAR_BOOK} stage="translate" onStage={() => {}} chapters={SIDEBAR_CHAPTERS} selectedId={2} onPick={() => {}} middle="chapter" glossary={{ undecided: 3, onOpen: () => {} }} onChat={() => {}} />
-          </div>
-        </SidebarProvider>
+        <Button variant="ghost" size="icon-sm" aria-label="Toggle Sidebar" className="absolute top-4 left-[88px] text-muted-foreground aria-pressed:text-foreground" aria-pressed>
+          <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={2} />
+        </Button>
       </div>
     </section>
   )

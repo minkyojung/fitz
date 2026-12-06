@@ -130,13 +130,15 @@
 }
 
 @layer base {
-  /* The window's buttons are over the page, and do not grow with it: env() says where they end, and is nothing in a
-     browser and in full screen. The header is as tall as they need, less the margin above and below it; what stands
-     first in it begins after them, less the margin and the padding it has already. */
+  /* The window's buttons are over the page, and do not grow with it: env() says where the title would begin after
+     them, and is nothing in a browser and in full screen. The header is as tall as they need, less the margin above
+     and below it. What stands beside them (the sidebar's trigger) begins 12 px before that, as Electron leaves 20 px
+     after the buttons (measured 2026-12-06: the buttons end at 80, the title at 100): its icon 16 px after them. With
+     no buttons, 8 px in. */
   :root {
     color-scheme: light;
     --header-height: max(--spacing(12), calc(env(titlebar-area-height, 0px) - --spacing(4)));
-    --titlebar-inset: max(0px, calc(env(titlebar-area-x, 0px) - --spacing(5)));
+    --window-controls-x: max(calc(env(titlebar-area-x, 0px) - --spacing(3)), --spacing(2));
     }
   .dark {
     color-scheme: dark;

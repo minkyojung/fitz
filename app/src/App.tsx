@@ -77,14 +77,18 @@ export function App() {
     return { book, chapters, pages, glossary, settings }
   }, changes)
   // What is kept of how the window was left goes to the server one save at a time (settings-saver.ts), and into the
-  // settings held here, which the window is drawn from again after a load that failed.
+  // settings held here, which the window is drawn from again after a load that failed. Only what differs from those goes:
+  // what is kept as the page goes is mostly what was kept already.
   const [saver] = useState(() => settingsSaver(
     (some, keepalive) => request("saveSettings", some, undefined, keepalive),
     (e) => toast.error("How the window was left was not kept", { id: "keep", description: e instanceof Error ? e.message : String(e) }),
   ))
   const keep = useCallback<Keep>((some) => {
-    if (fixed.current) fixed.current.settings = { ...fixed.current.settings, ...some }
-    saver.save(some)
+    const held = fixed.current?.settings
+    const changed = held ? Object.fromEntries(Object.entries(some).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(held[key as keyof Settings]))) : some
+    if (Object.keys(changed).length === 0) return
+    if (fixed.current) fixed.current.settings = { ...fixed.current.settings, ...changed }
+    saver.save(changed)
   }, [saver])
 
   if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
@@ -356,12 +360,12 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
 
 /** What stands beside the window's buttons, where the window's title would be: the sidebar's trigger — there whether
  *  the sidebar is open or away, which a trigger in the sidebar or in the middle's header would not be. Where the
- *  buttons end (env(titlebar-area-x)), 8 px down as the inset sidebar and the middle are, as tall as the header: level
- *  with them. With no buttons (a browser, full screen), 8 px in. */
+ *  buttons end (--window-controls-x, index.css), 8 px down as the inset sidebar and the middle are, as tall as the
+ *  header: level with them. */
 function WindowControls() {
   const { open } = useSidebar()
   return (
-    <div className="fixed top-2 left-[max(env(titlebar-area-x,0px),--spacing(2))] z-20 flex h-(--header-height) items-center">
+    <div className="fixed top-2 left-(--window-controls-x) z-20 flex h-(--header-height) items-center">
       {/* quiet as the breadcrumb is, and its own colour while the sidebar is open, as the panel's button is */}
       <SidebarTrigger className="app-no-drag text-muted-foreground aria-pressed:text-foreground" aria-pressed={open} />
     </div>
@@ -380,9 +384,9 @@ function WindowHeader({ book, crumb, actions, side }: {
   side: { open: boolean; disabled: boolean; onToggle: () => void; status: Status }
 }) {
   return (
-    // with the sidebar away, what begins it clears the window's buttons and the sidebar's (WindowControls): 36 px more
-    // than the buttons' inset, for the trigger's 32 and a gap of 8 less the 4 the header has of its own
-    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--titlebar-inset)+--spacing(9))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--titlebar-inset)+--spacing(9))]">
+    // with the sidebar away, what begins it clears the window's buttons and the sidebar's trigger (WindowControls): the
+    // trigger's x, its 32 px and a gap of 8, less the middle's 8 px margin and the header's own 16 px: 16 px past its x
+    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--window-controls-x)+--spacing(4))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--window-controls-x)+--spacing(4))]">
       <div className="flex min-w-0 items-center gap-2 px-4">
         <Breadcrumb className="min-w-0">
           <BreadcrumbList className="flex-nowrap">
