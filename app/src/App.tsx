@@ -19,7 +19,6 @@ import { ReviewView } from "@/components/review-view"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
-import { Separator } from "@/components/ui/separator"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { hello, request } from "@/data/api"
 import { useBookUndo } from "@/hooks/use-book-undo"
@@ -128,6 +127,7 @@ export function App() {
     <SidebarProvider className="h-svh">
       <title>{book.title}</title>
       {watching && <WatchConversation convId={chat.convId} onStatus={setClosedStatus} />}
+      <WindowControls />
       <Boundary name="sidebar" what="The sidebar could not be shown">
         <AppSidebar
           book={book}
@@ -270,6 +270,18 @@ export function App() {
   )
 }
 
+/** What stands beside the window's buttons, where the window's title would be: the sidebar's trigger — there whether
+ *  the sidebar is open or away, which a trigger in the sidebar or in the middle's header would not be. Where the
+ *  buttons end (env(titlebar-area-x)), 8 px down as the inset sidebar and the middle are, as tall as the header: level
+ *  with them. With no buttons (a browser, full screen), 8 px in. */
+function WindowControls() {
+  return (
+    <div className="fixed top-2 left-[max(env(titlebar-area-x,0px),--spacing(2))] z-20 flex h-(--header-height) items-center">
+      <SidebarTrigger className="app-no-drag" />
+    </div>
+  )
+}
+
 /** The window's header, over what is in its middle: the sidebar's trigger and where in the book that is — one line,
  *  whatever the width: the titles are cut short and said in full on hover, and the book's title shows only where the
  *  header itself has room (its width is the middle's, not the window's) — then what is done with what is shown, and
@@ -282,10 +294,10 @@ function WindowHeader({ book, crumb, actions, side }: {
   side: { open: boolean; disabled: boolean; onToggle: () => void; status: Status }
 }) {
   return (
-    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-(--titlebar-inset) group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-(--titlebar-inset)">
+    // with the sidebar away, what begins it clears the window's buttons and the sidebar's (WindowControls): 36 px more
+    // than the buttons' inset, for the trigger's 32 and a gap of 8 less the 4 the header has of its own
+    <header className="@container flex h-(--header-height) shrink-0 items-center gap-2 transition-[padding] duration-200 ease-linear max-md:pl-[calc(var(--titlebar-inset)+--spacing(9))] group-has-data-[collapsible=offcanvas]/sidebar-wrapper:pl-[calc(var(--titlebar-inset)+--spacing(9))]">
       <div className="flex min-w-0 items-center gap-2 px-4">
-        <SidebarTrigger className="app-no-drag -ml-1 shrink-0" />
-        <Separator orientation="vertical" className="mr-2 shrink-0 data-vertical:h-4 data-vertical:self-auto" />
         <Breadcrumb className="min-w-0">
           <BreadcrumbList className="flex-nowrap">
             <BreadcrumbItem className="hidden min-w-0 shrink-[2] truncate @xl:block" title={book}>{book}</BreadcrumbItem>

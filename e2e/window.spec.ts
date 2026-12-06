@@ -106,7 +106,8 @@ test("dark is dark for the browser's own parts too, and there is no room for a w
   await expect.poll(scheme).toBe("light")
   await page.locator("[data-slot=sidebar-trigger]").click()
   await expect(page.locator("[data-slot=sidebar][data-state=collapsed]")).toHaveCount(1)
-  await expect(page.locator("header")).toHaveCSS("padding-left", "0px")
+  // room for the sidebar's trigger beside where the window's buttons would be (36 px), and none for the buttons
+  await expect(page.locator("header")).toHaveCSS("padding-left", "36px")
 })
 
 test("the header stays one line at any width: a long title ends in an ellipsis, and says itself in full on hover", async ({ page, door, sql }) => {
