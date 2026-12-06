@@ -126,6 +126,17 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   const [goTo, setGoTo] = useState<{ segmentId: number } | null>(null)
   // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
   const [arrivalPage, setArrivalPage] = useState<number | null>(null)
+  /** Go elsewhere in the book's side of the window: another stage, chapter, or what the middle shows — and, in a
+   *  chapter, to a paragraph (goTo) or to where it opens. Another chapter opens on its first page in review. */
+  const go = (next: { stage?: Stage; chapterId?: number; middle: Middle; goTo?: { segmentId: number } }) => {
+    if (next.stage) setStage(next.stage)
+    if (next.chapterId !== undefined) {
+      setPickedId(next.chapterId)
+      setArrivalPage(null)
+    }
+    setMiddle(next.middle)
+    if (next.middle === "chapter") setGoTo(next.goTo ?? null)
+  }
   // where the chapter scrolls; the window itself never does
   const body = useRef<HTMLDivElement>(null)
   useScrollKeys(body)
@@ -217,23 +228,16 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
           <AppSidebar
             book={book}
             stage={stage}
-            onStage={(next) => {
-              setStage(next)
-              setMiddle("chapter")
-              setGoTo(null)
-            }}
+            onStage={(next) => go({ stage: next, middle: "chapter" })}
             chapters={chapters}
             selectedId={chapter?.id ?? null}
             onPick={(id) => {
-              setPickedId(id)
-              setArrivalPage(null)
-              setMiddle("chapter")
-              setGoTo(null)
+              go({ chapterId: id, middle: "chapter" })
               body.current?.scrollTo({ top: 0 })
             }}
             middle={middle}
-            glossary={{ undecided: glossary.filter((t) => !t.translation).length, onOpen: () => setMiddle("glossary") }}
-            onChat={() => setMiddle("chat")}
+            glossary={{ undecided: glossary.filter((t) => !t.translation).length, onOpen: () => go({ middle: "glossary" }) }}
+            onChat={() => go({ middle: "chat" })}
           />
         </Boundary>
         {/* the window stays still: the chapter scrolls under the header, and in review the scan and the list each on their own */}
@@ -291,11 +295,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                           terms={glossary}
                           onChanged={bookChanged}
                           onGo={({ segmentId, chapterId }) => {
-                            setMiddle("chapter")
-                            setStage("translate")
-                            setPickedId(chapterId)
-                            setArrivalPage(null)
-                            setGoTo({ segmentId })
+                            go({ middle: "chapter", stage: "translate", chapterId, goTo: { segmentId } })
                           }}
                         />
                       </div>
@@ -341,7 +341,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                         changes={changes}
                         place={placeNow}
                         actions={
-                          <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Open as a page" title="Open as a page" onClick={() => setMiddle("chat")}>
+                          <Button variant="ghost" size="icon-sm" className="app-no-drag text-muted-foreground" aria-label="Open as a page" title="Open as a page" onClick={() => go({ middle: "chat" })}>
                             <HugeiconsIcon icon={ArrowExpand01Icon} strokeWidth={2} />
                           </Button>
                         }
