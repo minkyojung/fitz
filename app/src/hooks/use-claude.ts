@@ -1,24 +1,19 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { applyMessage, type Conversation } from "@shared/fold.ts"
 import type { Ask, Choice, Place, ServerMessage } from "@shared/live-protocol.ts"
+import { CLAUDE_DRAFT_MAX, type Settings } from "@shared/protocol.ts"
+
+import type { Keep } from "@/hooks/use-kept"
 
 import { live } from "@/lib/live"
 import { afterMessage, afterSnapshot, type Sending } from "@/lib/sending"
 
-const KEY = "fitz:conversation"
-/** This window's conversation: an id the page makes, kept for the window's life so that loading the page again opens
- *  the same one. Another window is another conversation. */
-function windowConversation(): string {
-  return sessionStorage.getItem(KEY) ?? chooseConversation(crypto.randomUUID())
-}
-/** Make another conversation this window's: one from the list, or a new id for a new one. */
-function chooseConversation(convId: string): string {
-  sessionStorage.setItem(KEY, convId)
-  return convId
-}
+/** How long the place to write is still before what is in it is kept: a word is many keys. */
+const TYPED_MS = 300
 
-const KNOWN = "fitz:conversation-known"
+/** What is being written to a conversation, as it is kept: nothing, when nothing but spaces is. */
+export const keptDraft = (convId: string, draft: string): Settings["claudeDraft"] => (draft.trim() ? { convId, text: draft.slice(0, CLAUDE_DRAFT_MAX) } : null)
 
 /** What of the conversation is the window's, not the server's: which one it is, and what is being written to it. Held
  *  above wherever the conversation is shown, so that it is the same wherever that is; what was said in it is the
@@ -31,25 +26,38 @@ export type Chat = {
   setDraft: (draft: string) => void
   /** Whether the server is known to have it: it has been shown, and the server gave it. Only then is it looked at
    *  where it is not shown (useClaude's `create: false`): of one it does not have, the server says so as an error of
-   *  that conversation, which a view of it opening meanwhile would show. Kept with the window's conversation. */
+   *  that conversation, which a view of it opening meanwhile would show. The one kept is known: it is kept once given,
+   *  and the server keeps a record of each it gave from then on. */
   known: boolean
   /** The server gave this conversation where it is shown. */
   know: (convId: string) => void
 }
 
-export function useChat(): Chat {
-  const [convId, setConvId] = useState(windowConversation)
-  const [draft, setDraft] = useState("")
-  const [knownId, setKnownId] = useState(() => sessionStorage.getItem(KNOWN))
+/** The window's conversation, as it was left (docs/view-state.md): the one used last, and what was being written to it.
+ *  Which one is kept once the server gives it; what is written, once the keys are still, and its going at once — sent
+ *  or let go, it must not come back with a reload. What waits for the keys to be still is kept as the page goes (App). */
+export function useChat(kept: Pick<Settings, "conversationId" | "claudeDraft">, keep: Keep): Chat {
+  const [convId, setConvId] = useState(() => kept.conversationId ?? crypto.randomUUID())
+  const [draft, setDraftNow] = useState(kept.claudeDraft !== null && kept.claudeDraft.convId === kept.conversationId ? kept.claudeDraft.text : "")
+  const [knownId, setKnownId] = useState(kept.conversationId)
+  const typing = useRef(0)
+  const setDraft = useCallback((next: string) => {
+    setDraftNow(next)
+    clearTimeout(typing.current)
+    const value = keptDraft(convId, next)
+    if (value === null) keep({ claudeDraft: null })
+    else typing.current = window.setTimeout(() => keep({ claudeDraft: value }), TYPED_MS)
+  }, [convId, keep])
+  useEffect(() => () => clearTimeout(typing.current), [])
   const open = (next: string) => {
-    setConvId(chooseConversation(next))
+    setConvId(next)
     setDraft("")
   }
   // the same function from one drawing to the next: what it is given to calls it from an effect
   const know = useCallback((id: string) => {
-    sessionStorage.setItem(KNOWN, id)
     setKnownId(id)
-  }, [])
+    keep({ conversationId: id })
+  }, [keep])
   return { convId, open, draft, setDraft, known: knownId === convId, know }
 }
 

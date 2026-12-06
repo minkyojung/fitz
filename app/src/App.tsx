@@ -22,7 +22,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { hello, request } from "@/data/api"
 import { useBookUndo } from "@/hooks/use-book-undo"
-import { useChat } from "@/hooks/use-claude"
+import { keptDraft, useChat } from "@/hooks/use-claude"
 import { useKept, type Keep } from "@/hooks/use-kept"
 import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
@@ -130,7 +130,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   // the conversation with Claude, beside the book
   const [claudeOpen, setClaudeOpen] = useState(settings.claudeOpen ?? false)
   // which conversation, and what is being written to it: kept here, so that the panel closed and opened again has them
-  const chat = useChat()
+  const chat = useChat(settings, keep)
   const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
   // the conversation is never shown twice: in the middle, it is not beside it, and there is nothing else to show there
   const chatInMiddle = middle === "chat"
@@ -185,11 +185,12 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
       document.removeEventListener("scroll", onScroll, true)
     }
   }, [])
-  // the page is going (a reload, the window closed): where the chapter is scrolled to is kept now, not once it is still,
-  // and what waits to be kept is sent
+  // the page is going (a reload, the window closed): where the chapter is scrolled to, and what is being written to
+  // Claude, are kept now, not once they are still; and what waits to be kept is sent
   const onLeave = useEffectEvent(() => {
     const top = topOfChapter()
     if (chapter && top !== null) keep({ view: { stage, chapterId: chapter.id, middle, segmentId: top } })
+    keep({ claudeDraft: keptDraft(chat.convId, chat.draft) })
     flushKept()
   })
   useEffect(() => {

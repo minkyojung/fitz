@@ -170,6 +170,9 @@ export const View = z.strictObject({
 })
 export type View = z.infer<typeof View>
 
+/** The most of what is being written to Claude that is kept: five times what one message may be. */
+export const CLAUDE_DRAFT_MAX = 100_000
+
 /** How the window is laid out and where the translator was, as the app keeps them between launches: the app's own,
  *  not the book's (server/settings.ts, docs/view-state.md). Each is null while it was never set. */
 export const Settings = z.strictObject({
@@ -183,7 +186,7 @@ export const Settings = z.strictObject({
   /** The conversation with Claude opened last. */
   conversationId: z.string().min(1).max(100).nullable(),
   /** What was being written to Claude and not yet sent, in the conversation it was written in. */
-  claudeDraft: z.strictObject({ convId: z.string().min(1).max(100), text: z.string().min(1).max(100_000) }).nullable(),
+  claudeDraft: z.strictObject({ convId: z.string().min(1).max(100), text: z.string().min(1).max(CLAUDE_DRAFT_MAX) }).nullable(),
 })
 export type Settings = z.infer<typeof Settings>
 

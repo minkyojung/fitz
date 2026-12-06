@@ -139,7 +139,7 @@ test("Shift+Enter makes a new line, an empty message is not sent, and Enter whil
   await expect(panel.locator("[data-item=user]")).toHaveCount(0)
 })
 
-test("the conversation is still there after the page is loaded again, and a page that joins mid-turn ends with the same answer", async ({ page, door, context }) => {
+test("the conversation is still there after the page is loaded again, and in another window, and a page that joins mid-turn ends with the same answer", async ({ page, door, browser }) => {
   const { panel, composer } = await openPanel(page, door)
   await composer.fill("첫 장을 읽어 줘.")
   await composer.press("Enter")
@@ -150,11 +150,45 @@ test("the conversation is still there after the page is loaded again, and a page
   await expect(page.locator("[data-claude] [data-item=text]").last()).toHaveText(answers[0]!)
   await expect(page.locator("[data-claude] [data-item=user]")).toHaveCount(1)
   await expect(page.locator("[data-claude]").getByRole("button", { name: "Stop" })).toHaveCount(0)
-  // another window is another conversation: this one's is not shown there
-  const other = await context.newPage()
-  const fresh = await openPanel(other, door)
-  await expect(fresh.items).toHaveCount(0)
-  await other.close()
+  // what was sent is not left to be written
+  await expect(page.locator("[data-claude]").getByRole("textbox", { name: "Message Claude" })).toHaveValue("")
+  // a window that never saw this one — another launch, as far as a browser knows — opens the conversation used last
+  const other = await browser.newContext()
+  try {
+    const again = await openPanel(await other.newPage(), door)
+    await expect(again.panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+    await expect(again.panel.locator("[data-item=user]")).toHaveCount(1)
+  } finally {
+    await other.close()
+  }
+})
+
+test("what is being written to Claude is there after a reload and in another window, in its own conversation only; sent, it is gone", async ({ page, door, browser }) => {
+  const { panel, composer } = await openPanel(page, door)
+  await composer.fill("쓰다 만 글")
+  // loaded again at once: kept as the page goes
+  await page.reload()
+  await expect(composer).toHaveValue("쓰다 만 글")
+  const other = await browser.newContext()
+  try {
+    const again = await openPanel(await other.newPage(), door)
+    await expect(again.composer).toHaveValue("쓰다 만 글")
+  } finally {
+    await other.close()
+  }
+  // another conversation has nothing written; the first's is let go with it
+  await panel.getByRole("button", { name: "New conversation" }).click()
+  await expect(composer).toHaveValue("")
+  await page.reload()
+  await expect(composer).toHaveValue("")
+
+  await composer.fill("첫 장을 읽어 줘.")
+  await composer.press("Enter")
+  await expect(panel.locator("[data-item=user]")).toHaveCount(1)
+  await expect(composer).toHaveValue("")
+  await page.reload()
+  await expect(panel.locator("[data-item=user]")).toHaveCount(1)
+  await expect(composer).toHaveValue("")
 })
 
 test("Stop asks the server to stop the turn; ⌘L opens and closes the panel, and what was being written is still there", async ({ page, door }) => {
