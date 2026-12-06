@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test as base, expect } from "@playwright/test"
 
 import { fixtureBook } from "../server/agent/fixture-book.ts"
+import { NOTHING_SET } from "../server/settings.ts"
 import { PAGES, bookCopy } from "../server/testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
@@ -35,6 +36,9 @@ interface WorkerFixtures {
 interface TestFixtures {
   /** What the browser complained of. A test that causes failures on purpose empties it before it ends. */
   complaints: string[]
+  /** The window's state, as on a first launch: the server keeps where the last test left the window (server/settings.ts),
+   *  and the workers' tests share a server. */
+  freshSettings: void
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
@@ -69,6 +73,12 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       return { status: res.status, body: await res.json() }
     })
   }, { scope: "worker" }],
+
+  freshSettings: [async ({ api }, use) => {
+    const emptied = await api("saveSettings", NOTHING_SET)
+    if (emptied.status !== 200) throw new Error(`the settings could not be emptied: ${JSON.stringify(emptied.body)}`)
+    await use()
+  }, { auto: true }],
 
   complaints: [async ({ page }, use) => {
     const complaints: string[] = []

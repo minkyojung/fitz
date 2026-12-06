@@ -5,10 +5,10 @@ import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
 
 import type { Place } from "@shared/live-protocol.ts"
-import type { Book, Page, Settings } from "@shared/protocol.ts"
+import type { Book, Middle, Page, Result, Settings, Stage } from "@shared/protocol.ts"
 
 import { ConversationStatus, ConversationTitle } from "@/components/agent/conversation-header"
-import { AppSidebar, type Middle, type Stage } from "@/components/app-sidebar"
+import { AppSidebar } from "@/components/app-sidebar"
 import { Boundary } from "@/components/boundary"
 import { ChapterView, type ChapterPlace } from "@/components/chapter-view"
 import { ChatView } from "@/components/chat-view"
@@ -23,13 +23,13 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/s
 import { hello, request } from "@/data/api"
 import { useBookUndo } from "@/hooks/use-book-undo"
 import { useChat } from "@/hooks/use-claude"
+import { useKept, type Keep } from "@/hooks/use-kept"
 import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
 import type { ConversationStatus as Status } from "@/lib/conversation-status"
 import { onScreen } from "@/lib/on-screen"
 
-const CLAUDE_OPEN = "fitz:claude-open"
 /** How wide Claude's panel is until it is dragged. */
 const CLAUDE_WIDTH = 384
 /** How long word of the book's changes is gathered before the page asks again: short enough not to be seen. */
@@ -70,10 +70,38 @@ export function App() {
     fixed.current = { book, pages, settings }
     return { book, chapters, pages, glossary, settings }
   }, changes)
-  const [stage, setStage] = useState<Stage>("translate")
-  const [pickedId, setPickedId] = useState<number | null>(null)
+  // What is kept of how the window was left goes to the server one save after another, so a later one never lands
+  // before an earlier one; and into the settings held here, which the window is drawn from again after a load that failed.
+  const saving = useRef<Promise<unknown>>(Promise.resolve())
+  const keep = useCallback<Keep>((some) => {
+    if (fixed.current) fixed.current.settings = { ...fixed.current.settings, ...some }
+    saving.current = saving.current
+      .then(() => request("saveSettings", some))
+      .catch((e: unknown) => toast.error("How the window was left was not kept", { id: "keep", description: e instanceof Error ? e.message : String(e) }))
+  }, [])
+
+  if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
+  if (loaded.status === "error") return <div className="flex min-h-svh items-center justify-center p-6"><LoadError what="The book could not be opened" error={loaded.error} retry={loaded.retry} /></div>
+  return <Workspace {...loaded.data} changes={changes} bookChanged={bookChanged} keep={keep} />
+}
+
+/** The window, once the book is open: drawn as it was left (docs/view-state.md), and from then on its own. */
+function Workspace({ book, chapters, pages, glossary, settings, changes, bookChanged, keep }: {
+  book: Book
+  chapters: Result<"listChapters">
+  pages: Page[]
+  glossary: Result<"listGlossary">
+  /** As the window was left; read as it is first drawn. */
+  settings: Settings
+  changes: number
+  bookChanged: () => void
+  keep: Keep
+}) {
+  const [stage, setStage] = useState<Stage>(settings.view?.stage ?? "translate")
+  const [pickedId, setPickedId] = useState<number | null>(settings.view?.chapterId ?? null)
   // what the middle of the window shows: the chapter, or in its place the glossary or the conversation with Claude
-  const [middle, setMiddle] = useState<Middle>("chapter")
+  const [middle, setMiddle] = useState<Middle>(settings.view?.middle ?? "chapter")
+  const [sidebarOpen, setSidebarOpen] = useState(settings.sidebarOpen ?? true)
   // the paragraph the chapter is opened at, when it was come to from elsewhere; a new object goes there again
   const [goTo, setGoTo] = useState<{ segmentId: number } | null>(null)
   // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
@@ -86,8 +114,8 @@ export function App() {
   const place = useRef<ChapterPlace | null>(null)
   const onPlace = useCallback((now: ChapterPlace | null) => { place.current = now }, [])
   const placeNow = useCallback((): Place | null => place.current && { ...place.current, onScreen: onScreen(body.current) }, [])
-  // the conversation with Claude, beside the book: open or not is the window's own, kept through a reload
-  const [claudeOpen, setClaudeOpen] = useState(() => sessionStorage.getItem(CLAUDE_OPEN) === "1")
+  // the conversation with Claude, beside the book
+  const [claudeOpen, setClaudeOpen] = useState(settings.claudeOpen ?? false)
   // which conversation, and what is being written to it: kept here, so that the panel closed and opened again has them
   const chat = useChat()
   const toggleClaude = useCallback(() => setClaudeOpen((open) => !open), [])
@@ -100,11 +128,9 @@ export function App() {
   const onToggleKey = useEffectEvent(() => {
     if (!chatInMiddle) toggleClaude()
   })
-  useEffect(() => sessionStorage.setItem(CLAUDE_OPEN, claudeOpen ? "1" : "0"), [claudeOpen])
   // how wide it was dragged, in pixels: closed and opened again, it is as wide
-  // The server keeps it for the next launch: a browser's own storage is lost with the server's port.
   const claude = usePanelRef()
-  const [dragged, setDragged] = useState<number | null>(null)
+  const [claudeWidth, setClaudeWidth] = useState(settings.claudeWidth ?? CLAUDE_WIDTH)
   // ⌘L from anywhere, an editor included
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -116,15 +142,16 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
-  if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
-  if (loaded.status === "error") return <div className="flex min-h-svh items-center justify-center p-6"><LoadError what="The book could not be opened" error={loaded.error} retry={loaded.retry} /></div>
-
-  const { book, chapters, pages, glossary, settings } = loaded.data
-  const claudeWidth = dragged ?? settings.claudeWidth ?? CLAUDE_WIDTH
   const chapter = chapters.find((c) => c.id === pickedId) ?? chapters[0]
+  // how the window is left is kept as it changes: the server holds it for a reload and for the next launch, which a
+  // browser's own storage, kept by address, would not be — the server's port is another at every launch
+  useKept(keep, "view", chapter ? { stage, chapterId: chapter.id, middle, segmentId: null } : null)
+  useKept(keep, "sidebarOpen", sidebarOpen)
+  useKept(keep, "claudeOpen", claudeOpen)
+  useKept(keep, "claudeWidth", claudeWidth)
 
   return (
-    <SidebarProvider className="h-svh">
+    <SidebarProvider className="h-svh" open={sidebarOpen} onOpenChange={setSidebarOpen}>
       <title>{book.title}</title>
       {watching && <WatchConversation convId={chat.convId} onStatus={setClosedStatus} />}
       <WindowControls />
@@ -157,9 +184,7 @@ export function App() {
           orientation="horizontal"
           onLayoutChanged={(_, { isUserInteraction }) => {
             if (!isUserInteraction || !claude.current) return
-            const width = Math.round(claude.current.getSize().inPixels)
-            setDragged(width)
-            request("saveSettings", { claudeWidth: width }).catch((e: unknown) => toast.error("The panel's width was not kept", { description: e instanceof Error ? e.message : String(e) }))
+            setClaudeWidth(Math.round(claude.current.getSize().inPixels))
           }}
         >
           <ResizablePanel id="book" minSize="40%" className="flex flex-col">

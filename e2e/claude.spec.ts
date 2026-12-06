@@ -12,10 +12,12 @@ const recorded = readFileSync(join(import.meta.dirname, "../server/agent/fixture
 /** The answers Claude gave in the recording, in order: the text of each finished text block. */
 const answers: string[] = recorded.filter((m) => m.type === "assistant").flatMap((m) => m.message.content).filter((b: { type: string }) => b.type === "text").map((b: { text: string }) => b.text)
 
+/** The app, with Claude's panel open: a window opens as the last was left (docs/view-state.md), so it may be already. */
 async function openPanel(page: Page, door: string) {
   await page.goto(door)
   await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
-  await page.getByRole("button", { name: "Claude" }).click()
+  const button = page.getByRole("button", { name: "Claude" })
+  if ((await button.getAttribute("aria-pressed")) !== "true") await button.click()
   const panel = page.locator("[data-claude]")
   await expect(panel).toBeVisible()
   return { panel, composer: panel.getByRole("textbox", { name: "Message Claude" }), items: panel.locator("[data-item]") }
