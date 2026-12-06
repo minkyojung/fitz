@@ -60,7 +60,7 @@ test("every term of a chapter's source is marked, and the text on the screen is 
   expect(shown).toEqual(rows.map((s) => s.source))
   // no term is marked in a translation, and none in Review, where a click on the source edits it
   await expect(page.locator("[data-side=target] [data-term]")).toHaveCount(0)
-  await page.locator("[data-stage=review] button").click()
+  await page.locator("[data-stage=review]").click()
   await expect(page.locator("[data-side=source]").first()).toBeVisible()
   await expect(page.locator("[data-side=source] [data-term]")).toHaveCount(0)
 })

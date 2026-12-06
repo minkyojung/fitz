@@ -6,7 +6,7 @@ import { expect, test } from "./server.ts"
 
 /** What the window shows: which stage, chapter and middle, whether the sidebar and Claude's panel are open. */
 async function shows(page: Page, { stage, chapterId, title, sidebar, claude }: { stage: "review" | "translate"; chapterId: number; title: string; sidebar: boolean; claude: boolean }) {
-  await expect(page.locator(`[data-stage=${stage}] button`)).toHaveAttribute("aria-current", "true")
+  await expect(page.locator(`[data-stage=${stage}]`)).toHaveAttribute("aria-pressed", "true")
   await expect(page.locator(`[data-chapter-id="${chapterId}"] button`)).toHaveAttribute("aria-current", "true")
   await expect(page.locator("header [data-slot=breadcrumb-page]")).toHaveText(title)
   await expect(page.locator("[data-slot=sidebar][data-state]")).toHaveAttribute("data-state", sidebar ? "expanded" : "collapsed")
@@ -21,7 +21,7 @@ test("the stage, the chapter, the sidebar and Claude's panel are as they were le
   await shows(page, { stage: "translate", chapterId: Number(sql.prepare("SELECT id FROM chapter ORDER BY idx").get()!.id), title: String(sql.prepare("SELECT title FROM chapter ORDER BY idx").get()!.title), sidebar: true, claude: false })
 
   await page.locator(`[data-chapter-id="${third!.id}"] button`).click()
-  await page.locator("[data-stage=review] button").click()
+  await page.locator("[data-stage=review]").click()
   await page.locator("[data-slot=sidebar-trigger]").click()
   await page.getByRole("button", { name: "Claude", exact: true }).click()
   const left = { stage: "review", chapterId: third!.id, title: third!.title, sidebar: false, claude: true } as const
@@ -94,7 +94,7 @@ test("review opens on the paragraph chosen, the scan on its page and as wide as 
   const chosen = ids[Math.floor(ids.length / 2)]!
   const pageStart = Number(sql.prepare("SELECT page_start p FROM segment WHERE id = ?").get(chosen)!.p)
   await page.goto(door)
-  await page.locator("[data-stage=review] button").click()
+  await page.locator("[data-stage=review]").click()
   await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
   await page.locator(`[data-review-list] [data-segment-id="${chosen}"]`).click()
   const selected = page.locator("[data-review-list] [data-selected=true]")
@@ -114,6 +114,6 @@ test("review opens on the paragraph chosen, the scan on its page and as wide as 
   await expect(page.locator("[data-scan]")).toBeHidden()
 
   // the same chapter in translation opens at the paragraph that was chosen
-  await page.locator("[data-stage=translate] button").click()
+  await page.locator("[data-stage=translate]").click()
   await expect.poll(() => fromTop(page, chosen)).toBe(0)
 })

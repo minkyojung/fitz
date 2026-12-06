@@ -36,7 +36,7 @@ test("the chapter scrolls under the header; the window does not scroll, and no s
   await expect(body(page)).toHaveCSS("scrollbar-width", "none")
 
   // in review too, the list scrolls and shows none
-  await page.locator("[data-stage=review] button").click()
+  await page.locator("[data-stage=review]").click()
   const list = page.locator("[data-review-list]")
   await expect.poll(() => list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
   await expect(list).toHaveCSS("scrollbar-width", "none")

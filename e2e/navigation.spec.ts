@@ -85,11 +85,11 @@ test("the stages are places too; the keys work while a paragraph is being writte
   const first = sql.prepare("SELECT id, title FROM chapter ORDER BY idx LIMIT 1").get()!
   await page.goto(door)
   await shows(page, String(first.title))
-  await page.locator("[data-stage=review] button").click()
+  await page.locator("[data-stage=review]").click()
   await expect(page.locator("[data-scan]")).toHaveCount(1)
   await back(page)
   await expect(page.locator("[data-scan]")).toHaveCount(0)
-  await expect(page.locator("[data-stage=translate] button")).toHaveAttribute("aria-current", "true")
+  await expect(page.locator("[data-stage=translate]")).toHaveAttribute("aria-pressed", "true")
   // from inside an editor, as ⌘L is
   await page.locator("[data-segment-id] [data-side=target]").first().click()
   await expect(page.locator("[contenteditable=true]")).toBeFocused()
