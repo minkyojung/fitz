@@ -6,6 +6,7 @@ import type { Effort, ModelChoice } from "@shared/live-protocol.ts"
 import { modelName } from "@shared/model-name.ts"
 
 import { InputGroupButton } from "@/components/ui/input-group"
+import { Kbd } from "@/components/ui/kbd"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 
@@ -14,8 +15,9 @@ const EFFORTS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "H
 const SHORT: Record<Effort, string> = { low: "Low", medium: "Med", high: "High", xhigh: "XHigh", max: "Max" }
 
 /** What is chosen is marked one way throughout: a quiet ground, as a pressed toggle has it. Each its own rounded box,
- *  a hair apart (a toggle group with no spacing joins its items, rounding only the ends). */
-const choice = "h-8 rounded-lg font-normal"
+ *  a hair apart (a toggle group with no spacing joins its items, rounding only the ends), its corners the popover's less
+ *  the popover's padding (p-1), so that the two curves run side by side. */
+const choice = "h-8 rounded-[calc(var(--radius-3xl)-var(--spacing))] font-normal"
 
 /** The model and the effort, in one button: the model in the type's own colour, the effort quieter beside it. It opens
  *  on the models, a list, and under them the effort as what it is — steps from low to high, one row (shadcn's toggle
@@ -57,11 +59,18 @@ export function ModelEffort({
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="flex w-56 flex-col gap-1 p-1">
         <ToggleGroup aria-label="Model" orientation="vertical" spacing={0.5} className="w-full" value={[model]} onValueChange={(values) => values[0] && onModel(String(values[0]))}>
-          {list.map((m) => (
-            <ToggleGroupItem key={m.value} value={m.value} className={`${choice} w-full justify-start px-2.5`}>
-              {m.name}
-            </ToggleGroupItem>
-          ))}
+          {list.map((m) => {
+            // ⌃⌘1… are the models as offered (model-keys.ts): a chosen one not offered has no key
+            const n = models.indexOf(m) + 1
+            const key = n >= 1 && n <= 9 ? n : null
+            return (
+              <ToggleGroupItem key={m.value} value={m.value} aria-keyshortcuts={key ? `Control+Meta+${key}` : undefined} className={`${choice} w-full justify-between px-2.5`}>
+                {m.name}
+                {/* on the chosen row's ground, the key's own would vanish: it takes the popover's */}
+                {key && <Kbd aria-hidden className="font-normal group-aria-pressed/toggle:bg-background">⌃⌘{key}</Kbd>}
+              </ToggleGroupItem>
+            )
+          })}
         </ToggleGroup>
         <ToggleGroup
           aria-label="Effort"

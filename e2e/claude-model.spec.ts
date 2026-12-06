@@ -15,7 +15,7 @@ test("the model and effort are chosen in the place to write, kept, and as the se
   // a new conversation is at the defaults, and every model offered is offered before anything is said
   await expect(button).toHaveAccessibleName("Model and effort: Opus 5.5, Medium")
   await button.click()
-  await expect(popover.getByRole("group", { name: "Model" }).getByRole("button")).toHaveText(["Opus 5.5", "Haiku 5.5"])
+  await expect(popover.getByRole("group", { name: "Model" }).getByRole("button")).toHaveText(["Opus 5.5⌃⌘1", "Haiku 5.5⌃⌘2"])
   await popover.getByRole("button", { name: "High", exact: true }).click()
   await expect(popover).toHaveCount(0)
   await expect(button).toHaveAccessibleName("Model and effort: Opus 5.5, High")
@@ -30,7 +30,7 @@ test("the model and effort are chosen in the place to write, kept, and as the se
   await composer.press("Enter")
   await expect(panel.locator("[data-item=text]")).toHaveCount(1)
   await button.click()
-  await expect(popover.getByRole("group", { name: "Model" }).getByRole("button")).toHaveText(["Opus 5.5", "Haiku 5.5"])
+  await expect(popover.getByRole("group", { name: "Model" }).getByRole("button")).toHaveText(["Opus 5.5⌃⌘1", "Haiku 5.5⌃⌘2"])
 
   // Max, then a model that cannot run at it: the server brings the effort to the nearest it can, and the button says so
   await popover.getByRole("button", { name: "Max", exact: true }).click()

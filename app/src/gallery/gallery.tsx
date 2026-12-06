@@ -106,6 +106,7 @@ const ENDED: { label: string; end: End }[] = [
 /** The models Claude Code offered as it might (supportedModels()): made up here until the server asks. */
 const MODELS: ModelChoice[] = [
   { value: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "claude-fable-5-2[1m]", name: "Fable 5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
   { value: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: ["low", "medium", "high"] },
   { value: "claude-haiku-5-5", name: "Haiku 5.5", efforts: ["low", "medium", "high"] },
 ]
