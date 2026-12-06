@@ -28,10 +28,15 @@ import { useLive } from "@/hooks/use-live"
 import { useLoad } from "@/hooks/use-load"
 import { useScrollKeys } from "@/hooks/use-scroll-keys"
 import type { ConversationStatus as Status } from "@/lib/conversation-status"
-import { onScreen } from "@/lib/on-screen"
+import { atTop, onScreen } from "@/lib/on-screen"
+import { settingsSaver } from "@/lib/settings-saver"
 
 /** How wide Claude's panel is until it is dragged. */
 const CLAUDE_WIDTH = 384
+/** How much of the review screen's width the scan takes until it is dragged, in percent. */
+const SCAN_SIZE = 45
+/** How long the chapter is still before where it is scrolled to is kept: a scroll is many events. */
+const SCROLL_MS = 300
 /** How long word of the book's changes is gathered before the page asks again: short enough not to be seen. */
 const CHANGES_MS = 50
 
@@ -70,23 +75,24 @@ export function App() {
     fixed.current = { book, pages, settings }
     return { book, chapters, pages, glossary, settings }
   }, changes)
-  // What is kept of how the window was left goes to the server one save after another, so a later one never lands
-  // before an earlier one; and into the settings held here, which the window is drawn from again after a load that failed.
-  const saving = useRef<Promise<unknown>>(Promise.resolve())
+  // What is kept of how the window was left goes to the server one save at a time (settings-saver.ts), and into the
+  // settings held here, which the window is drawn from again after a load that failed.
+  const [saver] = useState(() => settingsSaver(
+    (some, keepalive) => request("saveSettings", some, undefined, keepalive),
+    (e) => toast.error("How the window was left was not kept", { id: "keep", description: e instanceof Error ? e.message : String(e) }),
+  ))
   const keep = useCallback<Keep>((some) => {
     if (fixed.current) fixed.current.settings = { ...fixed.current.settings, ...some }
-    saving.current = saving.current
-      .then(() => request("saveSettings", some))
-      .catch((e: unknown) => toast.error("How the window was left was not kept", { id: "keep", description: e instanceof Error ? e.message : String(e) }))
-  }, [])
+    saver.save(some)
+  }, [saver])
 
   if (loaded.status === "loading") return <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Opening the book…</div>
   if (loaded.status === "error") return <div className="flex min-h-svh items-center justify-center p-6"><LoadError what="The book could not be opened" error={loaded.error} retry={loaded.retry} /></div>
-  return <Workspace {...loaded.data} changes={changes} bookChanged={bookChanged} keep={keep} />
+  return <Workspace {...loaded.data} changes={changes} bookChanged={bookChanged} keep={keep} flushKept={saver.flush} />
 }
 
 /** The window, once the book is open: drawn as it was left (docs/view-state.md), and from then on its own. */
-function Workspace({ book, chapters, pages, glossary, settings, changes, bookChanged, keep }: {
+function Workspace({ book, chapters, pages, glossary, settings, changes, bookChanged, keep, flushKept }: {
   book: Book
   chapters: Result<"listChapters">
   pages: Page[]
@@ -96,12 +102,19 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   changes: number
   bookChanged: () => void
   keep: Keep
+  /** The page is going: what waits to be kept is sent at once. */
+  flushKept: () => void
 }) {
   const [stage, setStage] = useState<Stage>(settings.view?.stage ?? "translate")
   const [pickedId, setPickedId] = useState<number | null>(settings.view?.chapterId ?? null)
   // what the middle of the window shows: the chapter, or in its place the glossary or the conversation with Claude
   const [middle, setMiddle] = useState<Middle>(settings.view?.middle ?? "chapter")
   const [sidebarOpen, setSidebarOpen] = useState(settings.sidebarOpen ?? true)
+  // the paragraph the translator was at, and in which chapter — chosen in review, at the top in translation: a view of
+  // that chapter opens there, and it is kept with the view
+  const [at, setAt] = useState(settings.view && settings.view.segmentId !== null ? { chapterId: settings.view.chapterId, segmentId: settings.view.segmentId } : null)
+  const onAt = useCallback((chapterId: number, segmentId: number) => setAt((was) => (was?.chapterId === chapterId && was.segmentId === segmentId ? was : { chapterId, segmentId })), [])
+  const [scanSize, setScanSize] = useState(settings.scanSize ?? SCAN_SIZE)
   // the paragraph the chapter is opened at, when it was come to from elsewhere; a new object goes there again
   const [goTo, setGoTo] = useState<{ segmentId: number } | null>(null)
   // the page the review screen opens on, when the chapter was reached by turning the scan past the last one's end
@@ -143,12 +156,47 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   }, [])
 
   const chapter = chapters.find((c) => c.id === pickedId) ?? chapters[0]
+  const atHere = at && chapter && at.chapterId === chapter.id ? at.segmentId : null
+  const translating = middle === "chapter" && stage === "translate"
   // how the window is left is kept as it changes: the server holds it for a reload and for the next launch, which a
   // browser's own storage, kept by address, would not be — the server's port is another at every launch
-  useKept(keep, "view", chapter ? { stage, chapterId: chapter.id, middle, segmentId: null } : null)
+  useKept(keep, "view", chapter ? { stage, chapterId: chapter.id, middle, segmentId: atHere } : null)
   useKept(keep, "sidebarOpen", sidebarOpen)
   useKept(keep, "claudeOpen", claudeOpen)
   useKept(keep, "claudeWidth", claudeWidth)
+  useKept(keep, "scanSize", scanSize)
+  // in translation, the paragraph at the top is where the translator is, once the scroll is still
+  const topOfChapter = useEffectEvent(() => {
+    const top = translating ? atTop(body.current) : null
+    if (chapter && top !== null) onAt(chapter.id, top)
+    return top
+  })
+  useEffect(() => {
+    // heard on the way down, from whichever element the chapter is in now: it is drawn anew with each chapter
+    let still = 0
+    const onScroll = (event: Event) => {
+      if (event.target !== body.current) return
+      clearTimeout(still)
+      still = window.setTimeout(() => topOfChapter(), SCROLL_MS)
+    }
+    document.addEventListener("scroll", onScroll, true)
+    return () => {
+      clearTimeout(still)
+      document.removeEventListener("scroll", onScroll, true)
+    }
+  }, [])
+  // the page is going (a reload, the window closed): where the chapter is scrolled to is kept now, not once it is still,
+  // and what waits to be kept is sent
+  const onLeave = useEffectEvent(() => {
+    const top = topOfChapter()
+    if (chapter && top !== null) keep({ view: { stage, chapterId: chapter.id, middle, segmentId: top } })
+    flushKept()
+  })
+  useEffect(() => {
+    const leave = () => onLeave()
+    window.addEventListener("pagehide", leave)
+    return () => window.removeEventListener("pagehide", leave)
+  }, [])
 
   return (
     <SidebarProvider className="h-svh" open={sidebarOpen} onOpenChange={setSidebarOpen}>
@@ -248,8 +296,12 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                       chapters={chapters}
                       pages={pages}
                       arrivalPage={arrivalPage}
+                      openAt={atHere}
+                      scanSize={scanSize}
                       changes={changes}
                       onChanged={bookChanged}
+                      onAt={onAt}
+                      onScanSize={setScanSize}
                       onChapter={(id, pageNo) => {
                         setPickedId(id)
                         setArrivalPage(pageNo)
@@ -257,7 +309,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                     />
                   ) : chapter ? (
                     <div ref={body} data-body tabIndex={-1} className="no-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
-                      <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} onChanged={bookChanged} onPlace={onPlace} />
+                      <ChapterView key={chapter.id} chapter={chapter} glossary={glossary} changes={changes} goTo={goTo} openAt={atHere} onChanged={bookChanged} onPlace={onPlace} />
                     </div>
                   ) : (
                     <p className="p-4 text-sm text-muted-foreground">This book has no chapters.</p>

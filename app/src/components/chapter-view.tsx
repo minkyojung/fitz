@@ -23,7 +23,7 @@ import { useSegmentEdits } from "@/hooks/use-segment-edits"
 export type ChapterPlace = Omit<Place, "onScreen">
 
 /** A chapter's paragraphs: the source on the left, its translation on the right, which a click opens for editing. */
-export function ChapterView({ chapter, glossary, changes, goTo, onChanged, onPlace }: {
+export function ChapterView({ chapter, glossary, changes, goTo, openAt, onChanged, onPlace }: {
   chapter: Chapter
   /** The book's terms, marked in the source. */
   glossary: GlossaryTerm[]
@@ -31,6 +31,8 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged, onPla
   changes: number
   /** The paragraph to bring into view, once it is there. */
   goTo: { segmentId: number } | null
+  /** The paragraph to open at, at the top: the one the translator was at in this chapter. */
+  openAt: number | null
   /** Called once this view has changed what the server holds. */
   onChanged: () => void
   /** Told where the translator is: in the chapter, once it is shown; at a paragraph, when they begin editing it or
@@ -69,6 +71,12 @@ export function ChapterView({ chapter, glossary, changes, goTo, onChanged, onPla
   useEffect(() => {
     if (there) document.querySelector(`[data-segment-id="${goTo.segmentId}"]`)?.scrollIntoView({ block: "center" })
   }, [goTo, there])
+  // where it opens, once it is shown: where it was come to from elsewhere, else where the translator was in it
+  const [opensAt] = useState(goTo ? null : openAt)
+  const shown = loaded.status === "ready"
+  useEffect(() => {
+    if (shown && opensAt !== null) document.querySelector(`[data-segment-id="${opensAt}"]`)?.scrollIntoView({ block: "start" })
+  }, [shown, opensAt])
 
   if (loaded.status === "loading")
     return (

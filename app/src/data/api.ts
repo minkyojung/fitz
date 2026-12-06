@@ -12,9 +12,9 @@ export class ApiError extends Error {
   }
 }
 
-async function post(name: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+async function post(name: string, params: unknown, signal?: AbortSignal, keepalive = false): Promise<unknown> {
   // same origin: the cookie the server set goes with it, and the page never holds the token
-  const res = await fetch(`/api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(params), signal })
+  const res = await fetch(`/api/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(params), signal, keepalive })
   const body: unknown = await res.json().catch(() => null)
   if (!res.ok) {
     const said = ErrorBody.safeParse(body)
@@ -23,8 +23,9 @@ async function post(name: string, params: unknown, signal?: AbortSignal): Promis
   return body
 }
 
-export async function request<N extends RequestName>(name: N, params: Params<N>, signal?: AbortSignal): Promise<Result<N>> {
-  return REQUESTS[name].result.parse(await post(name, params, signal)) as Result<N>
+/** `keepalive`: the browser finishes the request after the page is gone (64 KB at most, all such requests together). */
+export async function request<N extends RequestName>(name: N, params: Params<N>, signal?: AbortSignal, keepalive?: boolean): Promise<Result<N>> {
+  return REQUESTS[name].result.parse(await post(name, params, signal, keepalive)) as Result<N>
 }
 
 /** The first thing said to the server: a server of another protocol refuses (409), and nothing else is asked of it. */
