@@ -218,7 +218,8 @@ function Thread({ convId, changes, place, actions }: { convId: string; changes: 
           <WritesLost lost={conversation.lost} />
         </div>
       )}
-      <div className="shrink-0 border-t p-3">
+      {/* no line above it: the conversation fades into it (shadcn's scroller does, at its end) */}
+      <div className="shrink-0 p-3 pt-1">
         <PromptInput
           inputRef={input}
           value={draft}

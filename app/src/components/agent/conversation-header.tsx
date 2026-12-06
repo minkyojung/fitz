@@ -38,10 +38,11 @@ export function ConversationStatus({ status }: { status: Status }) {
 }
 
 /** The head of Claude's panel: which conversation this is and what Claude is doing in it, then what is done with
- *  conversations — one row of shadcn's item (its title, its actions), as tall as the window's header. */
+ *  conversations — one row of shadcn's item (its title, its actions), as tall as the window's header. No line under
+ *  it: the conversation fades into it (conversation-log.tsx). */
 export function ConversationHeader({ title, status, children }: { title: string | null; status: Status; children?: React.ReactNode }) {
   return (
-    <Item size="xs" className="h-(--header-height) shrink-0 flex-nowrap gap-2 rounded-none border-0 border-b border-border py-0 pr-1 pl-3">
+    <Item size="xs" className="h-(--header-height) shrink-0 flex-nowrap gap-2 rounded-none border-0 py-0 pr-1 pl-3">
       {/* the item's media, first: where the eye starts */}
       <ItemMedia>
         <ConversationStatus status={status} />
