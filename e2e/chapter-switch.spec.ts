@@ -60,16 +60,34 @@ test("the chapter left keeps where it was read until it goes; the one gone to op
   await expect(page.locator(`[data-segment-id="${firstOf(from!)}"]`)).toBeVisible()
   await page.locator("[data-body]").evaluate((el) => el.scrollTo({ top: 600 }))
   await expect.poll(() => page.locator("[data-body]").evaluate((el) => el.scrollTop)).toBe(600)
-  // every scroll while the chapter left is still shown
+  // every place the chapter left is scrolled to, while it is still shown, but where it was read (the scroll event of
+  // which may come late)
   await page.evaluate((left) => {
     const w = window as unknown as { tops: number[] }
     w.tops = []
     document.querySelector("[data-body]")!.addEventListener("scroll", (e) => {
-      if (document.querySelector(`[data-segment-id="${left}"]`)) w.tops.push((e.target as HTMLElement).scrollTop)
+      const top = (e.target as HTMLElement).scrollTop
+      if (top !== 600 && document.querySelector(`[data-segment-id="${left}"]`)) w.tops.push(top)
     })
   }, firstOf(from!))
   await page.locator(`[data-chapter-id="${to}"] button`).click()
   await expect(page.locator(`[data-segment-id="${firstOf(to!)}"]`)).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { tops: number[] }).tops)).toEqual([])
   await expect.poll(() => page.locator("[data-body]").evaluate((el) => el.scrollTop)).toBe(0)
+})
+
+test("going on before the last place has come builds on it: to review, then at once to a chapter, is that chapter in review", async ({ page, door, sql }) => {
+  const [, id] = sql.prepare("SELECT c.id FROM chapter c WHERE EXISTS (SELECT 1 FROM segment s WHERE s.chapter_id = c.id) ORDER BY c.idx LIMIT 2").all().map((r) => Number(r.id))
+  await page.goto(door)
+  await expect(page.locator("[data-body] [data-segment-id]").first()).toBeVisible()
+  // what review shows above its list comes slowly: the chapter is picked while the stage is still to come
+  await page.route("**/api/listUnlinkedNotes", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await route.continue()
+  })
+  await page.locator("[data-stage=review] button").click()
+  await page.locator(`[data-chapter-id="${id}"] button`).click()
+  await expect(page.locator("[data-stage=review] button")).toHaveAttribute("aria-current", "true")
+  await expect(page.locator(`[data-chapter-id="${id}"] button`)).toHaveAttribute("aria-current", "true")
+  await expect(page.locator("[data-scan]")).toBeVisible()
 })

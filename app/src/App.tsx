@@ -212,35 +212,50 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
   const [unlinkedNotes] = useState(() => cacheOf(() => request("listUnlinkedNotes", {})))
   const [, startTransition] = useTransition()
   const arriving = useRef(0)
+  // the place being gone to, while what it shows is asked for: where the next going builds from
+  const pending = useRef<View | null>(null)
   /** Change the window to show `to`, once what it shows is there: a chapter not yet had (in review, with the notes
    *  above its list) is asked for first, the window as it is meanwhile (React's transition: nothing between the two, no
-   *  placeholder), then changed at once; anything else at once. Asked to go elsewhere meanwhile, only the last goes. */
-  const arrive = (to: { stage: Stage; chapterId: number; middle: Middle }, apply: () => void) => {
+   *  placeholder), then changed at once; anything else at once. Asked to go elsewhere meanwhile, only the last goes —
+   *  and it was made from this one (`pending`), so nothing asked for is lost. */
+  const arrive = (to: View, apply: () => void) => {
     const ticket = ++arriving.current
     const wanted = to.middle !== "chapter" ? [] : [chapterData.peek(to.chapterId, changes) === undefined && chapterData.get(to.chapterId, changes), to.stage === "review" && unlinkedNotes.peek(0, changes) === undefined && unlinkedNotes.get(0, changes)].filter((p) => p !== false)
-    if (wanted.length === 0) return apply()
+    if (wanted.length === 0) {
+      pending.current = null
+      return apply()
+    }
+    pending.current = to
     startTransition(async () => {
       // one that cannot be had is shown as it fails, in its place
       await Promise.allSettled(wanted)
-      if (ticket === arriving.current) startTransition(apply)
+      if (ticket !== arriving.current) return
+      pending.current = null
+      startTransition(apply)
     })
   }
   const go = (next: { stage?: Stage; chapterId?: number; middle: Middle; goTo?: { segmentId: number } }) => {
-    const here = hereNow()
-    const chapterId = next.chapterId ?? view?.chapterId
-    const to = view && chapterId !== undefined ? { stage: next.stage ?? view.stage, chapterId, middle: next.middle, segmentId: next.goTo?.segmentId ?? (chapterId === view.chapterId ? here : null) } : null
-    const apply = () => {
-      if (to) setHistory((was) => was && visit(leave(was, here), to))
+    if (!view) {
+      // a book with no chapters: only what the middle shows changes
       if (next.stage) setStage(next.stage)
-      if (next.chapterId !== undefined) {
-        setPickedId(next.chapterId)
+      setMiddle(next.middle)
+      return
+    }
+    const here = hereNow()
+    // from the place still being gone to, if there is one: what was asked for before stays asked for
+    const from = pending.current ?? view
+    const chapterId = next.chapterId ?? from.chapterId
+    const to: View = { stage: next.stage ?? from.stage, chapterId, middle: next.middle, segmentId: next.goTo?.segmentId ?? (chapterId === view.chapterId ? here : null) }
+    arrive(to, () => {
+      setHistory((was) => was && visit(leave(was, here), to))
+      setStage(to.stage)
+      if (chapterId !== view.chapterId || next.chapterId !== undefined) {
+        setPickedId(chapterId)
         setArrivalPage(null)
       }
-      setMiddle(next.middle)
-      if (next.middle === "chapter") setGoTo(next.goTo ?? null)
-    }
-    if (to) arrive(to, apply)
-    else apply()
+      setMiddle(to.middle)
+      if (to.middle === "chapter") setGoTo(next.goTo ?? null)
+    })
   }
   /** Back to the place before, or forward to the one after, as a browser goes: where in it the translator was when
    *  they left it is where it opens (the chapter opens at `at`). */
@@ -397,8 +412,10 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                         onAt={onAt}
                         onScanSize={setScanSize}
                         onChapter={(id, pageNo) => {
-                          // reading on into the next chapter: where the translator is moves on, no place is added
-                          arrive({ stage, chapterId: id, middle }, () => {
+                          // reading on into the next chapter: where the translator is moves on, no place is added —
+                          // unless they have asked to go elsewhere, which goes
+                          if (pending.current) return
+                          arrive({ stage, chapterId: id, middle, segmentId: null }, () => {
                             setHistory((was) => was && replace(was, { stage, chapterId: id, middle, segmentId: null }))
                             setPickedId(id)
                             setArrivalPage(pageNo)
