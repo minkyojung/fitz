@@ -606,8 +606,8 @@ function SidebarAlign() {
           </div>
           <div aria-hidden className="pointer-events-none absolute inset-y-0 left-[16px] z-20 w-px bg-red-500/40" />
           <SidebarProvider className="h-full min-h-0">
-            {/* the inset sidebar's own frame (its container's --frame-gap), which the static one has not */}
-            <div className="h-full p-(--frame-gap)">
+            {/* the inset sidebar's own frame (its container's --sidebar-pad), which the static one has not */}
+            <div className="h-full p-(--sidebar-pad)">
               <AppSidebar collapsible="none" book={SIDEBAR_BOOK} stage="translate" onStage={() => {}} chapters={SIDEBAR_CHAPTERS} selectedId={2} onPick={() => {}} middle="chapter" glossary={{ undecided: 3, onOpen: () => {} }} onChat={() => {}} />
             </div>
           </SidebarProvider>

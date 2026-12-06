@@ -146,6 +146,11 @@
        shadow and a circle fitted to its edge: 16 px). shadcn's inset is 8 px with an 18 px corner, rounder than the
        window's; 4 and 12 here, and the sidebar is as far in as the middle (--frame-gap). */
     --window-radius: 16px;
+    /* how far in the sidebar's content stands: its own padding (shadcn's inset sidebar) and an item's (shadcn's plain
+       item; its luma item has 12). Together, the window's buttons' x (16, electron/main.ts): what is in an item starts
+       on their line, and a chosen item's ground is as wide as the controls over it */
+    --sidebar-pad: 8px;
+    --item-pad: 8px;
     --frame-gap: 4px;
     --frame-radius: calc(var(--window-radius) - var(--frame-gap));
     /* where the window's buttons have their middle: half the title area Electron leaves them (21 down, 14 tall: 28),

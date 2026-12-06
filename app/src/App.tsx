@@ -418,7 +418,7 @@ function WindowControls({ back, forward }: { back: { can: boolean; go: () => voi
   // a sheet, in a narrow window), after the trigger: the three buttons, 2 px apart. They go with the sidebar, as fast.
   const beside = open && !isMobile
   return (
-    <div className={cn("fixed top-(--controls-top) left-(--window-controls-x) z-20 flex h-(--header-height) items-center gap-0.5 transition-[width] duration-200 ease-linear", beside ? "w-[calc(var(--sidebar-width)-var(--window-controls-x)-var(--frame-gap)-4px)]" : "w-25")}>
+    <div className={cn("fixed top-(--controls-top) left-(--window-controls-x) z-20 flex h-(--header-height) items-center gap-0.5 transition-[width] duration-200 ease-linear", beside ? "w-[calc(var(--sidebar-width)-var(--window-controls-x)-var(--sidebar-pad))]" : "w-25")}>
       {/* quiet as the breadcrumb is, open or not (as a window's toggles are: the sidebar shows that it is open); its
           own colour on hover. Whether it is open is said to assistive technology */}
       <SidebarTrigger className="app-no-drag text-muted-foreground" aria-pressed={open} />

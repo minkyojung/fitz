@@ -182,8 +182,8 @@ function createWindow(running: RunningServer): BrowserWindow {
     // middle of it. The overlay tells the page where they are, in CSS (env(titlebar-area-*), app/src/index.css).
     titleBarStyle: "hidden",
     titleBarOverlay: true,
-    // 16 in and 21 down: as far in from the window's edge as what is under them in the sidebar starts (its 4 px and
-    // the 12 inside an item), their middle (28) level with the headers' (app/src/index.css)
+    // 16 in and 21 down: as far in from the window's edge as what is under them in the sidebar starts (its 8 px and
+    // the 8 inside an item), their middle (28) level with the headers' (app/src/index.css)
     trafficLightPosition: { x: 16, y: 21 },
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#0a0a0a" : "#ffffff",
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
