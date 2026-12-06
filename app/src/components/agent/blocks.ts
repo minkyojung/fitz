@@ -13,8 +13,8 @@ export type Run =
       type: "activity"
       key: string
       steps: Step[]
-      /** Thinking still being written: "" before any of it has come. */
-      thinking: string | null
+      /** Thinking still being written, and about how many tokens it has come to: "" and null before any of it has. */
+      thinking: { text: string; tokens: number | null } | null
       /** A tool call whose input Claude is still writing: its id, name, and the input as far as it has come (JSON). */
       writing: { id: string; name: string; text: string } | null
     }
@@ -114,11 +114,11 @@ export function blocksOf({
   // a question whose tool call is not in the conversation (yet): asked all the same, at the end
   for (const ask of asked.values()) runs.push({ type: "approval", key: `ask-${ask.toolUseId}`, ask })
   if (live?.kind === "text") runs.push({ type: "text", key: "live", text: live.text, live: true })
-  else if (live?.kind === "thinking") activity("live", runs).thinking = live.text
+  else if (live?.kind === "thinking") activity("live", runs).thinking = { text: live.text, tokens: live.tokens }
   else if (live?.kind === "tool") activity("live", runs).writing = { id: live.id, name: live.name, text: live.text }
   // working, and nothing of it to show yet: not while a tool runs, nor while the translator is asked, nor while the
   // conversation is compacted (which says so itself, below)
-  else if (working && !compacting && !retry && !asks.length && !items.some((item) => item.type === "tool" && item.status === "running")) activity("live", runs).thinking = ""
+  else if (working && !compacting && !retry && !asks.length && !items.some((item) => item.type === "tool" && item.status === "running")) activity("live", runs).thinking = { text: "", tokens: null }
   if (compacting) blocks.push({ type: "compact", key: "compacting", item: null })
   // a request tried again is what is happening now, said last
   if (retry) blocks.push({ type: "retry", key: "retry", retry })

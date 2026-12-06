@@ -19,7 +19,7 @@
 | `user` (content가 text 블록) | Claude Code가 스스로 넣은 글("[Request interrupted by user]" 등). `isSynthetic`인 것도 있다 | 3 (3/10) | 버림. 번역자의 말이 아니다 | — 보이지 않아야 한다 |
 | `user` 안의 `tool_result` | 도구의 답 | 22 (9/10) | 같은 id의 `tool` 항목에 결과와 상태(done/error)를 붙임 | ✅ 도구 줄을 펼치면 Output. 거절·답 없음은 조용히 |
 | `assistant` 안의 `text` | Claude의 답(완성된 블록) | 14 (9/10) | `text` 항목 | ✅ 마크다운 |
-| `assistant` 안의 `thinking` | Claude의 생각(완성된 블록) | 17 (9/10) | `thinking` 항목 | ✅ "Thought" 줄, 펼치면 본문 |
+| `assistant` 안의 `thinking` | Claude의 생각(완성된 블록) | 17 (9/10) | `thinking` 항목. `ms`: 앞서 오간 것(번역자의 말, 도구의 답, Claude의 블록)의 `timestamp`부터 이 메시지의 `timestamp`까지 | ✅ "Thought 2.9s" 줄, 펼치면 본문 |
 | `assistant` 안의 `tool_use` | 도구 호출: 이름, 입력 | 22 (9/10) | `tool` 항목(status: running) | ✅ "Read ¶3" 같은 줄. 쓰기는 그 자리에 승인 상자 |
 | `assistant` (model `<synthetic>`, `error` 있음) | Claude 대신 Claude Code가 한 말. 녹화에서는 로그인 안 됨(`authentication_failed`) | 1 (1/10) | 항목으로 넣지 않고 `error`에 코드를 둠 | ✅ 턴 끝의 오류 말풍선 |
 | `stream_event` `content_block_start` / `delta` / `stop` | 답과 생각이 글자 단위로 흘러옴. 도구 입력(`input_json_delta`), 서명(`signature_delta`)도 온다 | 수천 (9/10) | text·thinking·도구 입력을 `live`에 이어 붙임. 서명은 버림 | ✅ 쓰는 중인 답·생각·도구 입력("Writing ¶5") |
@@ -33,7 +33,7 @@
 | `system/init` | 세션 시작(턴마다 옴): 모델, 도구, MCP 서버, 권한 모드, Claude Code 버전 | 12 (10/10) | `sessionId`, `model`만 둠 | ❌ 모델 이름은 fold에 있지만 보이지 않는다 (§6의 5) |
 | `system/session_state_changed` | `running` / `idle` / `requires_action` | 34 (10/10) | running·idle만 `status`에 둠 | ✅ 일하는 중(Stop 단추, 기다림 줄). `requires_action`은 승인 상자와 같은 뜻이라 따로 쓰지 않는다 |
 | `system/status` | `requesting`(API 요청 중) / `compacting`(압축 중), 압축 결과 | 33 (10/10) | 버림 | ❌ `compacting`만 보일 가치가 있다 (§6의 4) |
-| `system/thinking_tokens` | 생각 토큰 수 추정치, 누계와 증분 | 603 (9/10) | 버림 | ❌ (§6의 6) |
+| `system/thinking_tokens` | 생각 토큰 수 추정치, 누계와 증분 | 603 (9/10) | 생각을 쓰는 중이면 `live.tokens`에 누계 | ✅ "Thinking ~279 tokens" (쓰는 중에만) |
 | `system/notification` | 알림 문구와 우선순위. 녹화에서는 "stop hook problem · ctrl+o to see"(우리 Stop hook이 실패했을 때) | 2 (2/10) | 버림 | — 보이지 않는다. 문구가 터미널용("ctrl+o")이라 번역자에게 쓸모가 없다 |
 | `command_lifecycle` | 보낸 말이 queued → started → completed | 26 (10/10) | 버림. **`SDKMessage` 유니언에 없다.** 형식이 예고 없이 바뀔 수 있다 | — 기대지 않는다 |
 
@@ -130,7 +130,7 @@ shadcn 쪽 AI Elements 목록(21종): Chain of Thought, Chat, Checkpoint, Confir
 | 3 | ✅ **끝남(2026-12-05)**. **사용 한도와 재시도**: fold의 `limit`(상태, 한도 종류, 풀리는 시각 — 초 단위, 사용률)과 `retry`(몇 번째 / 최대, 오류 코드), `PROTOCOL_VERSION` 21. 한도는 입력창 위 shadcn `Alert`(가까워짐: 기본, 도달: destructive), 재시도는 대화 끝 `Marker`. 문구는 `lib/limits.ts`(테스트). 실제로 받아 본 값(2026-12-05): 7일 한도, 사용률은 SDK 타입에 없는 `unifiedWindows`에만 있어 읽지 않는다 → 사용률 숫자는 사용량 팝업(SDK의 `/usage` 함수)에서. 한도에 닿아도 보내기는 막지 않는다 | `rate_limit_event`, `system/api_retry` | 없음 (일부러 일으키기 어렵다: SDK 타입대로 손으로 만든 녹화가 필요) | fold에 대화 상태로 더함(항목이 아니라 지금의 상태) | Bubble 또는 패널 아래 한 줄 | 높음: 지금은 한도에 걸리면 턴이 오류로 끝난 뒤에야 안다. 재설정 시각은 아직 어디에도 없다 |
 | 4 | ✅ **끝남(2026-12-05)**. **대화 압축**: 녹화 `compact`(질문 → /compact → 질문). fold의 `compact` 항목(자동·수동, 전후 토큰, 시간, 요약, 실패 이유)과 `compacting`, `PROTOCOL_VERSION` 20. 압축 뒤의 요약(`isSynthetic`, 파일에서는 `isCompactSummary`)과 명령 기록(`<command-name>`, `<local-command-stdout>`)은 번역자의 말이 아니다 — 고치기 전에는 말풍선으로 보였다. 화면은 Marker separator, 펼치면 요약. **한계**: SDK는 파일을 압축 지점부터만 돌려주어, 다시 연 대화에는 압축 이전이 없다(요약만). shadcn `spinner`는 이 hugeicons와 컴파일되지 않아 아이콘을 직접 쓴다 | `system/compact_boundary`, `system/status` `compacting` | `status`는 있음(`compacting`은 없음), 경계는 없음 | fold에 `compact` 항목 | 가로줄 + 작은 글씨 | 중간: 긴 작업에서 Claude가 앞 내용을 잊은 듯 보일 때의 이유 |
 | 5 | **모델 이름** | `system/init`의 `model` (fold에 이미 있다) | 있음 | 화면만 (`claude-panel.tsx` 머리줄 또는 입력창 아래) | 작은 글씨 (Model Selector는 모델 바꾸기가 생길 때) | 낮음: 지금은 모델을 바꿀 수 없다 |
-| 6 | **생각 토큰 수**: "Thinking · ~200 tokens" | `system/thinking_tokens` | 있음 (603) | fold의 `live`에 수를 더함. 파일에는 남지 않아 쓰는 중에만 | TraceDescription | 낮음 |
+| 6 | ✅ **끝남(2026-12-06)**. **생각한 시간과 토큰**: 쓰는 중에는 "Thinking ~279 tokens"(`thinking_tokens`의 누계, SDK 말대로 진행 표시용 추정치 — 파일에 남지 않고, `usage.output_tokens`는 생각과 답을 합친 수라 생각만 뺄 수 없다), 끝나면 "Thought 2.9s". 시간은 서버가 재지 않고 메시지의 `timestamp`로 센다: 실시간과 파일이 밀리초까지 같아(녹화 10개 모두 확인) 다시 연 대화도 같은 시간을 보인다. 첫 토큰까지 기다린 시간이 들어간다 — 번역자가 기다린 시간이다. Claude Code가 덧붙인 것(압축 요약, 슬래시 명령 기록, 턴이 끝날 때 앱이 돌려보내는 말 — 실시간은 synthetic 메시지, 파일은 2 ms 뒤의 system 줄)은 세지 않는다. 압축 뒤 다시 연 대화에서 압축 전부터 남은 생각은 앞이 없어 시간이 없다. fold의 `said`, `thinking.ms`, `live.tokens`, `PROTOCOL_VERSION` 24 | `system/thinking_tokens`, `assistant`·`user`의 `timestamp` | 있음 (603) | fold | TraceDescription | 낮음 |
 | 7 | 모델의 답 거부, 안내 문구, 대화 파일 저장 실패 | `system/model_refusal_*`, `informational`, `session_writes_lost` | 없음 | fold에 알림 항목 | Bubble (`destructive` 또는 `muted`) | 낮음: 드물다. 저장 실패만은 보이는 게 맞다 |
 
 보이지 않기로 한 것: 턴 비용(구독제라 추정치가 혼란을 준다), `notification`(문구가 터미널용), `requires_action`(승인 상자와 같은 뜻), `command_lifecycle`(SDK 밖), 하위 에이전트·hook·플러그인(§4, 이 앱에서 오지 않는다).

@@ -22,7 +22,7 @@ export type BookChange = z.infer<typeof BookChange>
 /** A conversation with Claude as it stands (shared/fold.ts): what was said, and what is being written. */
 const Item = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("user"), uuid: z.string(), text: z.string() }),
-  z.strictObject({ type: z.literal("thinking"), text: z.string() }),
+  z.strictObject({ type: z.literal("thinking"), text: z.string(), ms: z.number().nullable() }),
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   z.strictObject({ type: z.literal("tool"), id: z.string(), name: z.string(), input: z.unknown(), status: z.enum(["running", "done", "error"]), result: z.unknown() }),
   z.strictObject({ type: z.literal("turn"), userUuid: z.string().nullable(), reason: z.string(), isError: z.boolean(), ms: z.number().nullable(), cost: z.number().nullable(), checks: Checks.nullable() }),
@@ -36,7 +36,8 @@ export const ConversationState = z.strictObject({
   limit: z.strictObject({ status: z.enum(["allowed", "allowed_warning", "rejected"]), window: z.string().nullable(), resetsAt: z.number().nullable(), utilization: z.number().nullable() }).nullable(),
   retry: z.strictObject({ attempt: z.number(), max: z.number(), delayMs: z.number(), error: z.string().nullable() }).nullable(),
   items: z.array(Item),
-  live: z.union([z.strictObject({ kind: z.enum(["text", "thinking"]), text: z.string() }), z.strictObject({ kind: z.literal("tool"), id: z.string(), name: z.string(), text: z.string() })]).nullable(),
+  live: z.union([z.strictObject({ kind: z.literal("text"), text: z.string() }), z.strictObject({ kind: z.literal("thinking"), text: z.string(), tokens: z.number().nullable() }), z.strictObject({ kind: z.literal("tool"), id: z.string(), name: z.string(), text: z.string() })]).nullable(),
+  said: z.number().nullable(),
   spent: z.number(),
   error: z.string().nullable(),
 })

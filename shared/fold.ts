@@ -11,7 +11,9 @@ import type { Checks } from "./checks.ts"
 export type Item =
   /** What the translator said. `uuid` is the message's own: a turn's record is kept under it. */
   | { type: "user"; uuid: string; text: string }
-  | { type: "thinking"; text: string }
+  /** Claude's thinking. `ms`: how long it took — from what came before it, said or told, to its end, by Claude Code's
+   *  own times, which the stream and the file have alike; null where either is not known. */
+  | { type: "thinking"; text: string; ms: number | null }
   | { type: "text"; text: string }
   /** A tool Claude used. `result` is what the tool answered, as data where it was data. */
   | { type: "tool"; id: string; name: string; input: unknown; status: "running" | "done" | "error"; result: unknown }
@@ -56,8 +58,12 @@ export interface Conversation {
   retry: Retry | null
   items: Item[]
   /** What is being written right now, as far as it has come: Claude's words or thinking, or what it is giving a tool —
-   *  the tool call's id and name, and its input as far as it has come (JSON, not yet whole). */
-  live: { kind: "text" | "thinking"; text: string } | { kind: "tool"; id: string; name: string; text: string } | null
+   *  the tool call's id and name, and its input as far as it has come (JSON, not yet whole). Thinking says about how many
+   *  tokens it has come to (`tokens`: Claude Code's estimate, for progress only; none until it says). */
+  live: { kind: "text"; text: string } | { kind: "thinking"; text: string; tokens: number | null } | { kind: "tool"; id: string; name: string; text: string } | null
+  /** When Claude Code last said or was told something of the conversation, by its own clock (ms since 1970): what a
+   *  thinking's time is counted from. Null until a message with a time has come. */
+  said: number | null
   /** What the conversation's turns have cost so far, in dollars (an estimate; Claude Code reports a running total). */
   spent: number
   /** Claude Code's own error in the turn under way ("authentication_failed", "rate_limit"…), said in place of an
@@ -65,7 +71,7 @@ export interface Conversation {
   error: string | null
 }
 
-export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", compacting: false, limit: null, retry: null, items: [], live: null, spent: 0, error: null }
+export const emptyConversation: Conversation = { sessionId: null, model: null, status: "idle", compacting: false, limit: null, retry: null, items: [], live: null, said: null, spent: 0, error: null }
 
 type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value)
@@ -90,8 +96,28 @@ function toolResult(block: Json): unknown {
 
 const LIMIT_STATUSES = ["allowed", "allowed_warning", "rejected"] as const
 
+/** When a message was said, by Claude Code's clock (its time, ISO, live and in the file alike) — of what passes between
+ *  Claude and the translator or a tool alone: Claude's blocks, the translator's words, a tool's answer. Not what Claude
+ *  Code adds of its own (a compaction's summary, a slash command's record, what the app says back as a turn would end):
+ *  those it says one way live and another in the file (the app's words a synthetic message live, a line of its own,
+ *  2 ms on, in the file), and out of order. */
+function saidAt(message: Json): number | null {
+  if (message.type !== "user" && message.type !== "assistant") return null
+  if (message.isSynthetic === true || message.isCompactSummary === true) return null
+  const content = isObject(message.message) ? message.message.content : null
+  if (typeof content === "string" && COMMAND.test(content)) return null
+  const at = typeof message.timestamp === "string" ? Date.parse(message.timestamp) : NaN
+  return Number.isFinite(at) ? at : null
+}
+
 export function applyMessage(state: Conversation, message: unknown): Conversation {
   if (!isObject(message)) return state
+  const at = saidAt(message)
+  const next = apply(state, message, at)
+  return at === null || at === next.said ? next : { ...next, said: at }
+}
+
+function apply(state: Conversation, message: Json, at: number | null): Conversation {
   // a request tried again is over once anything more of the turn comes
   if (state.retry && (message.type === "stream_event" || message.type === "assistant" || message.type === "result")) state = { ...state, retry: null }
   switch (message.type) {
@@ -111,6 +137,11 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
         if (message.compact_result === "failed") return { ...state, compacting, items: [...state.items, compaction({ error: text(message.compact_error) || "it failed" })] }
         return compacting === state.compacting ? state : { ...state, compacting }
       }
+      // about how many tokens the thinking being written has come to: a running count of its own
+      if (message.subtype === "thinking_tokens") {
+        const tokens = count(message.estimated_tokens)
+        return state.live?.kind === "thinking" && tokens !== null ? { ...state, live: { ...state.live, tokens } } : state
+      }
       if (message.subtype === "api_retry") return { ...state, retry: { attempt: count(message.attempt) ?? 1, max: count(message.max_retries) ?? 0, delayMs: count(message.retry_delay_ms) ?? 0, error: text(message.error) || null } }
       if (message.subtype === "compact_boundary") {
         const meta = isObject(message.compact_metadata) ? message.compact_metadata : {}
@@ -125,7 +156,8 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
       if (!isObject(event)) return state
       if (event.type === "content_block_start" && isObject(event.content_block)) {
         const block = event.content_block
-        if (block.type === "text" || block.type === "thinking") return { ...state, live: { kind: block.type, text: "" } }
+        if (block.type === "text") return { ...state, live: { kind: "text", text: "" } }
+        if (block.type === "thinking") return { ...state, live: { kind: "thinking", text: "", tokens: null } }
         if (block.type === "tool_use") return { ...state, live: { kind: "tool", id: text(block.id), name: text(block.name), text: "" } }
         return state
       }
@@ -152,7 +184,10 @@ export function applyMessage(state: Conversation, message: unknown): Conversatio
       for (const block of message.message.content) {
         if (!isObject(block)) continue
         if (block.type === "text") added.push({ type: "text", text: text(block.text) })
-        else if (block.type === "thinking") added.push({ type: "thinking", text: text(block.thinking) })
+        else if (block.type === "thinking") {
+          const ms = at !== null && state.said !== null ? at - state.said : null
+          added.push({ type: "thinking", text: text(block.thinking), ms: ms !== null && ms >= 0 ? ms : null })
+        }
         else if (block.type === "tool_use") added.push({ type: "tool", id: text(block.id), name: text(block.name), input: block.input ?? {}, status: "running", result: null })
       }
       return added.length ? { ...state, items: [...state.items, ...added], live: null } : state

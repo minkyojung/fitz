@@ -226,6 +226,48 @@ describe("the fold", () => {
     assert.deepEqual(foldAll([retry, after]).items, foldAll([after]).items)
   })
 
+  test("how long Claude thought: from what passed before it to its end, by Claude Code's times — the same live and read back", () => {
+    const times = (messages: unknown[]) => foldAll(messages).items.flatMap((i) => (i.type === "thinking" ? [i.ms] : []))
+    // talk: the tool's answer at 08.519, the thinking done at 11.451; the next message at 11.719, its thinking at 15.353
+    assert.deepEqual(times(live("talk")), [2932, 3634])
+    for (const name of ["talk", "stop", "write", "refuse", "edit", "check", "leave", "term", "note", "place"]) {
+      assert.ok(times(live(name)).every((ms) => ms !== null && ms > 0), name)
+      assert.deepEqual(times(stored(name)), times(live(name)), name)
+    }
+    // what the app says back as a turn would end is not counted from (live a message, in the file a line 2 ms on):
+    // leave's second thinking counts from Claude's words before it, 49.980 to 53.283
+    assert.deepEqual(times(live("leave")), [5051, 3303])
+    // read back after a compaction, the file begins at the summary: a thinking kept from before it has nothing to count
+    // from, and no time
+    assert.deepEqual([times(live("compact")), times(stored("compact"))], [[3293], [null]])
+  })
+
+  test("a thinking's time is none where a time is not known, or makes no sense", () => {
+    const at = (timestamp: unknown, content: unknown[] = [{ type: "text", text: "x" }]) => ({ type: "assistant", timestamp, message: { content } })
+    const thinking = [{ type: "thinking", thinking: "hm" }]
+    const ms = (messages: unknown[]) => foldAll(messages).items.flatMap((i) => (i.type === "thinking" ? [i.ms] : []))
+    assert.deepEqual(ms([at("2026-12-06T00:00:00.000Z"), at("2026-12-06T00:00:01.500Z", thinking)]), [1500])
+    assert.deepEqual(ms([at(undefined, thinking)]), [null]) // nothing before it
+    assert.deepEqual(ms([at("2026-12-06T00:00:00.000Z"), at("not a time", thinking)]), [null])
+    assert.deepEqual(ms([at("2026-12-06T00:00:02.000Z"), at("2026-12-06T00:00:01.000Z", thinking)]), [null]) // before what came before
+  })
+
+  test("while Claude thinks, about how many tokens it has come to, as Claude Code last said — and nothing of it after", () => {
+    const messages = live("talk")
+    const done = messages.findIndex((m) => (m as { type: string; message?: { content: { type: string }[] } }).type === "assistant" && (m as { message: { content: { type: string }[] } }).message.content[0]!.type === "thinking")
+    const thinking = foldAll(messages.slice(0, done)).live
+    // the first thinking's last estimate before it was done
+    assert.deepEqual(thinking?.kind === "thinking" && thinking.tokens, 279)
+    assert.equal(foldAll(messages.slice(0, done + 1)).live, null)
+    // said before any thinking is being written, or while something else is, it is not read
+    const estimate = { type: "system", subtype: "thinking_tokens", estimated_tokens: 40, estimated_tokens_delta: 40 }
+    assert.equal(foldAll([estimate]).live, null)
+    const text = foldAll([{ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text" } } }, estimate]).live
+    assert.deepEqual(text, { kind: "text", text: "" })
+    const begun = foldAll([{ type: "stream_event", event: { type: "content_block_start", content_block: { type: "thinking" } } }]).live
+    assert.deepEqual(begun, { kind: "thinking", text: "", tokens: null })
+  })
+
   test("folding changes nothing it was given, and skips what it does not know", () => {
     let state = deepFreeze(emptyConversation)
     for (const message of live("stop")) state = deepFreeze(applyMessage(state, deepFreeze(message)))

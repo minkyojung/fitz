@@ -11,7 +11,7 @@ import { blocksOf, type Block } from "./blocks.ts"
 
 const user = (text: string): Item => ({ type: "user", uuid: text, text })
 const said = (text: string): Item => ({ type: "text", text })
-const thought = (text: string): Item => ({ type: "thinking", text })
+const thought = (text: string): Item => ({ type: "thinking", text, ms: null })
 const tool = (id: string, status: "running" | "done" | "error" = "done"): Item => ({ type: "tool", id, name: "mcp__fitz__read", input: {}, status, result: null })
 const ended = (more: Partial<Extract<Item, { type: "turn" }>> = {}): Item => ({ type: "turn", userUuid: null, reason: "completed", isError: false, ms: 1000, cost: null, checks: null, ...more })
 const turn = ended()
@@ -79,7 +79,9 @@ describe("blocksOf: what goes where", () => {
 
   test("what is being written goes at the end: words apart, thinking in the trace it follows", () => {
     assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], live: { kind: "text", text: "so far" }, working: true })), ["u:q", "a[r1] t:so far…"])
-    assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], live: { kind: "thinking", text: "hm" }, working: true })), ["u:q", "a[r1,…]"])
+    assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], live: { kind: "thinking", text: "hm", tokens: 12 }, working: true })), ["u:q", "a[r1,…]"])
+    const run = claudes(blocksOf({ items: [user("q")], live: { kind: "thinking", text: "hm", tokens: 12 }, working: true }))[0]!.runs[0]!
+    assert.deepEqual(run.type === "activity" && run.thinking, { text: "hm", tokens: 12 })
   })
 
   test("a tool call being written goes at the end of the trace it follows, and is not taken for thinking", () => {

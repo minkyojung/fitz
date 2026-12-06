@@ -49,6 +49,11 @@ test("a question is asked and answered: what was said, the tools Claude used, an
   await expect(marked.locator("blockquote")).toHaveText(answers[1]!.split("\n").find((line) => line.startsWith("> "))!.slice(2))
   await expect(marked).not.toContainText("**")
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
+  // how long Claude thought, by the recording's own times (fold.test.ts: 2932 and 3634 ms, the same read back from the
+  // file); and the same in the page opened again
+  await expect(panel.locator("[data-item=thinking]")).toHaveText(["Thought2.9s", "Thought3.6s"])
+  await page.reload()
+  await expect(panel.locator("[data-item=thinking]")).toHaveText(["Thought2.9s", "Thought3.6s"])
 })
 
 test("Shift+Enter makes a new line, an empty message is not sent, and Enter while Korean is being composed does not send", async ({ page, door }) => {

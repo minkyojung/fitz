@@ -50,8 +50,8 @@ export function ConversationView({
               <WriteApproval key={run.key} ask={run.ask} onAnswer={(decision) => onAnswer?.(run.ask.toolUseId, decision)} />
             ) : (
               <Trace key={run.key}>
-                {run.steps.map((step, i) => (step.type === "thinking" ? <Reasoning key={i} text={step.text} /> : <ToolCall key={step.id} tool={step} undone={undone.has(step.id)} />))}
-                {run.thinking !== null && <Reasoning text={run.thinking} running />}
+                {run.steps.map((step, i) => (step.type === "thinking" ? <Reasoning key={i} text={step.text} ms={step.ms} /> : <ToolCall key={step.id} tool={step} undone={undone.has(step.id)} />))}
+                {run.thinking !== null && <Reasoning text={run.thinking.text} tokens={run.thinking.tokens} running />}
                 {run.writing && <ToolCall tool={{ type: "tool", id: run.writing.id, name: run.writing.name, input: partialJson(run.writing.text), status: "running", result: null }} writing />}
               </Trace>
             ),
