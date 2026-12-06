@@ -66,8 +66,10 @@ export function AppSidebar({
           sidebar's own 8 px, then the 12 px shadcn's labels and buttons keep inside — so the header and the groups
           keep none of their own at the sides */}
       <div className="h-(--header-height) shrink-0" />
-      <SidebarHeader className="px-0 pt-0">
-        <div className="flex items-center gap-2 px-3 py-2">
+      {/* as much room under the book as over it (from the window's buttons): the header keeps none below, the book
+          6 px, the group its own 8 and the first item's icon its 10 */}
+      <SidebarHeader className="px-0 pt-0 pb-0">
+        <div className="flex items-center gap-2 px-3 pt-2 pb-1.5">
           <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
             <HugeiconsIcon icon={Book02Icon} strokeWidth={2} className="size-4" />
           </div>
