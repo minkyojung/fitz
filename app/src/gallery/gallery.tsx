@@ -323,9 +323,9 @@ function Pieces() {
         ))}
       </Panel>
       <Panel title="UsageLimit">
-        <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />
+        <UsageLimit onDismiss={() => {}} now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />
         <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "seven_day", resetsAt: NOW + 117_457, utilization: null }} />
-        <UsageLimit now={NOW} limit={{ status: "rejected", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: null }} />
+        <UsageLimit onDismiss={() => {}} now={NOW} limit={{ status: "rejected", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: null }} />
         <UsageLimit now={NOW} limit={{ status: "rejected", window: null, resetsAt: null, utilization: null }} />
         <p className="text-xs text-muted-foreground">While the limit allows (as on 2026-12-05: weekly, 27% used), nothing is said.</p>
       </Panel>
@@ -334,7 +334,7 @@ function Pieces() {
           <ConversationView conversation={{ items: [{ type: "user", uuid: "u1", text: "¶6도 옮겨 줘." }], live: null, compacting: false, retry: null }} working={false} />
         </ConversationLog>
         <div className="-mx-3 -mb-3 flex flex-col gap-2 border-t p-3">
-          <UsageLimit now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />
+          <UsageLimit onDismiss={() => {}} now={NOW} limit={{ status: "allowed_warning", window: "five_hour", resetsAt: NOW + 3 * 3600, utilization: 0.8 }} />
           <Textarea rows={2} placeholder="Message Claude" className="resize-none" />
         </div>
       </Panel>

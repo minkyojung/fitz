@@ -175,6 +175,10 @@ function Thread({ convId, draft, setDraft, know, changes, place, actions, head, 
   const signedOut = auth?.loggedIn === false
   // what the plan's limit is said from: when it resets is said again as time passes
   const now = useNow()
+  // the plan's limit as Claude Code last said it, and the one the translator closed: another said is shown again
+  const limit = conversation?.limit ?? null
+  const limitKey = JSON.stringify(limit)
+  const [dismissedLimit, setDismissedLimit] = useState<string | null>(null)
   const input = useRef<HTMLTextAreaElement>(null)
 
   // Claude's writes in this conversation, and which of their changes still stand in the book
@@ -256,10 +260,10 @@ function Thread({ convId, draft, setDraft, know, changes, place, actions, head, 
           <Button size="xs" className="shrink-0" onClick={() => void signIn()}>Sign in</Button>
         </div>
       )}
-      {/* the plan's limit, as it nears and once it is reached: seen before a message is sent */}
-      {conversation?.limit && conversation.limit.status !== "allowed" && (
+      {/* the plan's limit, as it nears and once it is reached: seen before a message is sent, until it is closed */}
+      {limit && limit.status !== "allowed" && limitKey !== dismissedLimit && (
         <div className={cn("shrink-0 px-3 pt-3", fit)}>
-          <UsageLimit limit={conversation.limit} now={now} />
+          <UsageLimit limit={limit} now={now} onDismiss={() => setDismissedLimit(limitKey)} />
         </div>
       )}
       {/* part of the conversation not saved: of the whole conversation, as the limit is */}
