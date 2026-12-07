@@ -106,9 +106,9 @@ test("what is sent is shown at once, before Claude Code says it back, and is one
   const { panel, composer } = await openPanel(page, door)
   await composer.fill("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
   await composer.press("Enter")
-  // nothing of Claude Code's has come, and the message is there, as written
+  // nothing of Claude Code's reaches the page while it is held, and the message is there, as written (whether Claude
+  // Code has already said anything back to the server is its own pace, not the page's: not asked)
   await expect(panel.locator("[data-item=user]")).toHaveText("첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.")
-  expect(held!.length).toBe(0)
   await expect.poll(() => held!.length).toBeGreaterThan(0)
   // let go: said back (in the recording's words), it is the one message
   const release = held!
