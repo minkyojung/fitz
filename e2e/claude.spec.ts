@@ -90,6 +90,31 @@ test("the conversation scrolls as shadcn's chat does: scrolled up to read, a but
   await expect(toEnd).toHaveAttribute("data-active", "false")
 })
 
+test("a conversation opened again with what was said in it: as a message sent there is answered, it is never scrolled to its beginning", async ({ page, door }) => {
+  await page.setViewportSize({ width: 1280, height: 600 })
+  const { panel, composer } = await openPanel(page, door)
+  for (const [n, text] of ["첫 장을 읽고 ¶3이 무슨 내용인지 말해 줘.", "그 단락에서 까다로운 표현 하나만.", "하나 더."].entries()) {
+    await composer.fill(text)
+    await composer.press("Enter")
+    await expect(panel.locator("[data-turn-time]")).toHaveCount(n + 1)
+  }
+  // opened again: what was said is there before anything is sent
+  await page.reload()
+  const log = panel.getByRole("region", { name: "Messages" })
+  await expect(panel.locator("[data-turn-time]")).toHaveCount(3)
+  await expect.poll(() => log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 8)).toBe(true)
+  // the least the conversation is scrolled to from here on (its beginning: 0)
+  await log.evaluate((el) => {
+    const w = window as unknown as { least: number }
+    w.least = el.scrollTop
+    el.addEventListener("scroll", () => { w.least = Math.min(w.least, el.scrollTop) })
+  })
+  await composer.fill("또 하나.")
+  await composer.press("Enter")
+  await expect(panel.locator("[data-turn-time]")).toHaveCount(4)
+  expect(await page.evaluate(() => (window as unknown as { least: number }).least)).toBeGreaterThan(100)
+})
+
 test("what is sent is shown at once, before Claude Code says it back, and is one message once it has", async ({ page, door }) => {
   // what Claude Code says is held back on its way to the page, until let go: so "at once" is seen, not raced
   let held: string[] | null = []

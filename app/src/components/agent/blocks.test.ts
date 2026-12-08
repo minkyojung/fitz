@@ -81,6 +81,24 @@ describe("blocksOf: what goes where", () => {
     assert.deepEqual(brief(blocksOf({ items: [user("q"), tool("r1")], working: true, asks: [ask("w9")] })), ["u:q", "a[r1] ?w9"])
   })
 
+  test("Claude's message keeps its row from before its first word to its end: keyed by what it answers, not by where its first item is", () => {
+    const claudeKey = (blocks: ReturnType<typeof blocksOf>) => blocks.findLast((b) => b.type === "claude")!.key
+    const asked = [user("a"), said("one"), ended(), user("b")]
+    // at work, nothing of it yet; its thinking come; its words; ended
+    const keys = [
+      claudeKey(blocksOf({ items: asked, working: true })),
+      claudeKey(blocksOf({ items: [...asked, thought("x")], working: true, live: { kind: "text", text: "tw" } })),
+      claudeKey(blocksOf({ items: [...asked, thought("x"), said("two")], working: true })),
+      claudeKey(blocksOf({ items: [...asked, thought("x"), said("two"), ended()] })),
+    ]
+    assert.deepEqual(new Set(keys).size, 1, keys.join(" "))
+    // and each message its own: the one before, and one after a compaction
+    const all = blocksOf({ items: [...asked, said("two"), ended(), compacted, said("three"), ended()] })
+    const claudes = all.filter((b) => b.type === "claude").map((b) => b.key)
+    assert.equal(claudes.length, 3)
+    assert.equal(new Set(all.map((b) => b.key)).size, all.length, "no two rows share a key")
+  })
+
   test("what is sent is the translator's at once, at the end, before Claude Code says it back — under the row it will keep", () => {
     const sent = { uuid: "u-new", text: "다음 단락도" }
     // after everything said before; Claude, at work, below it

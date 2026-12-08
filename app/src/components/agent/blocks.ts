@@ -78,10 +78,13 @@ export function blocksOf({
 }): Block[] {
   const blocks: Block[] = []
   const asked = new Map(asks.map((ask) => [ask.toolUseId, ask]))
-  // Claude's message being added to: a turn's end closes it, and what comes after begins another
+  // Claude's message being added to: a turn's end closes it, and what comes after begins another. Keyed by the row it
+  // answers (what the translator said, as a rule), so that its row is one from before anything of it has come to its
+  // end: keyed by its first item, it was another row once that came, and the message scroller, seeing a row go and
+  // another come, took it for a message sent and scrolled to the conversation's first (docs: stable messageId values)
   let open: Extract<Block, { type: "claude" }> | null = null
-  const claude = (key: string) => {
-    if (!open) blocks.push((open = { type: "claude", key, runs: [], end: null }))
+  const claude = () => {
+    if (!open) blocks.push((open = { type: "claude", key: `${blocks.at(-1)?.key ?? "start"}:reply`, runs: [], end: null }))
     return open.runs
   }
   const activity = (key: string, runs: Run[]) => {
@@ -102,32 +105,32 @@ export function blocksOf({
       open = null
       blocks.push({ type: "compact", key, item })
     } else if (item.type === "turn") {
-      claude(key)
+      claude()
       const allUndone = tools.some((id) => changes.undone.has(id)) && !tools.some((id) => changes.standing.has(id))
       const stopped = item.reason === "stopped"
       open!.end = { ms: item.ms, verdict: allUndone ? null : item.checks, stopped, error: !stopped && item.isError ? item.reason : null }
       open = null
       tools = []
     } else if (item.type === "text") {
-      if (item.text.trim()) claude(key).push({ type: "text", key, text: item.text, live: false })
+      if (item.text.trim()) claude().push({ type: "text", key, text: item.text, live: false })
     } else if (item.type === "refusal") {
-      claude(key).push({ type: "refusal", key, refusal: item })
+      claude().push({ type: "refusal", key, refusal: item })
     } else if (item.type === "notice") {
-      claude(key).push({ type: "notice", key, notice: item })
+      claude().push({ type: "notice", key, notice: item })
     } else {
       if (item.type === "tool") tools.push(item.id)
       const ask = item.type === "tool" ? asked.get(item.id) : undefined
       if (ask) {
-        claude(key).push({ type: "approval", key, ask })
+        claude().push({ type: "approval", key, ask })
         asked.delete(ask.toolUseId)
-      } else activity(key, claude(key)).steps.push(item)
+      } else activity(key, claude()).steps.push(item)
     }
   })
   for (const sent of sending) {
     open = null
     blocks.push({ type: "user", key: sent.uuid, text: sent.text, undo: [] })
   }
-  const runs = claude("live")
+  const runs = claude()
   // a question whose tool call is not in the conversation (yet): asked all the same, at the end
   for (const ask of asked.values()) runs.push({ type: "approval", key: `ask-${ask.toolUseId}`, ask })
   if (live?.kind === "text") runs.push({ type: "text", key: "live", text: live.text, live: true })
