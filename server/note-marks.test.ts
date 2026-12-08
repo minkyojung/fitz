@@ -79,7 +79,30 @@ describe("a chapter's notes, as marks in its translations", () => {
 
   test("a paragraph with no notes, and a note of a paragraph not given, are not there", () => {
     const laid = notesOf([{ id: 1, target: doc("가나다") }], [note(9, "author", { text: "가나다", words: "가" })])
-    assert.deepEqual(laid.get(1), { notes: [], points: [] })
+    assert.deepEqual(laid.get(1), { notes: [], points: [], sourcePlaces: [] })
     assert.equal(laid.get(9), undefined)
+  })
+
+  test("in the source, an author's note is where the book has it: the words its notes quote, under the number it has in the translation", () => {
+    const source = "He sent for John. When John died, he continued alone. This made him a hero in Costa Rica, a man."
+    const quoted = "This made him a hero in Costa Rica"
+    const from = source.indexOf(quoted)
+    const author = (words: string, at = source.indexOf(words)): Note => ({ ...note(1, "author"), sourceAnchor: makeAnchor(source, at, at + words.length) })
+    const hero = author(quoted)
+    const john = author("He sent for John")
+    const translator = note(1, "translator", { text: "그는 영웅이 되었다", words: "영웅" })
+    // not placed in the translation: numbered in the order of the source all the same, and marked there
+    const laid = notesOf([{ id: 1, source: doc(source), target: doc("그는 영웅이 되었다") }], [hero, john, translator])
+    assert.deepEqual(laid.get(1)!.sourcePlaces.map((s) => [s.start, s.end, s.value.label, s.value.id]), [
+      [0, 16, "1", john.id],
+      [from, from + quoted.length, "2", hero.id],
+    ])
+    // the same numbers as in the translation, where the translator's star is and the source has none
+    assert.deepEqual(labels(laid, 1), ["*@5", "1?", "2?"])
+    // the source changed since, the words moved: found where they are; gone: not marked
+    const moved = notesOf([{ id: 1, source: doc(`A new sentence. ${source}`), target: null }], [hero])
+    assert.deepEqual(moved.get(1)!.sourcePlaces.map((s) => s.end), [16 + from + quoted.length])
+    const gone = notesOf([{ id: 1, source: doc("He sent for John."), target: null }], [hero])
+    assert.deepEqual(gone.get(1)!.sourcePlaces, [])
   })
 })

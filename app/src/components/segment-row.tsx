@@ -2,13 +2,13 @@ import { useMemo } from "react"
 
 import { docText } from "@shared/doc.ts"
 import type { NoteInPlace, NoteMark } from "@shared/note-marks.ts"
-import type { Point } from "@shared/text-layers.ts"
+import type { Point, Span } from "@shared/text-layers.ts"
 import { findTerms, missingForms } from "@shared/glossary-rule.ts"
 import type { Doc, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { DocText } from "@/components/doc-text"
 import { NoteList } from "@/components/note-list"
-import { NoteMarks } from "@/components/note-mark"
+import { NoteMarks, NoteWords } from "@/components/note-mark"
 import { SegmentEditor } from "@/components/segment-editor"
 import { SourceChangedMark } from "@/components/source-changed-mark"
 import { TermMark, type TermHandles } from "@/components/term-mark"
@@ -35,7 +35,7 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
   segment: Segment
   target: SideEdit
   /** The paragraph's notes, and their marks in the translation shown (shared/note-marks.ts). */
-  notes: { notes: NoteInPlace[]; points: Point<NoteMark>[] }
+  notes: { notes: NoteInPlace[]; points: Point<NoteMark>[]; sourcePlaces: Span<NoteMark>[] }
   /** The book's terms, marked where they are in the source. */
   glossary: GlossaryTerm[]
   terms: TermHandles
@@ -66,6 +66,12 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
             doc={segment.sourceDoc}
             spans={places.map(({ start, end, entry }) => ({ start, end, value: entry }))}
             mark={(entries, text) => <TermMark entries={entries} missing={missing} handles={terms}>{text}</TermMark>}
+            // its author's notes where the book has them: the words they quote shaded, their numbers after them — the
+            // numbers they have in the translation, to place them there
+            shades={notes.sourcePlaces}
+            shade={(words) => <NoteWords>{words}</NoteWords>}
+            points={notes.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))}
+            point={(marks: NoteMark[]) => <NoteMarks marks={marks} bare />}
           />
         </div>
         {segment.sourceBefore !== null && <SourceChangedMark segmentId={segment.id} before={segment.sourceBefore} after={segment.sourceText} onSeen={onSourceSeen} />}

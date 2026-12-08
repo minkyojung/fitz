@@ -69,7 +69,7 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
     onEditing: (segment) => onPlace?.({ chapterId: chapter.id, at: { segmentId: segment.id, side: "target", words: null } }),
   })
   // where each note is in the translation as it is shown (a save on its way included), numbered across the chapter
-  const notes = notesOf(segments.map((segment) => ({ id: segment.id, target: edits.sideOf(segment).shown })), loaded.status === "ready" ? loaded.data.notes : [])
+  const notes = notesOf(segments.map((segment) => ({ id: segment.id, source: segment.sourceDoc, target: edits.sideOf(segment).shown })), loaded.status === "ready" ? loaded.data.notes : [])
 
   const rows = useRef<HTMLDivElement>(null)
   // one popover and one tooltip for all the terms

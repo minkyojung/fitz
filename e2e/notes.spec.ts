@@ -48,6 +48,40 @@ test("a chapter's notes are marked in its translations as the book holds them, a
   expect(shown).toEqual(segments.map((s) => s.targetText ?? ""))
 })
 
+test("in the source, each author's note is at the words the book's notes quote, under the number it has in the translation; the source is the text", async ({ page, door, api, sql }) => {
+  // the chapter with the most author's notes that know their words in the source
+  const chapterId = Number(sql.prepare("SELECT s.chapter_id c FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.kind = 'author' AND n.src_exact IS NOT NULL GROUP BY c ORDER BY count(*) DESC LIMIT 1").get()!.c)
+  const segments = (await api("listSegments", { chapterId })).body as Segment[]
+  const notes = (await api("listNotes", { chapterId })).body as Note[]
+  const laid = notesOf(segments.map((s) => ({ id: s.id, source: s.sourceDoc, target: s.targetDoc })), notes)
+  // each paragraph's numbers in its source, those at one place one; and its shaded words, run together
+  const expected = segments.map((s) => {
+    const places = laid.get(s.id)!.sourcePlaces
+    const at = new Map<number, string[]>()
+    for (const p of places) at.set(p.end, [...(at.get(p.end) ?? []), p.value.label])
+    const covered = [...s.sourceText].map((_, i) => places.some((p) => p.start <= i && i < p.end))
+    return { id: s.id, marks: [...at.values()].map((labels) => labels.join(",")), words: [...s.sourceText].filter((_, i) => covered[i]).join("") }
+  })
+  expect(expected.filter((row) => row.marks.length).length, `chapter ${chapterId} has notes in its source`).toBeGreaterThan(1)
+
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
+  await expect(page.locator("[data-segment-id]")).toHaveCount(segments.length)
+  const shown = await page.locator("[data-segment-id]").evaluateAll((rows) =>
+    rows.map((row) => {
+      const source = row.querySelector("[data-side=source]")!
+      return {
+        id: Number((row as HTMLElement).dataset.segmentId),
+        marks: [...source.querySelectorAll<HTMLElement>("[data-note-mark]")].map((m) => m.dataset.label!),
+        words: [...source.querySelectorAll("[data-note-words]")].map((w) => w.textContent).join(""),
+        text: [...source.querySelectorAll("p")].map((p) => p.textContent).join("\n"),
+      }
+    }),
+  )
+  expect(shown.map(({ text: _, ...row }) => row)).toEqual(expected)
+  expect(shown.map((row) => row.text)).toEqual(segments.map((s) => s.sourceText))
+})
+
 test("a note whose words are gone from a rewritten translation is pending at its end, faint; undone, it is back where it was", async ({ page, door, api, sql }) => {
   const placed = sql.prepare("SELECT n.id, n.segment_id, s.chapter_id, n.tgt_exact FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.tgt_exact IS NOT NULL AND n.kind = 'author' AND s.target_doc IS NOT NULL ORDER BY n.id LIMIT 1").get()!
   const segment = ((await api("listSegments", { chapterId: placed.chapter_id })).body as Segment[]).find((s) => s.id === placed.segment_id)!

@@ -12,7 +12,15 @@ export interface Span<T> {
 /** A stretch of a block: inside one mark, with the values of what is laid there, or (null) inside none. */
 export interface Run<T> {
   values: T[] | null
-  pieces: { text: string; italic: boolean }[]
+  /** Its text, cut where italic or a shade begins or ends: `shaded` where a shade lies over it. */
+  pieces: { text: string; italic: boolean; shaded?: true }[]
+}
+
+/** Some of a text laid under as a shade: like italic, over the words, inside marks and never cutting them (a note's words
+ *  shaded, a term among them one mark still). By offsets into the plain text, as a span's. */
+export interface Shade {
+  start: number
+  end: number
 }
 
 /** Spans as marks: those that overlap are one, with all their values. */
@@ -42,14 +50,17 @@ export interface PointRun<P> {
 /** What a block is drawn as: runs of its text, and the places between them where points are laid. */
 export type Laid<T, P = never> = Run<T> | PointRun<P>
 
-/** A document's blocks as the runs to draw, with the spans laid over them and the points laid between their characters.
- *  A mark over the break between blocks is a mark in each; one that is not of the text is cut to it. Points at one place
- *  are one; a point at a block's end is in that block, after the break it begins the next; one inside a mark cuts it in
- *  two; one that is not of the text is not there. */
+/** A document's blocks as the runs to draw, with the spans laid over them, the points laid between their characters, and
+ *  the shades laid under their words. A mark over the break between blocks is a mark in each; one that is not of the text
+ *  is cut to it. Points at one place are one; a point at a block's end is in that block, after the break it begins the
+ *  next; one inside a mark cuts it in two; one that is not of the text is not there. A shade cuts pieces, not runs. */
 export function layText<T>(doc: Doc, spans: Span<T>[]): Run<T>[][]
-export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[]): Laid<T, P>[][]
-export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[] = []): Laid<T, P>[][] {
+export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[], shades?: Shade[]): Laid<T, P>[][]
+export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[] = [], shades: Shade[] = []): Laid<T, P>[][] {
   const marks = marksOf(spans)
+  const shaded = (offset: number) => shades.some((s) => s.start <= offset && offset < s.end)
+  // where a shade begins or ends: a piece ends there
+  const edges = [...new Set(shades.flatMap((s) => [s.start, s.end]))]
   const pointsAt = new Map<number, P[]>()
   for (const point of points) pointsAt.set(point.at, [...(pointsAt.get(point.at) ?? []), point.value])
   let blockStart = 0
@@ -74,8 +85,9 @@ export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[] = [
         const mark = marks.find((m) => m.start <= from && from < m.end)
         // up to where this mark ends, or the next begins, or a point is laid
         const nextPoint = Math.min(...[...pointsAt.keys()].filter((offset) => offset > from))
-        const to = Math.min(end, nextPoint, mark ? mark.end : (marks.find((m) => m.start > from)?.start ?? end))
-        const piece = { text: node.text.slice(from - at, to - at), italic }
+        const nextEdge = Math.min(...edges.filter((offset) => offset > from))
+        const to = Math.min(end, nextPoint, nextEdge, mark ? mark.end : (marks.find((m) => m.start > from)?.start ?? end))
+        const piece = { text: node.text.slice(from - at, to - at), italic, ...(shaded(from) && { shaded: true as const }) }
         const run = runs.at(-1)
         if (run && "pieces" in run && mark === under) run.pieces.push(piece)
         else runs.push({ values: mark?.values ?? null, pieces: [piece] })

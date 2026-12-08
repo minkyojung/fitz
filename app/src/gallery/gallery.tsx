@@ -3,7 +3,10 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 import { cn } from "cn"
 
+import { makeAnchor } from "@shared/anchor.ts"
 import type { Item } from "@shared/fold.ts"
+import { notesOf, type NoteMark } from "@shared/note-marks.ts"
+import type { Doc, Note } from "@shared/protocol.ts"
 import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask, type ContextUsage, type Effort, type ModelChoice, type PlanUsage } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
@@ -28,6 +31,8 @@ import { TurnEnd } from "@/components/agent/turn-end"
 import { UserMessage } from "@/components/agent/user-message"
 import { WriteApproval } from "@/components/agent/write-approval"
 import { WritesLost } from "@/components/agent/writes-lost"
+import { DocText } from "@/components/doc-text"
+import { NoteMarks, NoteWords } from "@/components/note-mark"
 import { PanelButton } from "@/components/panel-button"
 import { useTheme } from "@/components/theme-provider"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
@@ -676,9 +681,47 @@ function TriggerBeside() {
   )
 }
 
+// The paragraph of the screenshot (2026-12-08), as the book has it: its author's note, not yet placed in the translation,
+// quotes the source's words "This made him a hero in Costa Rica" (the book has no numbers in its text: its notes name a
+// page and quote). Two notes before it in the chapter, so that it is the third, as it was.
+const KEITH_SOURCE = "Halfway through the second summer, Henry Keith was not feeling well. Feverish, hot to the touch. And his eyes—my God, his eyes! Yellow fever. Minor told his brother to go home to Brooklyn, recover, then return. But less than a month later, Henry was back in Puerto Limón. Soon after that, he was dead. Minor moved into his brother’s tent and carried on. He sent for his little brother Charlie, as he had been sent for. When that brother died, he sent for his youngest brother, John. When John died, he continued alone. This made him a hero in Costa Rica, a man whose commitment could not be questioned, who fed his own brothers to the jungle."
+const KEITH_TARGET = "이듬해 여름이 반쯤 지났을 무렵, 헨리 키스는 몸이 좋지 않았다. 열이 오르고, 몸이 불덩이 같았다. 그리고 그 눈. 맙소사, 그 눈! 황열병이었다. 마이너는 형에게 브루클린 집에 가서 몸을 추스른 다음 돌아오라고 했다. 그런데 헨리는 한 달도 안 되어 푸에르토리몬에 돌아와 있었다. 그리고 얼마 안 가 죽었다. 마이너는 형의 천막으로 거처를 옮겨 일을 이어 갔다. 형이 자신을 불렀듯, 이번에는 동생 찰리를 불러들였다. 찰리가 죽자 막냇동생 존을 불렀다. 존마저 죽자 혼자서 버텼다. 이 일로 그는 코스타리카에서 영웅이 되었다. 누구도 그 헌신을 의심할 수 없는 사람, 제 형제들을 정글의 먹이로 내준 사람이었다."
+const asDoc = (text: string): Doc => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] })
+const authorNote = (id: number, segmentId: number, source: string, words: string): Note => {
+  const at = source.indexOf(words)
+  return { id, segmentId, kind: "author", sourceAnchor: makeAnchor(source, at, at + words.length), targetAnchor: null, bodySource: "See Stewart, Keith and Costa Rica; also, “Minor C. Keith Dies.”", body: null, linked: true, page: null, quote: words }
+}
+
+/** Where an author's note is in the source, as the translation's rows draw it (segment-row.tsx): the words the book's
+ *  notes quote shaded in the notes' tint, the number after them on no ground of its own. The translation as it is: the
+ *  note not placed, faint at its end. */
+function NotesInSource() {
+  const laid = notesOf(
+    [{ id: 1, target: null }, { id: 139, source: asDoc(KEITH_SOURCE), target: asDoc(KEITH_TARGET) }],
+    [authorNote(1, 1, "a b", "a"), authorNote(2, 1, "a b", "b"), authorNote(24, 139, KEITH_SOURCE, "This made him a hero in Costa Rica")],
+  ).get(139)!
+  return (
+    <article className="grid max-w-6xl grid-cols-[minmax(0,1fr)_0.375rem_minmax(0,1fr)] gap-x-4 rounded-xl border bg-background p-4">
+      <div data-side="source" lang="en" className="reading flex min-w-0 flex-col gap-2">
+        <DocText
+          doc={asDoc(KEITH_SOURCE)}
+          shades={laid.sourcePlaces}
+          shade={(words) => <NoteWords>{words}</NoteWords>}
+          points={laid.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))}
+          point={(marks: NoteMark[]) => <NoteMarks marks={marks} bare />}
+        />
+      </div>
+      <span className="mt-2 size-1.5 rounded-full bg-muted-foreground/40" />
+      <div data-side="target" lang="ko" className="reading flex min-w-0 flex-col gap-2">
+        <DocText doc={asDoc(KEITH_TARGET)} points={laid.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} />
+      </div>
+    </article>
+  )
+}
+
 export function Gallery() {
   const { theme, setTheme } = useTheme()
-  const [tab, setTab] = useState<"pieces" | "recordings" | "chat" | "sidebar">("pieces")
+  const [tab, setTab] = useState<"pieces" | "recordings" | "chat" | "sidebar" | "notes">("pieces")
   const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
   return (
     <div className="flex min-h-svh flex-col gap-6 bg-muted/40 p-6">
@@ -688,11 +731,12 @@ export function Gallery() {
         <Button size="sm" variant={tab === "recordings" ? "secondary" : "ghost"} onClick={() => setTab("recordings")}>Recordings</Button>
         <Button size="sm" variant={tab === "chat" ? "secondary" : "ghost"} onClick={() => setTab("chat")}>Chat page</Button>
         <Button size="sm" variant={tab === "sidebar" ? "secondary" : "ghost"} onClick={() => setTab("sidebar")}>Sidebar</Button>
+        <Button size="sm" variant={tab === "notes" ? "secondary" : "ghost"} onClick={() => setTab("notes")}>Notes</Button>
         <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label="Dark or light" onClick={() => setTheme(dark ? "light" : "dark")}>
           <HugeiconsIcon icon={dark ? Sun03Icon : Moon02Icon} strokeWidth={2} />
         </Button>
       </header>
-      {tab === "pieces" ? <Pieces /> : tab === "recordings" ? <Recordings /> : tab === "chat" ? <ChatPage /> : <SidebarAlign />}
+      {tab === "pieces" ? <Pieces /> : tab === "recordings" ? <Recordings /> : tab === "chat" ? <ChatPage /> : tab === "notes" ? <NotesInSource /> : <SidebarAlign />}
     </div>
   )
 }

@@ -10,11 +10,12 @@ const EM = [{ type: "italic" }]
 const text = (value: string, marks?: { type: string }[]) => ({ type: "text" as const, text: value, ...(marks && { marks }) })
 const docOf = (...blocks: ReturnType<typeof text>[][]): Doc => ({ type: "doc", content: blocks.map((content) => ({ type: "paragraph" as const, content })) })
 const span = (start: number, end: number, value: string) => ({ start, end, value })
-/** As it reads: a mark in brackets with its values after a bar, italic between stars, a point in angle brackets. */
+/** As it reads: a mark in brackets with its values after a bar, italic between stars, a point in angle brackets, a shade in
+ *  braces. */
 const shown = (blocks: Laid<string, string>[][]) =>
   blocks.map((runs) => runs.map((run) => {
     if ("points" in run) return `<${run.points.join(",")}>`
-    const inner = run.pieces.map((p) => (p.italic ? `*${p.text}*` : p.text)).join("")
+    const inner = run.pieces.map((p) => { const t = p.italic ? `*${p.text}*` : p.text; return p.shaded ? `{${t}}` : t }).join("")
     return run.values ? `[${inner}|${run.values.join(",")}]` : inner
   }).join(""))
 
@@ -106,6 +107,16 @@ describe("what is laid over a text", () => {
     const doc = docOf([text("one "), text("two", EM)])
     assert.deepEqual(shown(layText(doc, [span(0, 7, "m")], [{ at: 3, value: "p" }])), ["[one|m]<p>[ *two*|m]"])
     assert.deepEqual(shown(layText(doc, [span(0, 3, "m")], [{ at: 3, value: "p" }])), ["[one|m]<p> *two*"], "at a mark's end, after it")
+  })
+
+  test("a shade lies over words as italic does: inside a mark, never cutting it; over the break, in each block; not of the text, cut to it", () => {
+    const doc = docOf([text("This made him a hero in "), text("Costa", EM), text(" Rica, a man")])
+    // a term within the words a note is on: one mark still, part of it shaded
+    const quoted = "This made him a hero in Costa Rica".length
+    assert.deepEqual(shown(layText(doc, [span(24, 34, "term")], [], [{ start: 0, end: quoted }])), ["{This made him a hero in }[{*Costa*}{ Rica}|term], a man"])
+    // a mark that runs past the shade's end: one mark, shaded in part
+    assert.deepEqual(shown(layText(doc, [span(30, 37, "t")], [], [{ start: 0, end: quoted }])), ["{This made him a hero in }{*Costa*}{ }[{Rica}, a|t] man"])
+    assert.deepEqual(shown(layText(docOf([text("one")], [text("two")]), [], [], [{ start: 2, end: 5 }, { start: -3, end: 1 }])), ["{o}n{e}", "{t}wo"])
   })
 
   test("a point that is not of the text is not there", () => {
