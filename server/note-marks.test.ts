@@ -79,8 +79,17 @@ describe("a chapter's notes, as marks in its translations", () => {
 
   test("a paragraph with no notes, and a note of a paragraph not given, are not there", () => {
     const laid = notesOf([{ id: 1, target: doc("가나다") }], [note(9, "author", { text: "가나다", words: "가" })])
-    assert.deepEqual(laid.get(1), { notes: [], points: [], sourcePlaces: [] })
+    assert.deepEqual(laid.get(1), { notes: [], points: [], sourcePlaces: [], targetPlaces: [] })
     assert.equal(laid.get(9), undefined)
+  })
+
+  test("in the translation, a note placed is on the words it was placed at, as they are now; one not placed, or lost, is on none", () => {
+    const text = "가나다 라마바 사아자"
+    const placed = note(1, "author", { text, words: "라마바" })
+    const star = note(1, "translator", { text, words: "가나다" })
+    const unplaced = note(1, "author")
+    const laid = notesOf([{ id: 1, target: doc(`새 말. ${text}`) }], [placed, star, unplaced])
+    assert.deepEqual(laid.get(1)!.targetPlaces.map((p) => [p.start, p.end, p.value.label]), [[5, 8, "*"], [9, 12, "1"]])
   })
 
   test("in the source, an author's note is where the book has it: the words its notes quote, under the number it has in the translation", () => {

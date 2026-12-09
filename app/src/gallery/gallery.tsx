@@ -692,30 +692,42 @@ const authorNote = (id: number, segmentId: number, source: string, words: string
   return { id, segmentId, kind: "author", sourceAnchor: makeAnchor(source, at, at + words.length), targetAnchor: null, bodySource: "See Stewart, Keith and Costa Rica; also, “Minor C. Keith Dies.”", body: null, linked: true, page: null, quote: words }
 }
 
-/** Where an author's note is in the source, as the translation's rows draw it (segment-row.tsx): the words the book's
- *  notes quote shaded in the notes' tint, the number after them on no ground of its own. The translation as it is: the
- *  note not placed, faint at its end. */
+/** Where an author's note is, as the translation's rows draw it (segment-row.tsx): in the source, the words the book's
+ *  notes quote shaded in the notes' tint, the number after them; in the translation the same — once it is placed there,
+ *  on the words it was placed at; before, its number faint at the end. */
 function NotesInSource() {
-  const laid = notesOf(
-    [{ id: 1, target: null }, { id: 139, source: asDoc(KEITH_SOURCE), target: asDoc(KEITH_TARGET) }],
-    [authorNote(1, 1, "a b", "a"), authorNote(2, 1, "a b", "b"), authorNote(24, 139, KEITH_SOURCE, "This made him a hero in Costa Rica")],
-  ).get(139)!
+  const quoted = "This made him a hero in Costa Rica"
+  const placedAt = "코스타리카에서 영웅이 되었다"
+  const at = KEITH_TARGET.indexOf(placedAt)
+  const rows = [
+    { title: "Not placed in the translation", targetAnchor: null },
+    { title: "Placed at the words chosen in the translation", targetAnchor: makeAnchor(KEITH_TARGET, at, at + placedAt.length) },
+  ]
   return (
-    <article className="grid max-w-6xl grid-cols-[minmax(0,1fr)_0.375rem_minmax(0,1fr)] gap-x-4 rounded-xl border bg-background p-4">
-      <div data-side="source" lang="en" className="reading flex min-w-0 flex-col gap-2">
-        <DocText
-          doc={asDoc(KEITH_SOURCE)}
-          shades={laid.sourcePlaces}
-          shade={(words) => <NoteWords>{words}</NoteWords>}
-          points={laid.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))}
-          point={(marks: NoteMark[]) => <NoteMarks marks={marks} bare />}
-        />
-      </div>
-      <span className="mt-2 size-1.5 rounded-full bg-muted-foreground/40" />
-      <div data-side="target" lang="ko" className="reading flex min-w-0 flex-col gap-2">
-        <DocText doc={asDoc(KEITH_TARGET)} points={laid.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} />
-      </div>
-    </article>
+    <div className="flex max-w-6xl flex-col gap-8">
+      {rows.map(({ title, targetAnchor }) => {
+        const laid = notesOf(
+          [{ id: 1, target: null }, { id: 139, source: asDoc(KEITH_SOURCE), target: asDoc(KEITH_TARGET) }],
+          [authorNote(1, 1, "a b", "a"), authorNote(2, 1, "a b", "b"), { ...authorNote(24, 139, KEITH_SOURCE, quoted), targetAnchor }],
+        ).get(139)!
+        const marks = (m: NoteMark[]) => <NoteMarks marks={m} />
+        const shade = (words: ReactNode) => <NoteWords>{words}</NoteWords>
+        return (
+          <section key={title} className="flex flex-col gap-2">
+            <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+            <article className="grid grid-cols-[minmax(0,1fr)_0.375rem_minmax(0,1fr)] gap-x-4 rounded-xl border bg-background p-4">
+              <div data-side="source" lang="en" className="reading flex min-w-0 flex-col gap-2">
+                <DocText doc={asDoc(KEITH_SOURCE)} shades={laid.sourcePlaces} shade={shade} points={laid.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))} point={marks} />
+              </div>
+              <span className="mt-2 size-1.5 rounded-full bg-muted-foreground/40" />
+              <div data-side="target" lang="ko" className="reading flex min-w-0 flex-col gap-2">
+                <DocText doc={asDoc(KEITH_TARGET)} shades={laid.targetPlaces} shade={shade} points={laid.points} point={marks} />
+              </div>
+            </article>
+          </section>
+        )
+      })}
+    </div>
   )
 }
 

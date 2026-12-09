@@ -42,8 +42,15 @@ test("a chapter's notes are marked in its translations as the book holds them, a
   await expect(page.locator("[data-segment-id]")).toHaveCount(expected.length)
   expect(await marksOnScreen(page)).toEqual(expected)
 
-  // not a character more: what the screen holds of each translation is its text
+  // the words each placed note is on, shaded as in the source, run together
   const segments = (await api("listSegments", { chapterId })).body as Segment[]
+  const notes = (await api("listNotes", { chapterId })).body as Note[]
+  const laid = notesOf(segments.map((s) => ({ id: s.id, target: s.targetDoc })), notes)
+  const words = segments.map((s) => [...(s.targetText ?? "")].filter((_, i) => laid.get(s.id)!.targetPlaces.some((p) => p.start <= i && i < p.end)).join(""))
+  expect(words.some(Boolean)).toBe(true)
+  expect(await page.locator("[data-segment-id]").evaluateAll((rows) => rows.map((row) => [...row.querySelectorAll("[data-side=target] [data-note-words]")].map((w) => w.textContent).join("")))).toEqual(words)
+
+  // not a character more: what the screen holds of each translation is its text
   const shown = await page.locator("[data-segment-id]").evaluateAll((rows) => rows.map((row) => [...row.querySelectorAll("[data-side=target] p")].map((p) => p.textContent).join("\n")))
   expect(shown).toEqual(segments.map((s) => s.targetText ?? ""))
 })

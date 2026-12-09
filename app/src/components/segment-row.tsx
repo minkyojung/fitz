@@ -35,7 +35,7 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
   segment: Segment
   target: SideEdit
   /** The paragraph's notes, and their marks in the translation shown (shared/note-marks.ts). */
-  notes: { notes: NoteInPlace[]; points: Point<NoteMark>[]; sourcePlaces: Span<NoteMark>[] }
+  notes: { notes: NoteInPlace[]; points: Point<NoteMark>[]; sourcePlaces: Span<NoteMark>[]; targetPlaces: Span<NoteMark>[] }
   /** The book's terms, marked where they are in the source. */
   glossary: GlossaryTerm[]
   terms: TermHandles
@@ -71,7 +71,7 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
             shades={notes.sourcePlaces}
             shade={(words) => <NoteWords>{words}</NoteWords>}
             points={notes.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))}
-            point={(marks: NoteMark[]) => <NoteMarks marks={marks} bare />}
+            point={(marks: NoteMark[]) => <NoteMarks marks={marks} />}
           />
         </div>
         {segment.sourceBefore !== null && <SourceChangedMark segmentId={segment.id} before={segment.sourceBefore} after={segment.sourceText} onSeen={onSourceSeen} />}
@@ -95,7 +95,8 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
               onEdit(target ? caretAt(event) : "end")
             }}
           >
-            {target ? <DocText doc={target} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
+            {/* its notes as in the source: the words each was placed at shaded, its number after them */}
+            {target ? <DocText doc={target} shades={notes.targetPlaces} shade={(words) => <NoteWords>{words}</NoteWords>} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
           </div>
         )}
         {!editing && draft && (

@@ -34,20 +34,20 @@ export interface NoteInPlace {
  *  In the source, an author's note is at the words the book's notes quote (its source anchor, found in the source as it
  *  is now), under the number it has in the translation: the translator sees which words it is on, to place it there in
  *  theirs. The book has no numbers in its text — its notes, at its end, name a page and quote the words. */
-export function notesOf(paragraphs: { id: number; source?: Doc; target: Doc | null }[], notes: Note[]): Map<number, { notes: NoteInPlace[]; points: Point<NoteMark>[]; sourcePlaces: Span<NoteMark>[] }> {
+export function notesOf(paragraphs: { id: number; source?: Doc; target: Doc | null }[], notes: Note[]): Map<number, { notes: NoteInPlace[]; points: Point<NoteMark>[]; sourcePlaces: Span<NoteMark>[]; targetPlaces: Span<NoteMark>[] }> {
   const ofParagraph = new Map<number, Note[]>()
   for (const note of notes) ofParagraph.set(note.segmentId, [...(ofParagraph.get(note.segmentId) ?? []), note])
   // an author's note before the translator's where they meet; then the one made first
   const kindFirst = (a: Note, b: Note) => (a.kind === b.kind ? 0 : a.kind === "author" ? -1 : 1) || a.id - b.id
-  const laid = new Map<number, { notes: NoteInPlace[]; points: Point<NoteMark>[]; sourcePlaces: Span<NoteMark>[] }>()
+  const laid = new Map<number, { notes: NoteInPlace[]; points: Point<NoteMark>[]; sourcePlaces: Span<NoteMark>[]; targetPlaces: Span<NoteMark>[] }>()
   let numbered = 0
   for (const { id, source, target } of paragraphs) {
     const text = target ? docText(target) : null
-    const placed: { note: Note; at: number }[] = []
+    const placed: { note: Note; from: number; at: number }[] = []
     const pending: { note: Note; lost: boolean }[] = []
     for (const note of ofParagraph.get(id) ?? []) {
       const found = text !== null && note.targetAnchor ? locateAnchor(text, note.targetAnchor) : null
-      if (found) placed.push({ note, at: found.end })
+      if (found) placed.push({ note, from: found.start, at: found.end })
       else pending.push({ note, lost: note.targetAnchor !== null })
     }
     placed.sort((a, b) => a.at - b.at || kindFirst(a.note, b.note))
@@ -65,7 +65,9 @@ export function notesOf(paragraphs: { id: number; source?: Doc; target: Doc | nu
       if (found) sourcePlaces.push({ ...found, value: { id: n.note.id, label: n.label, pending: false } })
     }
     sourcePlaces.sort((a, b) => a.start - b.start)
-    laid.set(id, { notes: inPlace, points, sourcePlaces })
+    // in the translation, those placed: on the words they were placed at, as in the source on the words the book quotes
+    const targetPlaces = placed.map(({ note, from, at }) => ({ start: from, end: at, value: points.find((p) => p.value.id === note.id)!.value }))
+    laid.set(id, { notes: inPlace, points, sourcePlaces, targetPlaces })
   }
   return laid
 }
