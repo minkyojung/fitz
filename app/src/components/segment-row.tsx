@@ -58,7 +58,8 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
       // what words chosen in it are counted in: a note placed at them is refused if the paragraph changed since
       data-version={segment.version}
       data-status={segment.status}
-      className="grid grid-cols-[minmax(0,1fr)_0.375rem_minmax(0,1fr)] gap-x-4 py-4"
+      // the source and its translation a line's measure wide each (--measure), in the middle: a narrow window halves
+      className="grid grid-cols-[minmax(0,var(--measure))_0.375rem_minmax(0,var(--measure))] justify-center gap-x-4 py-4"
     >
       <div data-side="source" lang="en" className="flex min-w-0 flex-col gap-2 text-sm">
         <div className={words}>

@@ -90,8 +90,9 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
     return (
       <div className="flex flex-col gap-6 p-4 pt-0" aria-busy="true">
         {[0, 1, 2].map((i) => (
-          <div key={i} className="grid grid-cols-2 gap-8">
+          <div key={i} className="grid grid-cols-[minmax(0,var(--measure))_0.375rem_minmax(0,var(--measure))] justify-center gap-x-4">
             <Skeleton className="h-20" />
+            <span />
             <Skeleton className="h-20" />
           </div>
         ))}

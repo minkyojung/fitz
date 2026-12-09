@@ -98,3 +98,27 @@ test("the book's words are drawn in the book's fonts, the app's own in Inter", a
   expect(await page.locator(`${row} [data-side=target] p`).first().evaluate((el) => getComputedStyle(el).fontWeight)).toBe("400")
   expect(await fontsOf(cdp, `[data-chapter-id="${p.chapter_id}"] button span`)).toEqual(["Inter"])
 })
+
+test("a wide window keeps the source and its translation side by side in the middle, each a line's measure wide, the room left on either side", async ({ page, door }) => {
+  const columns = async () =>
+    page.locator("[data-segment-id]").first().evaluate((row) => {
+      const [source, , target] = [...row.children].map((el) => el.getBoundingClientRect())
+      const body = row.parentElement!.getBoundingClientRect()
+      return { source: Math.round(source!.width), target: Math.round(target!.width), between: Math.round(target!.left - source!.right), left: Math.round(source!.left - body.left), right: Math.round(body.right - target!.right) }
+    })
+  await page.setViewportSize({ width: 2400, height: 900 })
+  await page.goto(door)
+  await expect(page.locator("[data-segment-id]").first()).toBeVisible()
+  const wide = await columns()
+  // 38rem each, as the book's lines are; between them the paragraph's dot and its gaps; the rest on either side alike
+  expect([wide.source, wide.target]).toEqual([608, 608])
+  expect(wide.between).toBe(16 + 6 + 16)
+  expect(Math.abs(wide.left - wide.right)).toBeLessThanOrEqual(1)
+  expect(wide.left).toBeGreaterThan(100)
+  // a narrow one: the two share it, half each, as before
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await expect.poll(async () => (await columns()).source).toBeLessThan(608)
+  const narrow = await columns()
+  expect(Math.abs(narrow.source - narrow.target)).toBeLessThanOrEqual(1)
+  expect(narrow.between).toBe(16 + 6 + 16)
+})

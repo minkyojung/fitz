@@ -715,7 +715,7 @@ function NotesInSource() {
         return (
           <section key={title} className="flex flex-col gap-2">
             <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
-            <article className="grid grid-cols-[minmax(0,1fr)_0.375rem_minmax(0,1fr)] gap-x-4 rounded-xl border bg-background p-4">
+            <article className="grid grid-cols-[minmax(0,var(--measure))_0.375rem_minmax(0,var(--measure))] justify-center gap-x-4 rounded-xl border bg-background p-4">
               <div data-side="source" lang="en" className="reading flex min-w-0 flex-col gap-2">
                 <DocText doc={asDoc(KEITH_SOURCE)} shades={laid.sourcePlaces} shade={shade} points={laid.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))} point={marks} />
               </div>

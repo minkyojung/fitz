@@ -355,7 +355,7 @@ function Workspace({ book, chapters, pages, glossary, settings, changes, bookCha
                     chat={chat}
                     changes={changes}
                     place={placeNow}
-                    column="max-w-[38rem]"
+                    column="max-w-(--measure)"
                     head={({ title, status, actions }) => (
                       <WindowHeader
                         book={book.title}

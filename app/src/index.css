@@ -165,6 +165,9 @@
     --item-pad: 8px;
     --frame-gap: 4px;
     --frame-radius: calc(var(--window-radius) - var(--frame-gap));
+    /* how long a line of the book is at most (.reading), and so how wide each of the source and its translation stands
+       side by side: the two in the middle, the room a wide window leaves on either side of them alike */
+    --measure: 38rem;
     /* where the window's buttons have their middle: half the title area Electron leaves them (21 down, 14 tall: 28),
        or as much without them. What is in the middle, the sidebar's trigger and the headers are level with it; the
        middle keeps inside what lifts its header that far (--frame-lift: none now), and a button at its corner stands
@@ -198,7 +201,7 @@
   .reading {
     font-size: 0.9375rem;
     line-height: 1.65;
-    max-width: 38rem;
+    max-width: var(--measure);
     text-wrap: pretty;
     white-space: break-spaces;
     overflow-wrap: break-word;
