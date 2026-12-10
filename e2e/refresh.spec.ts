@@ -35,7 +35,7 @@ test("one save asks for the book again once", async ({ page, door, sql }) => {
   await expect(badge).toHaveText(`${done! + 1}/${total}`)
   await expect(target).toHaveText("한 번만 다시 묻는 번역")
   // the save's own word of it and the server's are one change; what no change touches is not asked for again
-  expect(asked).toEqual({ listChapters: 1, listGlossary: 1, listSegments: 1, listNotes: 1 })
+  expect(asked).toEqual({ listChapters: 1, listGlossary: 1, listSegments: 1, listNotes: 1, listMemos: 1 })
 })
 
 test("a connection that drops asks for everything again", async ({ page, door }) => {

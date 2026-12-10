@@ -1,3 +1,5 @@
+import { NoteAddIcon, PinIcon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
@@ -14,7 +16,7 @@ import { useDrafts } from "@/hooks/use-drafts"
  *  in the paragraph's version they were chosen in: the server makes the anchor, and refuses if the paragraph has changed
  *  since. A note written is kept as it is written (lib/drafts.ts): the bar gone before it is added — a reload, a press
  *  elsewhere, a refusal — it waits under the paragraph; Cancel and Escape let it go. One waiting there opens here. */
-export function NoteActions({ segmentId, at, words, pending, bar, onChanged }: {
+export function NoteActions({ segmentId, at, words, pending, bar, onChanged, onWriting }: {
   segmentId: number
   at: { start: number; end: number; expectVersion: number }
   /** The words chosen, as the translation shows them. */
@@ -23,6 +25,8 @@ export function NoteActions({ segmentId, at, words, pending, bar, onChanged }: {
   pending: NoteInPlace[]
   bar: BarControl
   onChanged: () => void
+  /** Told as a note begins to be written in the bar: it has the bar to itself. */
+  onWriting?: (writing: boolean) => void
 }) {
   const drafts = useDrafts()
   const [writing, setWriting] = useState(false)
@@ -96,13 +100,16 @@ export function NoteActions({ segmentId, at, words, pending, bar, onChanged }: {
           // the focus goes into the bar, and the words stop being chosen: the bar stays for what is written
           bar.hold()
           setWriting(true)
+          onWriting?.(true)
         }}
       >
+        <HugeiconsIcon icon={NoteAddIcon} strokeWidth={2} data-icon="inline-start" />
         Translator's note
       </Button>
       {pending.map(({ note, label }) => (
         <Button key={note.id} variant="ghost" size="xs" className="rounded-full" title={note.bodySource ?? undefined}
           onClick={() => void after("placed", () => request("placeNote", { id: note.id, at, was: note.targetAnchor?.exact ?? null }))}>
+          <HugeiconsIcon icon={PinIcon} strokeWidth={2} data-icon="inline-start" />
           Place note {label}
         </Button>
       ))}

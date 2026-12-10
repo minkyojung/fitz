@@ -122,8 +122,9 @@ export function SelectionBar({ root, offer, onChoose }: {
             onMouseDown={(event) => {
               if (!(event.target instanceof Element && event.target.closest("textarea, input"))) event.preventDefault()
             }}
-            // the app's popover, as a bar: its surface, ring and way in and out
-            className="z-50 flex origin-(--transform-origin) items-center gap-1 rounded-full bg-popover p-1 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/5 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            // the app's popover, as a bar: its surface, ring and way in and out — round as a pill while it holds buttons,
+            // the popover's own corner once it holds something written in
+            className="z-50 flex origin-(--transform-origin) items-center gap-1 rounded-full bg-popover has-[textarea]:rounded-3xl p-1 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/5 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
             {offered}
           </PopoverPrimitive.Popup>

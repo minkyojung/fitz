@@ -2,13 +2,16 @@ import { useMemo } from "react"
 
 import { docText } from "@shared/doc.ts"
 import type { NoteInPlace, NoteMark } from "@shared/note-marks.ts"
-import type { Point, Span } from "@shared/text-layers.ts"
+import type { MemoInPlace } from "@shared/memo-marks.ts"
+import type { Point, Shade, Span } from "@shared/text-layers.ts"
 import { findTerms, missingForms } from "@shared/glossary-rule.ts"
 import type { Doc, GlossaryTerm, Segment } from "@shared/protocol.ts"
 
 import { DocText } from "@/components/doc-text"
+import { MemoList } from "@/components/memo-list"
 import { NoteList } from "@/components/note-list"
-import { NoteMarks, NoteWords } from "@/components/note-mark"
+import { NoteMarks } from "@/components/note-mark"
+import { TintedWords } from "@/components/tinted-words"
 import { SegmentEditor } from "@/components/segment-editor"
 import { SourceChangedMark } from "@/components/source-changed-mark"
 import { TermMark, type TermHandles } from "@/components/term-mark"
@@ -31,12 +34,14 @@ const STATUS_DOT: Record<Segment["status"], string> = { untranslated: "bg-border
 const EMPTY: Doc = { type: "doc", content: [{ type: "paragraph" }] }
 
 /** One paragraph: its source, its status, its translation — which a click opens for editing. */
-export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourceSeen, onNotesChanged }: {
+export function SegmentRow({ segment, target: t, notes, memos, glossary, terms, onSourceSeen, onNotesChanged }: {
   segment: Segment
   target: SideEdit
   /** The paragraph's notes, and their marks in the translation shown (shared/note-marks.ts). */
   notes: { notes: NoteInPlace[]; points: Point<NoteMark>[]; sourcePlaces: Span<NoteMark>[]; targetPlaces: Span<NoteMark>[] }
   /** The book's terms, marked where they are in the source. */
+  /** Its translation memos, and the words of each side they are on (shared/memo-marks.ts). */
+  memos: { memos: MemoInPlace[]; source: Shade[]; target: Shade[] }
   glossary: GlossaryTerm[]
   terms: TermHandles
   /** Called once the translator has looked at how the paragraph's source changed under its translation. */
@@ -69,8 +74,8 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
             mark={(entries, text) => <TermMark entries={entries} missing={missing} handles={terms}>{text}</TermMark>}
             // its author's notes where the book has them: the words they quote shaded, their numbers after them — the
             // numbers they have in the translation, to place them there
-            shades={notes.sourcePlaces}
-            shade={(words) => <NoteWords>{words}</NoteWords>}
+            shades={[...notes.sourcePlaces.map((place) => ({ ...place, tint: "note" })), ...memos.source]}
+            shade={(words, tints) => <TintedWords tints={tints}>{words}</TintedWords>}
             points={notes.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))}
             point={(marks: NoteMark[]) => <NoteMarks marks={marks} />}
           />
@@ -97,7 +102,7 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
             }}
           >
             {/* its notes as in the source: the words each was placed at shaded, its number after them */}
-            {target ? <DocText doc={target} shades={notes.targetPlaces} shade={(words) => <NoteWords>{words}</NoteWords>} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
+            {target ? <DocText doc={target} shades={[...notes.targetPlaces.map((place) => ({ ...place, tint: "note" })), ...memos.target]} shade={(words, tints) => <TintedWords tints={tints}>{words}</TintedWords>} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
           </div>
         )}
         {!editing && draft && (
@@ -108,6 +113,7 @@ export function SegmentRow({ segment, target: t, notes, glossary, terms, onSourc
           </div>
         )}
         <NoteList segmentId={segment.id} notes={notes.notes} onChanged={onNotesChanged} />
+        <MemoList memos={memos.memos} onChanged={onNotesChanged} />
       </div>
     </article>
   )

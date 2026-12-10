@@ -11,11 +11,11 @@ const text = (value: string, marks?: { type: string }[]) => ({ type: "text" as c
 const docOf = (...blocks: ReturnType<typeof text>[][]): Doc => ({ type: "doc", content: blocks.map((content) => ({ type: "paragraph" as const, content })) })
 const span = (start: number, end: number, value: string) => ({ start, end, value })
 /** As it reads: a mark in brackets with its values after a bar, italic between stars, a point in angle brackets, a shade in
- *  braces. */
+ *  braces (with its tints after a bar, but for the tint n alone). */
 const shown = (blocks: Laid<string, string>[][]) =>
   blocks.map((runs) => runs.map((run) => {
     if ("points" in run) return `<${run.points.join(",")}>`
-    const inner = run.pieces.map((p) => { const t = p.italic ? `*${p.text}*` : p.text; return p.shaded ? `{${t}}` : t }).join("")
+    const inner = run.pieces.map((p) => { const t = p.italic ? `*${p.text}*` : p.text; return p.tints ? `{${t}${p.tints.every((tint) => tint === "n") ? "" : `|${p.tints.join(",")}`}}` : t }).join("")
     return run.values ? `[${inner}|${run.values.join(",")}]` : inner
   }).join(""))
 
@@ -113,10 +113,17 @@ describe("what is laid over a text", () => {
     const doc = docOf([text("This made him a hero in "), text("Costa", EM), text(" Rica, a man")])
     // a term within the words a note is on: one mark still, part of it shaded
     const quoted = "This made him a hero in Costa Rica".length
-    assert.deepEqual(shown(layText(doc, [span(24, 34, "term")], [], [{ start: 0, end: quoted }])), ["{This made him a hero in }[{*Costa*}{ Rica}|term], a man"])
+    assert.deepEqual(shown(layText(doc, [span(24, 34, "term")], [], [{ start: 0, end: quoted, tint: "n" }])), ["{This made him a hero in }[{*Costa*}{ Rica}|term], a man"])
     // a mark that runs past the shade's end: one mark, shaded in part
-    assert.deepEqual(shown(layText(doc, [span(30, 37, "t")], [], [{ start: 0, end: quoted }])), ["{This made him a hero in }{*Costa*}{ }[{Rica}, a|t] man"])
-    assert.deepEqual(shown(layText(docOf([text("one")], [text("two")]), [], [], [{ start: 2, end: 5 }, { start: -3, end: 1 }])), ["{o}n{e}", "{t}wo"])
+    assert.deepEqual(shown(layText(doc, [span(30, 37, "t")], [], [{ start: 0, end: quoted, tint: "n" }])), ["{This made him a hero in }{*Costa*}{ }[{Rica}, a|t] man"])
+    assert.deepEqual(shown(layText(docOf([text("one")], [text("two")]), [], [], [{ start: 2, end: 5, tint: "n" }, { start: -3, end: 1, tint: "n" }])), ["{o}n{e}", "{t}wo"])
+  })
+
+  test("shades of two tints that overlap: the words under both have both, once each, in the order they were laid", () => {
+    const doc = docOf([text("one two three")])
+    assert.deepEqual(shown(layText(doc, [], [], [{ start: 0, end: 7, tint: "note" }, { start: 4, end: 13, tint: "memo" }])), ["{one |note}{two|note,memo}{ three|memo}"])
+    // two of one tint over the same words are one tint there
+    assert.deepEqual(shown(layText(doc, [], [], [{ start: 0, end: 3, tint: "memo" }, { start: 0, end: 7, tint: "memo" }])), ["{one|memo}{ two|memo} three"])
   })
 
   test("a point that is not of the text is not there", () => {

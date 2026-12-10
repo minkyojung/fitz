@@ -12,8 +12,8 @@ export interface Span<T> {
 /** A stretch of a block: inside one mark, with the values of what is laid there, or (null) inside none. */
 export interface Run<T> {
   values: T[] | null
-  /** Its text, cut where italic or a shade begins or ends: `shaded` where a shade lies over it. */
-  pieces: { text: string; italic: boolean; shaded?: true }[]
+  /** Its text, cut where italic or a shade begins or ends: `tints`, those of the shades over it, where any is. */
+  pieces: { text: string; italic: boolean; tints?: string[] }[]
 }
 
 /** Some of a text laid under as a shade: like italic, over the words, inside marks and never cutting them (a note's words
@@ -21,6 +21,8 @@ export interface Run<T> {
 export interface Shade {
   start: number
   end: number
+  /** What it shades: shades of different tints over the same words are each there (a note's words, and a memo's). */
+  tint: string
 }
 
 /** Spans as marks: those that overlap are one, with all their values. */
@@ -58,7 +60,11 @@ export function layText<T>(doc: Doc, spans: Span<T>[]): Run<T>[][]
 export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[], shades?: Shade[]): Laid<T, P>[][]
 export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[] = [], shades: Shade[] = []): Laid<T, P>[][] {
   const marks = marksOf(spans)
-  const shaded = (offset: number) => shades.some((s) => s.start <= offset && offset < s.end)
+  /** The tints over `offset`, each once, in the order their shades were laid; none, undefined. */
+  const tintsAt = (offset: number) => {
+    const tints = [...new Set(shades.filter((s) => s.start <= offset && offset < s.end).map((s) => s.tint))]
+    return tints.length ? tints : undefined
+  }
   // where a shade begins or ends: a piece ends there
   const edges = [...new Set(shades.flatMap((s) => [s.start, s.end]))]
   const pointsAt = new Map<number, P[]>()
@@ -87,7 +93,8 @@ export function layText<T, P>(doc: Doc, spans: Span<T>[], points: Point<P>[] = [
         const nextPoint = Math.min(...[...pointsAt.keys()].filter((offset) => offset > from))
         const nextEdge = Math.min(...edges.filter((offset) => offset > from))
         const to = Math.min(end, nextPoint, nextEdge, mark ? mark.end : (marks.find((m) => m.start > from)?.start ?? end))
-        const piece = { text: node.text.slice(from - at, to - at), italic, ...(shaded(from) && { shaded: true as const }) }
+        const tints = tintsAt(from)
+        const piece = { text: node.text.slice(from - at, to - at), italic, ...(tints && { tints }) }
         const run = runs.at(-1)
         if (run && "pieces" in run && mark === under) run.pieces.push(piece)
         else runs.push({ values: mark?.values ?? null, pieces: [piece] })

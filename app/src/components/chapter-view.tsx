@@ -1,16 +1,20 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
+import { BookOpen01Icon } from "@hugeicons/core-free-icons"
+import { HugeiconsIcon } from "@hugeicons/react"
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { PLACE_WORDS, type Place } from "@shared/live-protocol.ts"
-import { notesOf } from "@shared/note-marks.ts"
-import type { Chapter, GlossaryTerm, Note, Segment } from "@shared/protocol.ts"
+import { memosOf } from "@shared/memo-marks.ts"
+import { notesOf, type NoteInPlace } from "@shared/note-marks.ts"
+import type { Chapter, GlossaryTerm, Memo, Note, Segment } from "@shared/protocol.ts"
 
 import { LoadError } from "@/components/load-error"
+import { MemoAction } from "@/components/memo-form"
 import { NoteActions } from "@/components/note-actions"
 import { SegmentRow } from "@/components/segment-row"
-import { SelectionBar, type Chosen } from "@/components/selection-bar"
+import { SelectionBar, type BarControl, type Chosen } from "@/components/selection-bar"
 import { TermPopover } from "@/components/term-form"
 import { TermTip, type TermHandles } from "@/components/term-mark"
 import { Button } from "@/components/ui/button"
@@ -26,10 +30,10 @@ export type ChapterPlace = Omit<Place, "onScreen">
 /** A chapter's paragraphs: the source on the left, its translation on the right, which a click opens for editing. */
 /** What a chapter's view shows: its paragraphs and their notes, asked for together — one change, and both are as the
  *  book is. */
-export type ChapterData = { segments: Segment[]; notes: Note[] }
+export type ChapterData = { segments: Segment[]; notes: Note[]; memos: Memo[] }
 export const loadChapter = async (chapterId: number): Promise<ChapterData> => {
-  const [segments, notes] = await Promise.all([request("listSegments", { chapterId }), request("listNotes", { chapterId })])
-  return { segments, notes }
+  const [segments, notes, memos] = await Promise.all([request("listSegments", { chapterId }), request("listNotes", { chapterId }), request("listMemos", { chapterId })])
+  return { segments, notes, memos }
 }
 
 export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, onChanged, onPlace }: {
@@ -71,6 +75,9 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
   // where each note is in the translation as it is shown (a save on its way included), numbered across the chapter
   const notes = notesOf(segments.map((segment) => ({ id: segment.id, source: segment.sourceDoc, target: edits.sideOf(segment).shown })), loaded.status === "ready" ? loaded.data.notes : [])
 
+  // where each memo is, in the source and in the translation as it is shown
+  const memos = memosOf(segments.map((segment) => ({ id: segment.id, source: segment.sourceDoc, target: edits.sideOf(segment).shown })), loaded.status === "ready" ? loaded.data.memos : [])
+
   const rows = useRef<HTMLDivElement>(null)
   // one popover and one tooltip for all the terms
   const [terms] = useState<TermHandles>(() => ({ form: PopoverPrimitive.createHandle(), tip: TooltipPrimitive.createHandle() }))
@@ -108,22 +115,43 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
   return (
     <div ref={rows} className="flex flex-1 flex-col px-4 pb-8">
       {segments.map((segment) => (
-        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} notes={notes.get(segment.id)!} glossary={glossary} terms={terms} onSourceSeen={onChanged} onNotesChanged={onChanged} />
+        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} notes={notes.get(segment.id)!} memos={memos.get(segment.id)!} glossary={glossary} terms={terms} onSourceSeen={onChanged} onNotesChanged={onChanged} />
       ))}
       <SelectionBar
         root={rows}
         onChoose={chose}
-        offer={(chosen, bar) => {
-          if (chosen.side === "source") return <AddToGlossary words={chosen.words} glossary={glossary} done={bar.done} onChanged={onChanged} />
-          // in a translation: notes, at words within one block, counted in the version they were chosen in
-          if (!chosen.at || chosen.version === null) return null
-          const pending = (notes.get(chosen.segmentId)?.notes ?? []).filter((n) => n.note.kind === "author" && n.at === null)
-          return <NoteActions segmentId={chosen.segmentId} at={{ ...chosen.at, expectVersion: chosen.version }} words={chosen.words} pending={pending} bar={bar} onChanged={onChanged} />
-        }}
+        offer={(chosen, bar) => (
+          <Offered
+            // a choice of its own each: what was being written at other words is not carried to these
+            key={`${chosen.segmentId}:${chosen.side}:${chosen.at?.start}:${chosen.at?.end}`}
+            chosen={chosen}
+            bar={bar}
+            glossary={glossary}
+            pending={(notes.get(chosen.segmentId)?.notes ?? []).filter((n) => n.note.kind === "author" && n.at === null)}
+            onChanged={onChanged}
+          />
+        )}
       />
       <TermPopover handle={terms.form} terms={glossary} onChanged={onChanged} />
       <TermTip handle={terms.tip} />
     </div>
+  )
+}
+
+/** What words chosen offer, in the bar over them. In a source: the glossary, and a memo. In a translation: notes, and a
+ *  memo. A note or a memo is at words within one block, counted in the version they were chosen in: across blocks, or in
+ *  a row that does not say its version, neither is offered. While one is written in the bar, it has the bar to itself. */
+function Offered({ chosen, bar, glossary, pending, onChanged }: { chosen: Chosen; bar: BarControl; glossary: GlossaryTerm[]; pending: NoteInPlace[]; onChanged: () => void }) {
+  const [writing, setWriting] = useState<"note" | "memo" | null>(null)
+  const at = chosen.at && chosen.version !== null ? { ...chosen.at, expectVersion: chosen.version } : null
+  return (
+    <>
+      {writing !== "memo" && chosen.side === "source" && <AddToGlossary words={chosen.words} glossary={glossary} done={bar.done} onChanged={onChanged} />}
+      {writing !== "memo" && chosen.side === "target" && at && (
+        <NoteActions segmentId={chosen.segmentId} at={at} words={chosen.words} pending={pending} bar={bar} onChanged={onChanged} onWriting={(is) => setWriting(is ? "note" : null)} />
+      )}
+      {writing !== "note" && at && <MemoAction segmentId={chosen.segmentId} side={chosen.side} at={at} bar={bar} onChanged={onChanged} onWriting={(is) => setWriting(is ? "memo" : null)} />}
+    </>
   )
 }
 
@@ -138,7 +166,12 @@ function AddToGlossary({ words, glossary, done, onChanged }: { words: string; gl
   const term = asTerm(words)
   if (!term) return null
   if (glossary.some((t) => t.term.toLowerCase() === term.toLowerCase()))
-    return <Button variant="ghost" size="xs" className="rounded-full" disabled>In glossary</Button>
+    return (
+      <Button variant="ghost" size="xs" className="rounded-full" disabled>
+        <HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} data-icon="inline-start" />
+        In glossary
+      </Button>
+    )
   const add = async () => {
     try {
       await request("setGlossaryTerm", { term, translation: "", aliases: "", kind: "other", was: null })
@@ -148,5 +181,10 @@ function AddToGlossary({ words, glossary, done, onChanged }: { words: string; gl
       toast.error(`“${term}” was not added to the glossary`, { description: e instanceof Error ? e.message : String(e) })
     }
   }
-  return <Button variant="ghost" size="xs" className="rounded-full" onClick={() => void add()}>Add to glossary</Button>
+  return (
+    <Button variant="ghost" size="xs" className="rounded-full" onClick={() => void add()}>
+      <HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} data-icon="inline-start" />
+      Add to glossary
+    </Button>
+  )
 }

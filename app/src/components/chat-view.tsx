@@ -147,8 +147,10 @@ function Thread({ convId, draft, setDraft, know, changes, place, actions, head, 
   const turnsEnded = conversation?.items.filter((item) => item.type === "turn").length ?? 0
   const models = useModels(convId, `${choosing}:${turnsEnded}`)
   // ⌃⌘1… the models as offered, ⇧⌘/ the chosen model's next effort: from anywhere while the panel is open, the place
-  // to write included (model-keys.ts). The server fits an effort to the model, and says back what is chosen.
+  // to write included (model-keys.ts) — but where something took them as its own first (a memo being written, whose
+  // kinds and audience they choose there). The server fits an effort to the model, and says back what is chosen.
   const onModelKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented) return
     const key = modelKey(event)
     if (!key || !choice || signedOut) return
     const offered = models ?? []

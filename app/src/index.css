@@ -27,6 +27,7 @@
     --color-chart-1: var(--chart-1);
     --color-ring: var(--ring);
     --color-note: var(--note);
+    --color-memo: var(--memo);
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
@@ -71,6 +72,8 @@
     --destructive: oklch(0.577 0.245 27.325);
     /* a note in the book's text: its number, and the words it is on — a tint, apart from the terms' grey */
     --note: oklch(0.55 0.17 255);
+    /* a translation memo's words: a highlighter's, apart from the notes' tint and the terms' grey */
+    --memo: oklch(0.8 0.16 85);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
@@ -109,6 +112,7 @@
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
     --note: oklch(0.72 0.13 255);
+    --memo: oklch(0.78 0.14 85);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);

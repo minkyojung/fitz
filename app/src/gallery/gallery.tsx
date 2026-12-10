@@ -1,12 +1,13 @@
-import { Add01Icon, ArrowExpand01Icon, ArrowLeft01Icon, ArrowRight01Icon, Clock01Icon, Moon02Icon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
+import { Add01Icon, ArrowExpand01Icon, ArrowLeft01Icon, ArrowRight01Icon, BookOpen01Icon, Clock01Icon, CommentAdd01Icon, Moon02Icon, NoteAddIcon, PinIcon, SidebarLeftIcon, SidebarRightIcon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { useState, type ReactNode } from "react"
 import { cn } from "cn"
 
 import { makeAnchor } from "@shared/anchor.ts"
 import type { Item } from "@shared/fold.ts"
+import { memosOf } from "@shared/memo-marks.ts"
 import { notesOf, type NoteMark } from "@shared/note-marks.ts"
-import type { Doc, Note } from "@shared/protocol.ts"
+import type { Doc, Memo, Note } from "@shared/protocol.ts"
 import { DECLINED, UNANSWERED, WRITE_TOOLS, type Ask, type ContextUsage, type Effort, type ModelChoice, type PlanUsage } from "@shared/live-protocol.ts"
 
 import { AssistantText } from "@/components/agent/assistant-text"
@@ -32,7 +33,10 @@ import { UserMessage } from "@/components/agent/user-message"
 import { WriteApproval } from "@/components/agent/write-approval"
 import { WritesLost } from "@/components/agent/writes-lost"
 import { DocText } from "@/components/doc-text"
-import { NoteMarks, NoteWords } from "@/components/note-mark"
+import { MemoForm } from "@/components/memo-form"
+import { MemoList } from "@/components/memo-list"
+import { NoteMarks } from "@/components/note-mark"
+import { TintedWords } from "@/components/tinted-words"
 import { PanelButton } from "@/components/panel-button"
 import { useTheme } from "@/components/theme-provider"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb"
@@ -711,17 +715,17 @@ function NotesInSource() {
           [authorNote(1, 1, "a b", "a"), authorNote(2, 1, "a b", "b"), { ...authorNote(24, 139, KEITH_SOURCE, quoted), targetAnchor }],
         ).get(139)!
         const marks = (m: NoteMark[]) => <NoteMarks marks={m} />
-        const shade = (words: ReactNode) => <NoteWords>{words}</NoteWords>
+        const shade = (words: ReactNode, tints: string[]) => <TintedWords tints={tints}>{words}</TintedWords>
         return (
           <section key={title} className="flex flex-col gap-2">
             <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
             <article className="grid grid-cols-[minmax(0,var(--measure))_0.375rem_minmax(0,var(--measure))] justify-center gap-x-4 rounded-xl border bg-background p-4">
               <div data-side="source" lang="en" className="reading flex min-w-0 flex-col gap-2">
-                <DocText doc={asDoc(KEITH_SOURCE)} shades={laid.sourcePlaces} shade={shade} points={laid.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))} point={marks} />
+                <DocText doc={asDoc(KEITH_SOURCE)} shades={laid.sourcePlaces.map((place) => ({ ...place, tint: "note" }))} shade={shade} points={laid.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))} point={marks} />
               </div>
               <span className="mt-2 size-1.5 rounded-full bg-muted-foreground/40" />
               <div data-side="target" lang="ko" className="reading flex min-w-0 flex-col gap-2">
-                <DocText doc={asDoc(KEITH_TARGET)} shades={laid.targetPlaces} shade={shade} points={laid.points} point={marks} />
+                <DocText doc={asDoc(KEITH_TARGET)} shades={laid.targetPlaces.map((place) => ({ ...place, tint: "note" }))} shade={shade} points={laid.points} point={marks} />
               </div>
             </article>
           </section>
@@ -731,9 +735,74 @@ function NotesInSource() {
   )
 }
 
+/** A memo of the screenshot's paragraph, on `words` of `side` (none: on words gone). */
+const keithMemo = (id: number, side: Memo["side"], words: string | null, more: Partial<Memo>): Memo => {
+  const text = side === "source" ? KEITH_SOURCE : KEITH_TARGET
+  const at = words ? text.indexOf(words) : -1
+  return { id, segmentId: 139, side, anchor: words ? makeAnchor(text, at, at + words.length) : makeAnchor("없어진 말", 0, 3), body: "", kind: "meaning", external: true, done: false, author: "translator", createdAt: "2026-12-10 00:00:00", ...more }
+}
+
+/** Translation memos (docs/understanding.md §2.2) as the translation's rows will draw them: the words each is on shaded in
+ *  the memos' tint, a note's and a memo's together where they meet; the paragraph's memos under it, each in a state it
+ *  can be in; and the bar's Memo, closed and written in. */
+function Memos() {
+  const quoted = "This made him a hero in Costa Rica"
+  const placedAt = "코스타리카에서 영웅이 되었다"
+  const at = KEITH_TARGET.indexOf(placedAt)
+  const notes = notesOf(
+    [{ id: 1, target: null }, { id: 139, source: asDoc(KEITH_SOURCE), target: asDoc(KEITH_TARGET) }],
+    [authorNote(1, 1, "a b", "a"), authorNote(2, 1, "a b", "b"), { ...authorNote(24, 139, KEITH_SOURCE, quoted), targetAnchor: makeAnchor(KEITH_TARGET, at, at + placedAt.length) }],
+  ).get(139)!
+  const memos = memosOf([{ id: 139, source: asDoc(KEITH_SOURCE), target: asDoc(KEITH_TARGET) }], [
+    keithMemo(1, "source", "he sent for his youngest brother, John", { kind: "meaning", body: "‘youngest’가 막내인지, 남은 형제 중 가장 어린 것인지 원문만으로는 알 수 없음. 앞 장의 가계도로 확인 필요." }),
+    keithMemo(2, "source", "a hero in Costa Rica", { kind: "fact", body: "영웅이 된 시점을 다른 기록은 철도 완공(1890) 뒤로 본다. 책과 다름.", done: true }),
+    keithMemo(3, "target", "정글의 먹이로 내준", { kind: "wording", body: "‘fed … to the jungle’을 살려 직역에 가깝게 둠. 너무 거칠면 ‘정글에 바친’도 후보.", external: false }),
+    keithMemo(4, "target", null, { kind: null, body: "이 단락 다시 읽기", external: false }),
+  ]).get(139)!
+  const shade = (words: ReactNode, tints: string[]) => <TintedWords tints={tints}>{words}</TintedWords>
+  const marks = (m: NoteMark[]) => <NoteMarks marks={m} />
+  const bar = "flex w-fit items-center gap-1 rounded-full bg-popover p-1 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10"
+  return (
+    <div className="flex max-w-6xl flex-col gap-8">
+      <section className="flex flex-col gap-2">
+        <h3 className="text-xs font-medium text-muted-foreground">A paragraph with its memos: on the source and the translation, one where a note is too</h3>
+        <article className="grid grid-cols-[minmax(0,var(--measure))_0.375rem_minmax(0,var(--measure))] justify-center gap-x-4 rounded-xl border bg-background p-4">
+          <div data-side="source" lang="en" className="reading flex min-w-0 flex-col gap-2">
+            <DocText doc={asDoc(KEITH_SOURCE)} shades={[...notes.sourcePlaces.map((place) => ({ ...place, tint: "note" })), ...memos.source]} shade={shade} points={notes.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))} point={marks} />
+          </div>
+          <span className="mt-2 size-1.5 rounded-full bg-muted-foreground/40" />
+          <div className="flex min-w-0 flex-col gap-2">
+            <div data-side="target" lang="ko" className="reading flex min-w-0 flex-col gap-2">
+              <DocText doc={asDoc(KEITH_TARGET)} shades={[...notes.targetPlaces.map((place) => ({ ...place, tint: "note" })), ...memos.target]} shade={shade} points={notes.points} point={marks} />
+            </div>
+            <MemoList memos={memos.memos} onChanged={() => {}} />
+          </div>
+        </article>
+      </section>
+      <section className="flex flex-col gap-2">
+        <h3 className="text-xs font-medium text-muted-foreground">The bar over words chosen: in a translation, in a source, and its Memo written in</h3>
+        <div className="flex flex-wrap items-start gap-6 rounded-xl border bg-muted/40 p-6">
+          <div className={bar}>
+            <Button variant="ghost" size="xs" className="rounded-full"><HugeiconsIcon icon={NoteAddIcon} strokeWidth={2} data-icon="inline-start" />Translator&apos;s note</Button>
+            <Button variant="ghost" size="xs" className="rounded-full"><HugeiconsIcon icon={PinIcon} strokeWidth={2} data-icon="inline-start" />Place note 3</Button>
+            <Button variant="ghost" size="xs" className="rounded-full"><HugeiconsIcon icon={CommentAdd01Icon} strokeWidth={2} data-icon="inline-start" />Memo</Button>
+          </div>
+          <div className={bar}>
+            <Button variant="ghost" size="xs" className="rounded-full"><HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} data-icon="inline-start" />Add to glossary</Button>
+            <Button variant="ghost" size="xs" className="rounded-full"><HugeiconsIcon icon={CommentAdd01Icon} strokeWidth={2} data-icon="inline-start" />Memo</Button>
+          </div>
+          <div className={`${bar} has-[textarea]:rounded-3xl`}>
+            <MemoForm onAdd={() => {}} onCancel={() => {}} />
+          </div>
+        </div>
+      </section>
+    </div>
+  )
+}
+
 export function Gallery() {
   const { theme, setTheme } = useTheme()
-  const [tab, setTab] = useState<"pieces" | "recordings" | "chat" | "sidebar" | "notes">("pieces")
+  const [tab, setTab] = useState<"pieces" | "recordings" | "chat" | "sidebar" | "notes" | "memos">("pieces")
   const dark = theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
   return (
     <div className="flex min-h-svh flex-col gap-6 bg-muted/40 p-6">
@@ -744,11 +813,12 @@ export function Gallery() {
         <Button size="sm" variant={tab === "chat" ? "secondary" : "ghost"} onClick={() => setTab("chat")}>Chat page</Button>
         <Button size="sm" variant={tab === "sidebar" ? "secondary" : "ghost"} onClick={() => setTab("sidebar")}>Sidebar</Button>
         <Button size="sm" variant={tab === "notes" ? "secondary" : "ghost"} onClick={() => setTab("notes")}>Notes</Button>
+        <Button size="sm" variant={tab === "memos" ? "secondary" : "ghost"} onClick={() => setTab("memos")}>Memos</Button>
         <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label="Dark or light" onClick={() => setTheme(dark ? "light" : "dark")}>
           <HugeiconsIcon icon={dark ? Sun03Icon : Moon02Icon} strokeWidth={2} />
         </Button>
       </header>
-      {tab === "pieces" ? <Pieces /> : tab === "recordings" ? <Recordings /> : tab === "chat" ? <ChatPage /> : tab === "notes" ? <NotesInSource /> : <SidebarAlign />}
+      {tab === "pieces" ? <Pieces /> : tab === "recordings" ? <Recordings /> : tab === "chat" ? <ChatPage /> : tab === "notes" ? <NotesInSource /> : tab === "memos" ? <Memos /> : <SidebarAlign />}
     </div>
   )
 }
