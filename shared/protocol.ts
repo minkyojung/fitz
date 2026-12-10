@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 34
+export const PROTOCOL_VERSION = 35
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -144,10 +144,34 @@ export const Note = z.strictObject({
   quote: z.string().nullable(),
 })
 export type Note = z.infer<typeof Note>
-/** Some words of a paragraph's translation, as the page sees it: offsets into its text at that version. The server
- *  makes the anchor; another version now is refused (409). */
+/** Some words of a paragraph's translation (or, for a memo, of the side it names), as the page sees it: offsets into
+ *  its text at that version. The server makes the anchor; another version now is refused (409). */
 const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.int() })
 const NoteId = z.strictObject({ id: z.int() })
+
+/** What a translation memo is about, as the three things a translator does (docs/understanding.md §2.2): how the
+ *  source is read, whether what it says is so, how it is put in Korean. */
+export const MEMO_KINDS = ["meaning", "fact", "wording"] as const
+export const MemoKind = z.enum(MEMO_KINDS)
+export type MemoKind = z.infer<typeof MemoKind>
+/** A translation memo: what the translator notes of some words of the source or the translation. Not for the reader (a
+ *  note is): for the editor (`external`: it leaves the app, as a comment in the Word file) or for themselves. */
+export const Memo = z.strictObject({
+  id: z.int(),
+  segmentId: z.int(),
+  side: z.enum(["source", "target"]),
+  /** The words it is on, in its side's text; where they are now is looked for. null: on the paragraph alone. */
+  anchor: StoredAnchor.nullable(),
+  body: z.string(),
+  /** null: one from before this app, not yet said to be of a kind. */
+  kind: MemoKind.nullable(),
+  external: z.boolean(),
+  /** Decided, with the reason in its words: it stays, and leaves the app all the same if it is external. */
+  done: z.boolean(),
+  author: z.enum(["translator", "agent"]),
+  createdAt: z.string(),
+})
+export type Memo = z.infer<typeof Memo>
 
 /** How Claude Code is signed in: whether it is, and how — "claude.ai" (a subscription), "apiKey" (billed by use), "none". */
 /** How hard Claude thinks, as the SDK names the levels, lowest first. */
@@ -307,6 +331,15 @@ export const REQUESTS = {
   deleteNote: { params: z.strictObject({ id: z.int(), was: z.string() }), result: z.null() },
   /** Tie an author's note to its paragraph. Refused (409) when it is tied already. */
   linkNote: { params: z.strictObject({ id: z.int(), segmentId: z.int() }), result: NoteId },
+  /** A chapter's memos, in the order of the text. */
+  listMemos: { params: z.strictObject({ chapterId: z.int() }), result: z.array(Memo) },
+  /** A memo on some words of a paragraph's source or translation. */
+  addMemo: { params: z.strictObject({ segmentId: z.int(), side: z.enum(["source", "target"]), at: Place, body: z.string(), kind: MemoKind, external: z.boolean() }), result: NoteId },
+  /** Change a memo: its words (never blank), its kind, whether it is done, whether it leaves the app. What is not given
+   *  stays. `was` is what the page last saw of its words, when it changes them (409 if they are something else now). */
+  setMemo: { params: z.strictObject({ id: z.int(), body: z.string().optional(), kind: MemoKind.optional(), done: z.boolean().optional(), external: z.boolean().optional(), was: z.string().optional() }), result: NoteId },
+  /** Take a memo away. */
+  deleteMemo: { params: z.strictObject({ id: z.int(), was: z.string() }), result: z.null() },
   /** Whether Claude Code is signed in, as it says itself; null when it cannot be told (nothing is held back then). */
   claudeAuth: { params: none, result: ClaudeAuth.nullable() },
   /** Open Claude Code's own sign-in, in Terminal, for the translator to go through. The app sees no credential. */

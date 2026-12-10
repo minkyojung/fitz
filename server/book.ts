@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
-import { Book, Chapter, GlossaryTerm, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { Book, Chapter, GlossaryTerm, Memo, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { LATEST } from "./migrate.ts"
 
 /** A request that cannot be answered as asked: 400 for what was sent, 404 for what is not there. */
@@ -86,6 +86,15 @@ export function readSegments(db: DatabaseSync, by: "chapter" | "one", key: numbe
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
 export type PlacedNote = z.infer<typeof PlacedNote>
 
+/** A memo as the page is given it: its anchor is into its own side's text, whichever that is (the prototype's columns
+ *  are named for the source). */
+const toMemo = (r: Record<string, unknown>): Memo =>
+  checked(Memo, `memo ${String(r.id)}`, () => ({
+    id: r.id, segmentId: r.segment_id, side: r.side,
+    anchor: r.src_exact === null ? null : { exact: r.src_exact, prefix: r.src_prefix ?? "", suffix: r.src_suffix ?? "", start: r.src_start, end: r.src_end },
+    body: r.body, kind: r.kind, external: r.external === 1, done: r.resolved === 1, author: r.author, createdAt: r.created_at,
+  }))
+
 const toNote = (r: Record<string, unknown>): Note =>
   checked(Note, `note ${String(r.id)}`, () => {
     const anchor = (side: "src" | "tgt") =>
@@ -142,6 +151,8 @@ export function openBook(path: string) {
     const chapterNotes = notes("c.id = ?")
     const oneNote = notes("n.id = ?")
     const unlinkedNotes = notes("n.kind = 'author' AND n.anchored = 0")
+    // in the order of the book; in a paragraph, the source's before the translation's, each by where it is
+    const chapterMemos = db.prepare("SELECT m.* FROM comment m JOIN segment s ON s.id = m.segment_id WHERE s.chapter_id = ? AND m.parent_id IS NULL ORDER BY s.idx, m.side, m.src_start IS NULL, m.src_start, m.id")
     const noteRows = db.prepare("SELECT id, kind, tgt_exact AS quote FROM note WHERE segment_id = ? AND tgt_exact <> '' ORDER BY id")
     const glossary = () => glossaryRows.all(bookId).map((r) => checked(GlossaryTerm, `glossary entry ${String(r.term)}`, () => ({ ...r, aliases: r.aliases ?? "" })))
     // instr: the exact text, case and all. The column is chosen here, never from what was asked.
@@ -224,6 +235,12 @@ export function openBook(path: string) {
       listNotes(chapterId: number): Note[] {
         if (!chapterExists.get(chapterId, bookId)) throw new RequestError(404, `chapter ${chapterId} not found`)
         return chapterNotes.all(bookId, chapterId).map(toNote)
+      },
+
+      /** A chapter's memos, in the order of the text. */
+      listMemos(chapterId: number): Memo[] {
+        if (!chapterExists.get(chapterId, bookId)) throw new RequestError(404, `chapter ${chapterId} not found`)
+        return chapterMemos.all(chapterId).map(toMemo)
       },
 
       /** The author's notes the import could not tie to a paragraph. */

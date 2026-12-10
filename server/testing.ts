@@ -33,6 +33,8 @@ export async function bookCopy(dir: string, as: "prototype" | "migrated"): Promi
   const floor = db.prepare("SELECT value FROM meta WHERE key = 'undo_floor'").get()?.value
   if (floor !== undefined) db.prepare("DELETE FROM ops WHERE id > ?").run(Number(floor))
   db.exec("DROP TABLE IF EXISTS draft; DROP TABLE IF EXISTS draft_new; DROP TABLE IF EXISTS source_before; DELETE FROM meta WHERE key = 'undo_floor'; PRAGMA journal_mode = DELETE; PRAGMA user_version = 0")
+  // the memos' columns (version 5), where the copy was taken from a book this app had opened
+  for (const column of ["kind", "external"]) if (db.prepare("PRAGMA table_info(comment)").all().some((c) => c.name === column)) db.exec(`ALTER TABLE comment DROP COLUMN ${column}`)
   db.close()
   if (as === "migrated") await migrate(path, { backupDir })
   return { path, backupDir }

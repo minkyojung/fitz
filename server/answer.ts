@@ -106,6 +106,14 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
     }
     case "deleteNote":
       return writer.execute("deleteNote", sent(name))
+    case "listMemos":
+      return book.listMemos(sent(name).chapterId)
+    case "addMemo":
+      return writer.execute("addMemo", sent(name))
+    case "setMemo":
+      return writer.execute("setMemo", sent(name))
+    case "deleteMemo":
+      return writer.execute("deleteMemo", sent(name))
     case "linkNote": {
       const { id, segmentId } = sent(name)
       return writer.execute("setNoteAnchor", { noteId: id, segmentId, anchored: true })

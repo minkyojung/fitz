@@ -15,6 +15,7 @@ import { docText } from "../shared/doc.ts"
 import { type Command, type Done, type Row, segmentOut, sent, textDoc } from "./command-kit.ts"
 import { GLOSSARY } from "./glossary.ts"
 import { LATEST } from "./migrate.ts"
+import { MEMOS } from "./memos.ts"
 import { NOTES } from "./notes.ts"
 import { STRUCTURE } from "./structure.ts"
 
@@ -92,6 +93,7 @@ const COMMANDS: Record<string, Command> = {
   ...STRUCTURE,
   ...GLOSSARY,
   ...NOTES,
+  ...MEMOS,
 }
 
 /** A field of a logged change's command. */
@@ -120,6 +122,11 @@ function touches(row: Row): string[] {
       return [`note:${paramOf(row, "id")}`]
     case "setNoteAnchor":
       return [`note:${paramOf(row, "noteId")}`]
+    case "addMemo":
+    case "setMemo":
+    case "deleteMemo":
+      // a memo is changed on its own, as a note is
+      return [`memo:${paramOf(row, "id")}`]
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)
