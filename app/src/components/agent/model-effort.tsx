@@ -18,7 +18,7 @@ const SHORT: Record<Effort, string> = { low: "Low", medium: "Med", high: "High",
 /** What is chosen is marked one way throughout: a quiet ground, as a pressed toggle has it. Each its own rounded box,
  *  a hair apart (a toggle group with no spacing joins its items, rounding only the ends), its corners the popover's less
  *  the popover's padding (p-1), so that the two curves run side by side. */
-const choice = "h-8 rounded-[calc(var(--radius-3xl)-var(--spacing))] font-normal"
+export const choice = "h-8 rounded-[calc(var(--radius-3xl)-var(--spacing))] font-normal"
 
 /** The model and the effort, in one button: the model in the type's own colour, the effort quieter beside it. It opens
  *  on the models, a list, and under them the effort as what it is — steps from low to high, one row (shadcn's toggle

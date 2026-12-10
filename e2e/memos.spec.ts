@@ -63,11 +63,14 @@ test("words chosen in a source or a translation take a memo, written in the bar:
   await expect(box).toBeFocused()
   await expect(bar.getByRole("button", { name: "Add to glossary" })).toHaveCount(0)
   await page.keyboard.insertText("무슨 뜻일까")
+  // what it is about and whom it is for, in one button, as the model and its effort are
+  const choice = bar.getByRole("button", { name: /^Kind and audience/ })
+  await expect(choice).toHaveAccessibleName("Kind and audience: Meaning, External")
   // ⌃⌘2: its second kind; ⇧⌘/: kept in the app — and the model and its effort as they were
   await page.keyboard.press("Control+Meta+Digit2")
-  await expect(bar.getByRole("group", { name: "Kind" }).locator("[aria-pressed=true]")).toHaveText("Fact")
+  await expect(choice).toHaveAccessibleName("Kind and audience: Fact, External")
   await page.keyboard.press("Shift+Meta+Slash")
-  await expect(bar.getByRole("button", { name: "Internal" })).toHaveAttribute("aria-pressed", "true")
+  await expect(choice).toHaveAccessibleName("Kind and audience: Fact, Internal")
   await expect(model).toHaveAccessibleName("Model and effort: Opus 5.5, Medium")
   await page.keyboard.press("ControlOrMeta+Enter")
   await expect(bar).toHaveCount(0)
@@ -82,14 +85,26 @@ test("words chosen in a source or a translation take a memo, written in the bar:
   await page.keyboard.press("Shift+Meta+Slash")
   await expect(model).toHaveAccessibleName("Model and effort: Opus 5.5, High")
 
-  // in the translation: with the notes' offer; external and of the first kind as it begins
+  // in the translation: with the notes' offer
   const korean = await choose(page, row.locator("[data-side=target]"), "hangul")
   await expect(bar.getByRole("button", { name: "Translator's note" })).toBeVisible()
   await bar.getByRole("button", { name: "Memo" }).click()
   await page.keyboard.insertText("직역에 가깝게 둠")
+  // chosen in the button's list: a kind keeps it open, for the audience, which closes it — the bar and what is written
+  // there all the while
+  const choice2 = bar.getByRole("button", { name: /^Kind and audience/ })
+  await choice2.click()
+  const list = page.locator("[data-slot=popover-content]")
+  await expect(list.getByRole("group", { name: "Kind" }).getByRole("button")).toHaveText(["Meaning⌃⌘1", "Fact⌃⌘2", "Wording⌃⌘3"])
+  await list.getByRole("button", { name: "Wording" }).click()
+  await expect(list).toBeVisible()
+  await list.getByRole("button", { name: "Internal" }).click()
+  await expect(list).toHaveCount(0)
+  await expect(choice2).toHaveAccessibleName("Kind and audience: Wording, Internal")
+  await expect(bar.getByRole("textbox", { name: "New memo" })).toHaveValue("직역에 가깝게 둠")
   await bar.getByRole("button", { name: "Add memo" }).click()
   await expect(bar).toHaveCount(0)
-  expect(memosOf(sql, segmentId).at(-1)).toEqual({ id: expect.any(Number), side: "target", exact: korean, body: "직역에 가깝게 둠", kind: "meaning", external: 1, done: 0 })
+  expect(memosOf(sql, segmentId).at(-1)).toEqual({ id: expect.any(Number), side: "target", exact: korean, body: "직역에 가깝게 둠", kind: "wording", external: 0, done: 0 })
   await expect(row.locator("[data-side=target] [data-memo-words]")).toHaveText(korean)
   await expect(listed).toHaveCount(2)
   // the text is the text: nothing added to either side

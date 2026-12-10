@@ -117,7 +117,7 @@ Claude에게는 글만 간다(`docs/assistant.md` §12). 이 층의 어떤 것�
 2. **번역 메모**: 명령, 규약, 선택 막대, 단락 아래 목록. 지금 번역하면서 바로 쌓을 수 있다. 기존 주석과 같은 길이라 작다. 서버 쪽(표, 명령, 읽기, 규약 35)과 화면(2026-12-10)은 됨:
    - 구절의 표시: 메모가 붙은 말에 메모의 색(`--memo`) 바탕. 주석의 바탕과 겹치면 둘 다 그린다(`text-layers.ts`의 shade에 tint, `shared/memo-marks.ts`의 `memosOf`).
    - 단락 아래 목록(`memo-list.tsx`): Done(Checkbox), 종류(Select), 쪽과 말, External/Internal(Select), 지우기, 글(벗어나거나 ⌘Enter로 저장).
-   - 선택 막대의 Memo(`memo-form.tsx`): 원문과 번역문 둘 다. 글, 종류(Meaning으로 시작), 지구본/자물쇠(External로 시작), 화살표나 ⌘Enter로 추가. 쓰는 동안 ⌃⌘1–3은 종류, ⇧⌘/는 External↔Internal이다(`lib/memo-keys.ts`, Claude의 모델 키와 같은 키: 폼이 먼저 받아 처리했다고 표시하고, 대화 패널은 처리된 키를 건너뛴다).
+   - 선택 막대의 Memo(`memo-form.tsx`): 원문과 번역문 둘 다. 글, 그 아래 단추 하나에 종류와 읽는 이(Meaning·External로 시작; 대화의 모델·노력 단추와 같은 모양: 누르면 종류 목록과 그 아래 External/Internal 한 줄), 화살표나 ⌘Enter로 추가. 쓰는 동안 ⌃⌘1–3은 종류, ⇧⌘/는 External↔Internal이다(`lib/memo-keys.ts`, Claude의 모델 키와 같은 키: 폼이 먼저 받아 처리했다고 표시하고, 대화 패널은 처리된 키를 건너뛴다).
    - 남은 것: 막대에서 쓰다 만 메모를 새로 고친 뒤에도 지키기(역주의 `newNoteDrafts`처럼). 지금은 막대가 닫히면 쓰던 글이 사라진다.
 3. **위키를 DB에**: 표와 명령, 받은 편지함. 6장 시험 자료가 첫 데이터다. 설명글 칸을 함께.
 4. **질문**: 표와 상태, 장의 목록, 단락 옆에서 한곳에 보기.
