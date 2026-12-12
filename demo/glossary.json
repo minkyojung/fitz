@@ -1,0 +1,12 @@
+[
+  { "term": "Oil Regions", "translation": "석유 지대", "kind": "place" },
+  { "term": "Oil Creek", "translation": "오일크리크", "kind": "place" },
+  { "term": "Titusville", "translation": "타이터스빌", "kind": "place" },
+  { "term": "Drake", "translation": "드레이크", "kind": "person" },
+  { "term": "Kier", "translation": "키어", "kind": "person" },
+  { "term": "Bissell", "translation": "비셀", "kind": "person" },
+  { "term": "Silliman", "translation": "실리먼", "kind": "person" },
+  { "term": "rock-oil", "translation": "바위기름", "kind": "other" },
+  { "term": "Rockefeller", "translation": "록펠러", "kind": "person" },
+  { "term": "Standard Oil", "translation": "스탠더드 오일", "kind": "org" }
+]
