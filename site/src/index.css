@@ -1,0 +1,16 @@
+/* The app's stylesheet, as it is: its colours (with the notes' blue and the memos' yellow), radii, fonts and .reading for
+   the book's words. Imported, not copied, so the site cannot drift from the app. */
+@import "../../app/src/index.css";
+
+/* The app's components the site draws with: their classes are found where they are. The site's own files are found
+   from its root (vite.config.ts) without saying. */
+@source "../../app/src/components/ui";
+
+@layer base {
+  /* an anchor in the header scrolls to its section, unless motion is reduced */
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+}
