@@ -18,6 +18,7 @@ export function PromptInput({
   leading,
   usage,
   inputRef,
+  placeholder = "Message Claude",
 }: {
   value: string
   onChange: (value: string) => void
@@ -28,6 +29,8 @@ export function PromptInput({
   leading?: ReactNode
   usage?: ReactNode
   inputRef?: Ref<HTMLTextAreaElement>
+  /** What the empty place to write says, and its name (the product's video calls the assistant by its role). */
+  placeholder?: string
 }) {
   return (
     // no ring as it is written in: the place to write is plainly where the keys go
@@ -35,8 +38,8 @@ export function PromptInput({
       <InputGroupTextarea
         ref={inputRef}
         disabled={disabled}
-        aria-label="Message Claude"
-        placeholder="Message Claude"
+        aria-label={placeholder}
+        placeholder={placeholder}
         rows={2}
         // its words start where the row's first button's do: the row's inset (px-2), that button's border (1px) and its
         // own padding (px-2) — 17px, measured in the gallery

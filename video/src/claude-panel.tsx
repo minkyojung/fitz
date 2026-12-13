@@ -31,7 +31,7 @@ export function ClaudePanel({ title, status, items, asks = [], working = false }
   working?: boolean
 }) {
   return (
-    <section data-claude aria-label="Claude" className="flex h-full flex-col text-sm">
+    <section data-claude aria-label="Agent" className="flex h-full flex-col text-sm">
       <ConversationHeader title={title} status={status}>
         <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Conversations">
           <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} />
@@ -53,6 +53,7 @@ export function ClaudePanel({ title, status, items, asks = [], working = false }
           onSubmit={none}
           onStop={none}
           working={working}
+          placeholder="Message the agent"
           leading={<ModelEffort models={MODELS} model="claude-opus-5-5" effort="medium" onModel={none} onEffort={none} />}
           // the usage card's button, its gauge at how full the context is (usage-card.tsx)
           usage={

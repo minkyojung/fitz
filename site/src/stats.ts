@@ -16,7 +16,7 @@ export const stats: Stats = {
   placeholder: false,
   counts: [
     { label: "Changes by the translator", value: 579 },
-    { label: "Changes by Claude", value: 300 },
+    { label: "Changes by the agent", value: 300 },
     { label: "Versions saved", value: 508 },
     { label: "Memos", value: 32 },
   ],

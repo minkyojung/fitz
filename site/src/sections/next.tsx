@@ -4,7 +4,7 @@ import { Section } from "@site/components/section"
 /** What comes next (docs/demo.md §4, section 6). */
 const NEXT = [
   "Word export with notes and editor comments",
-  "A wiki of the book that Claude researches and the translator approves",
+  "A wiki of the book that the agent researches and the translator approves",
   "A model that runs on the desk",
 ]
 

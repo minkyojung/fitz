@@ -140,7 +140,10 @@ test("a memo is changed where it is listed — its kind, whether it is done, who
   await expect.poll(() => one()?.external).toBe(0)
   const box = memo.getByRole("textbox", { name: "Memo" })
   await box.fill("고친 말")
+  // saved, and the page told so: what it knows the memo to say is this now
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/setMemo"))
   await page.keyboard.press("ControlOrMeta+Enter")
+  await saved
   await expect.poll(() => one()?.body).toBe("고친 말")
   // emptied, it is as it was, and says why
   await box.fill(" ")

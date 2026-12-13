@@ -22,8 +22,8 @@ const STEPS: Step[] = [
     id: "ask",
     name: "Ask",
     title: "An AI that asks before it writes.",
-    body: "Ask Claude in the panel beside the book. A change it wants to make comes as a card — before and after — to allow or decline; undo takes it back.",
-    clip: "Clip: Claude asked in the panel, its change shown as a card, allowed, then undone.",
+    body: "Ask the agent in the panel beside the book. A change it wants to make comes as a card — before and after — to allow or decline; undo takes it back.",
+    clip: "Clip: the agent asked in the panel, its change shown as a card, allowed, then undone.",
   },
   {
     id: "annotate",

@@ -21,7 +21,7 @@ const KINDS: { name: string; body: string; status: Status }[] = [
   { name: "Preference pairs", body: "Two versions of the same passage, and the one the translator chose.", status: "designed" },
   // an allowed write is kept in ops with its tool call; a declined one is not kept in the book — only the conversation
   // Claude Code itself keeps has it
-  { name: "Accept/decline signals", body: "Each change Claude asked to make, and whether it was allowed.", status: "designed" },
+  { name: "Accept/decline signals", body: "Each change the agent asked to make, and whether it was allowed.", status: "designed" },
   // memos: their kind, Todo or Done, and their words (docs/understanding.md §2.2)
   { name: "Decisions with reasons", body: "What was ambiguous or disputed, what was decided, and why.", status: "recorded" },
 ]
@@ -101,8 +101,8 @@ export function Data() {
             <h3 className="text-xl font-semibold tracking-tight">One paragraph, three layers</h3>
           </RevealItem>
           <ol className="mt-8">
-            <Layer name="AI draft" by="by Claude">
-              The paragraph as Claude first drafted it.
+            <Layer name="AI draft" by="by the agent">
+              The paragraph as the agent first drafted it.
             </Layer>
             <Layer name="The correction" by="by the translator">
               The paragraph as the translator <Shaded as="memo">corrected it</Shaded>.

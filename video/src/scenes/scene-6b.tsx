@@ -22,7 +22,7 @@ export function Scene6b() {
         <ScannedPage page={10} lines={21} className="absolute top-[150px] left-[150px] w-[300px] origin-top-left scale-200" />
         {/* the line of the Mac */}
         <div className="absolute top-[56px] bottom-[56px] left-[880px] border-l-2 border-dashed border-foreground/20" />
-        <div className="absolute top-[72px] left-[960px] text-[26px] font-semibold tracking-[-0.02em]">Went to Claude, as text</div>
+        <div className="absolute top-[72px] left-[960px] text-[26px] font-semibold tracking-[-0.02em]">Went to the agent, as text</div>
         <div className="absolute top-[150px] right-[96px] left-[960px] flex flex-col">
           {SENT.map((sent) => (
             <div key={sent.kind} className="relative flex flex-col gap-3 border-b py-8 first:pt-0">

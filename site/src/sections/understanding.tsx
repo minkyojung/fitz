@@ -55,7 +55,7 @@ const LAYERS: Layer[] = [
         ],
       },
     ],
-    aside: "Claude proposes here, never writes directly.",
+    aside: "The agent proposes here, never writes directly.",
   },
   {
     name: "What you see and export",

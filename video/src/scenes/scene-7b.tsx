@@ -15,7 +15,7 @@ export function Scene7b() {
     <Stage>
       <AbsoluteFill>
         <div className="absolute top-[64px] right-[72px] left-[72px] flex items-start gap-5">
-          <Layer what="Draft" who="Claude" className="w-[540px] [&_p]:text-[22px]/[1.7]">
+          <Layer what="Draft" who="Agent" className="w-[540px] [&_p]:text-[22px]/[1.7]">
             <Drafted />
           </Layer>
           <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={2} className="mt-24 size-8 shrink-0 text-foreground/40" />

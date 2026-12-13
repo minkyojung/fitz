@@ -36,7 +36,7 @@ export function Scene6a() {
           ))}
         </div>
         <div className="absolute top-[288px] left-[1500px] flex h-[220px] w-[220px] items-center justify-center rounded-full border-2 border-foreground/15">
-          <span className="text-[34px] font-semibold tracking-[-0.02em]">Claude</span>
+          <span className="text-[34px] font-semibold tracking-[-0.02em]">Agent</span>
         </div>
         {/* the record of each, written before it went */}
         <div className="absolute right-[96px] bottom-[72px] left-[96px] flex flex-col gap-3 rounded-[24px] bg-muted px-10 py-7">

@@ -10,7 +10,7 @@ import { TINT, type Tint } from "@site/components/tint"
 /** What fitz does for a whole book (docs/demo.md §4, section 3), each with the icon the app gives it where it has one:
  *  the book, the chat, the glossary, placing a note, adding a memo. Notes and memos keep their colours. */
 const FEATURES: { title: string; body: string; icon: IconSvgElement; tint?: Tint }[] = [
-  { title: "Knows the whole book", body: "Claude reads the chapters, the glossary and the notes — as text.", icon: Book02Icon },
+  { title: "Knows the whole book", body: "The agent reads the chapters, the glossary and the notes — as text.", icon: Book02Icon },
   { title: "Asks before it writes", body: "Every change is a card: before, after, allow or decline; undo takes it back.", icon: BubbleChatIcon },
   { title: "One name, one spelling", body: "A glossary that marks every term and tells you where the translation missed it.", icon: TextFontIcon },
   { title: "Notes that stay attached", body: "The author's notes anchored to the words, in the source and in the translation.", icon: PinIcon, tint: "note" },

@@ -83,7 +83,7 @@ export function Reasoned({ zoom = 1.6, size = 26 }: { zoom?: number; size?: numb
  *  whom, and the reason kept, if any. */
 export const RECORDS: { at: string; was: string; now: string; by: string; why: string }[] = [
   { at: "¶6", was: HAD, now: PUT, by: "translator", why: "memo · wording · decided" },
-  { at: "¶11", was: "몹시 어려웠고 오래 늦어졌다", now: "번번이 난관에 부딪혔고 좀처럼…", by: "Claude, allowed", why: "—" },
+  { at: "¶11", was: "몹시 어려웠고 오래 늦어졌다", now: "번번이 난관에 부딪혔고 좀처럼…", by: "Agent, allowed", why: "—" },
   { at: "¶7", was: "—", now: "등불 기름의 원료로 치면", by: "translator", why: "memo · meaning · for the editor" },
   { at: "¶10", was: "—", now: "나이 마흔의 그는", by: "translator", why: "memo · fact · to check" },
   { at: "¶12", was: "—", now: "스프링 폴로²", by: "translator", why: "note 2 placed" },
@@ -92,7 +92,7 @@ export const RECORDS: { at: string; was: string; now: string; by: string; why: s
 /** The book being translated, counted 2026-12-12 (scripts/edit-stats.ts: its numbers, never its words). */
 export const COUNTS = [
   { n: 579, what: "changes by the translator" },
-  { n: 300, what: "by Claude" },
+  { n: 300, what: "by the agent" },
   { n: 508, what: "versions saved" },
   { n: 32, what: "memos" },
 ]

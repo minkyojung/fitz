@@ -13,7 +13,7 @@ export function Scene7a() {
     <Stage>
       <AbsoluteFill>
         <div className="absolute top-[110px] left-[90px] w-[900px] [transform:perspective(2600px)_rotateY(18deg)_rotateX(8deg)] [transform-origin:0_50%]">
-          <Layer what="Draft" who="Claude" className="w-[860px]">
+          <Layer what="Draft" who="Agent" className="w-[860px]">
             <Drafted />
           </Layer>
           <Layer what="Correction" who="the translator" className="relative mt-6 ml-10 w-[860px]">
