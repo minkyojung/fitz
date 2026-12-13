@@ -102,7 +102,7 @@ export function Page() {
         <h1 className="text-xl font-medium tracking-tight text-strong">fitz</h1>
         <span className="text-sm text-faint">A Mac app, in the making</span>
       </header>
-      <p className="mt-10 text-[1.75rem]/[1.25] font-medium tracking-tight text-balance text-strong">A translator’s desk for a whole book, with an agent that asks before it writes.</p>
+      <p className="mt-10 text-[1.75rem]/[1.25] font-medium tracking-tight text-balance text-strong">The translation desk that trains its own model.</p>
 
       <Section title="About fitz">
         <Dots>
