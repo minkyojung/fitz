@@ -22,7 +22,7 @@
 | 자리 | 내용 |
 |---|---|
 | 머리 | fitz · "A translator's desk for a whole book, with an agent that asks before it writes." |
-| What it is | 짧은 점 다섯(2026-12-13: 긴 문장을 줄였다): side by side · asks before it writes · stay with the text · never leaves your Mac · built by a translator, mid-book |
+| About fitz | 짧은 점 다섯(2026-12-13: 긴 문장을 줄였다): side by side · asks before it writes · stay with the text · never leaves your Mac · built by a translator, mid-book |
 | How it works | 펼치는 줄 넷. 줄에 이름과 한 문장, 펼치면 영상만: **Translate** · **Ask** · **Annotate** · **Decide** |
 | From edits to a model | ML 엔지니어에게 보이는 자리. 한 줄("Your edits become training data for a local model.")과 진짜 표(Step · What it does · Status): Record — Now · Split(장 단위 train/validation/test) · Train(앱 안에서 로컬 모델 미세조정) · Evaluate(떼어 둔 장에서 점수) — Next |
 | Also next | Word 내보내기 · 책의 위키 |

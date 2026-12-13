@@ -9,8 +9,8 @@ const B = ({ children }: { children: ReactNode }) => <span className="text-stron
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mt-16">
-      <h2 className="mb-5 font-medium text-strong">{title}</h2>
+    <section className="mt-14">
+      <h2 className="mb-4 font-medium text-strong">{title}</h2>
       {children}
     </section>
   )
@@ -18,7 +18,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 /** A list as the page has them: a small dot before each line (`accent`: the one that is the point). */
 function Dots({ children }: { children: ReactNode }) {
-  return <ul className="flex flex-col gap-2.5">{children}</ul>
+  return <ul className="flex flex-col gap-1.5">{children}</ul>
 }
 function Dot({ accent = false, children }: { accent?: boolean; children: ReactNode }) {
   return (
@@ -51,14 +51,14 @@ function Clip({ name, what }: { name: string; what: string }) {
 function Step({ name, line, open = false, clip }: { name: string; line: string; open?: boolean; clip: string }) {
   return (
     <Collapsible defaultOpen={open} className="group/step">
-      <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3.5 py-1.5 text-left outline-none focus-visible:underline">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3.5 py-1 text-left outline-none focus-visible:underline">
         <span aria-hidden className="size-1 shrink-0 -translate-y-[0.2em] rounded-full bg-faint" />
         <span className="min-w-0 flex-1">
           <B>{name}</B>. {line}
         </span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-4 shrink-0 translate-y-0.5 text-faint group-data-open/step:rotate-180" />
       </CollapsibleTrigger>
-      <CollapsibleContent className="pt-2 pb-6 pl-[1.125rem]">
+      <CollapsibleContent className="pt-1.5 pb-4 pl-[1.125rem]">
         <Clip name={clip} what={`${name}. ${line}`} />
       </CollapsibleContent>
     </Collapsible>
@@ -85,9 +85,9 @@ function Loop() {
       <tbody>
         {LOOP.map(({ step, what, now }) => (
           <tr key={step} className="border-b border-line">
-            <th scope="row" className="py-2.5 font-normal text-strong">{step}</th>
-            <td className="py-2.5">{what}</td>
-            <td className={`py-2.5 text-right text-sm ${now ? "text-accent" : "text-faint"}`}>{now ? "Now" : "Next"}</td>
+            <th scope="row" className="py-2 font-normal text-strong">{step}</th>
+            <td className="py-2">{what}</td>
+            <td className={`py-2 text-right text-sm ${now ? "text-accent" : "text-faint"}`}>{now ? "Now" : "Next"}</td>
           </tr>
         ))}
       </tbody>
@@ -97,14 +97,14 @@ function Loop() {
 
 export function Page() {
   return (
-    <main className="mx-auto max-w-[40rem] px-6 pt-20 pb-28 text-[1.0625rem]/[1.6]">
+    <main className="mx-auto max-w-[40rem] px-6 pt-20 pb-24 text-[1.0625rem]/[1.5]">
       <header className="flex items-baseline justify-between">
         <h1 className="text-xl font-medium tracking-tight text-strong">fitz</h1>
         <span className="text-sm text-faint">A Mac app, in the making</span>
       </header>
       <p className="mt-10 text-[1.75rem]/[1.25] font-medium tracking-tight text-balance text-strong">A translator’s desk for a whole book, with an agent that asks before it writes.</p>
 
-      <Section title="What it is">
+      <Section title="About fitz">
         <Dots>
           <Dot>Source and translation, <B>side by side</B>.</Dot>
           <Dot>An agent that <B>asks before it writes</B>.</Dot>
@@ -124,7 +124,7 @@ export function Page() {
       </Section>
 
       <Section title="From edits to a model">
-        <p className="mb-5">Your edits become training data for a local model.</p>
+        <p className="mb-4">Your edits become training data for a local model.</p>
         <Loop />
       </Section>
 
