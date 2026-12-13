@@ -1,7 +1,6 @@
 packages:
   - app
   - site
-  - video
 
 allowBuilds:
   electron: true

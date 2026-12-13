@@ -1,16 +1,25 @@
-/* The app's stylesheet, as it is: its colours (with the notes' blue and the memos' yellow), radii, fonts and .reading for
-   the book's words. Imported, not copied, so the site cannot drift from the app. */
-@import "../../app/src/index.css";
+/* The site's own sheet: one narrow column of words on a light ground, set in Figtree (docs/demo.md). Not the app's
+   stylesheet: the page shows the app in clips, and draws none of its components. */
+@import "tailwindcss";
+@import "@fontsource-variable/figtree";
 
-/* The app's components the site draws with: their classes are found where they are. The site's own files are found
-   from its root (vite.config.ts) without saying. */
-@source "../../app/src/components/ui";
+@theme {
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+  /* the ground; what is read (quiet); what is named (strong); the faintest, for dates and marks; a line */
+  --color-ground: oklch(0.99 0 0);
+  --color-quiet: oklch(0.52 0 0);
+  --color-strong: oklch(0.2 0 0);
+  --color-faint: oklch(0.7 0 0);
+  --color-line: oklch(0.92 0 0);
+  /* the one accent: the blue the app gives its notes */
+  --color-accent: oklch(0.55 0.17 255);
+}
 
 @layer base {
-  /* an anchor in the header scrolls to its section, unless motion is reduced */
-  @media (prefers-reduced-motion: no-preference) {
-    html {
-      scroll-behavior: smooth;
-    }
+  html {
+    @apply bg-ground font-sans text-quiet antialiased;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--color-accent) 18%, transparent);
   }
 }
