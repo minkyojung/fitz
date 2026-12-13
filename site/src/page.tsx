@@ -30,20 +30,26 @@ function Dot({ accent = false, children }: { accent?: boolean; children: ReactNo
   )
 }
 
-/** A clip of the app doing what the line says: silent, looping, playing only while it is open. Until there is one, its
- *  place, saying what will be there. */
-function Clip({ src, what }: { src?: string; what: string }) {
-  if (!src)
-    return (
-      <div className="flex aspect-[16/10] items-center justify-center rounded-lg border border-line bg-white px-6 text-center text-sm text-faint">
-        Clip to come: {what}
-      </div>
-    )
-  return <video className="aspect-[16/10] w-full rounded-lg border border-line bg-white" src={src} muted loop autoPlay playsInline aria-label={what} />
+/** A clip of the real app doing what the line says (scripts/site-clips.ts films them, on the demo book): silent,
+ *  looping, loaded and played only once its line is open — its first frame stands until then. */
+function Clip({ name, what }: { name: string; what: string }) {
+  return (
+    <video
+      className="aspect-[16/10] w-full rounded-lg border border-line bg-white"
+      src={`/clips/${name}.mp4`}
+      poster={`/clips/${name}.jpg`}
+      preload="none"
+      muted
+      loop
+      autoPlay
+      playsInline
+      aria-label={what}
+    />
+  )
 }
 
 /** A step of the work, as a line that opens: under it what it means, in a few lines, and a clip of it. */
-function Step({ name, line, open = false, clip, children }: { name: string; line: string; open?: boolean; clip: { src?: string; what: string }; children: ReactNode }) {
+function Step({ name, line, open = false, clip, children }: { name: string; line: string; open?: boolean; clip: { name: string; what: string }; children: ReactNode }) {
   return (
     <Collapsible defaultOpen={open} className="group/step">
       <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3.5 py-1.5 text-left outline-none focus-visible:underline">
@@ -100,20 +106,20 @@ export function Page() {
 
       <Section title="How it works">
         <div className="flex flex-col">
-          <Step open name="Translate" line="in place" clip={{ what: "an empty paragraph translated where it stands" }}>
+          <Step open name="Translate" line="in place" clip={{ name: "translate", what: "An empty paragraph translated where it stands" }}>
             <Sub>The translation is written where it is read: opening it to edit moves no line.</Sub>
             <Sub>The glossary underlines its terms in the source, and says where the translation missed one.</Sub>
           </Step>
-          <Step name="Ask" line="and the agent asks back" clip={{ what: "the agent asked about a sentence, its change shown as a card, allowed" }}>
+          <Step name="Ask" line="and the agent asks back" clip={{ name: "ask", what: "The agent asked about a sentence, its change shown as a card, allowed" }}>
             <Sub>The agent knows the whole book, as text: its chapters, its glossary, its notes.</Sub>
             <Sub>A change it wants to make comes as a card — before and after — to allow or decline.</Sub>
             <Sub>Undo takes it back, as it takes back anything.</Sub>
           </Step>
-          <Step name="Annotate" line="where the author put it" clip={{ what: "an author's note placed at the words of the translation that match the source's" }}>
+          <Step name="Annotate" line="where the author put it" clip={{ name: "annotate", what: "An author's note placed at the words of the translation that match the source's" }}>
             <Sub>Each of the author’s notes is shown on the words of the source it is on.</Sub>
             <Sub>Choose the words that say the same in the translation, and the note is placed there.</Sub>
           </Step>
-          <Step name="Decide" line="and keep the reason" clip={{ what: "a memo written on words chosen, then listed under the paragraph" }}>
+          <Step name="Decide" line="and keep the reason" clip={{ name: "decide", what: "A memo written on words chosen, then listed under the paragraph" }}>
             <Sub>What was ambiguous, disputed or deliberately changed is written down on the words, as a memo.</Sub>
             <Sub>Each is about the meaning, a fact, or the wording; done or not; for the editor, or for the translator alone.</Sub>
           </Step>
