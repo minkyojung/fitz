@@ -98,10 +98,7 @@ function Loop() {
 export function Page() {
   return (
     <main className="mx-auto max-w-[40rem] px-6 pt-20 pb-24 text-[1.0625rem]/[1.5]">
-      <header className="flex items-baseline justify-between">
-        <h1 className="text-xl font-medium tracking-tight text-strong">fitz</h1>
-        <span className="text-sm text-faint">A Mac app, in the making</span>
-      </header>
+      <h1 className="text-xl font-medium tracking-tight text-strong">fitz</h1>
       <p className="mt-10 text-[1.75rem]/[1.25] font-medium tracking-tight text-balance text-strong">The translation desk that trains its own model.</p>
 
       <Section title="About fitz">
