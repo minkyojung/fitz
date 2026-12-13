@@ -47,43 +47,53 @@ function Clip({ name, what }: { name: string; what: string }) {
   )
 }
 
-/** A step of the work, as a line that opens: under it what it means, in a few lines, and a clip of it. */
-function Step({ name, line, open = false, clip, children }: { name: string; line: string; open?: boolean; clip: { name: string; what: string }; children: ReactNode }) {
+/** A step of the work, as a line that opens: what it is, in one sentence; under it, only the clip of it. */
+function Step({ name, line, open = false, clip }: { name: string; line: string; open?: boolean; clip: string }) {
   return (
     <Collapsible defaultOpen={open} className="group/step">
       <CollapsibleTrigger className="flex w-full cursor-pointer items-baseline gap-3.5 py-1.5 text-left outline-none focus-visible:underline">
         <span aria-hidden className="size-1 shrink-0 -translate-y-[0.2em] rounded-full bg-faint" />
         <span className="min-w-0 flex-1">
-          <B>{name}</B>, {line}
+          <B>{name}</B>. {line}
         </span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className="size-4 shrink-0 translate-y-0.5 text-faint group-data-open/step:rotate-180" />
       </CollapsibleTrigger>
       <CollapsibleContent className="pt-2 pb-6 pl-[1.125rem]">
-        <ul className="mb-5 flex flex-col gap-2">{children}</ul>
-        <Clip {...clip} />
+        <Clip name={clip} what={`${name}. ${line}`} />
       </CollapsibleContent>
     </Collapsible>
   )
 }
-/** A line under a step: a hollow dot, as what is under something is marked. */
-const Sub = ({ children }: { children: ReactNode }) => (
-  <li className="flex gap-3.5">
-    <span aria-hidden className="mt-[0.6em] size-1.5 shrink-0 rounded-full border border-faint" />
-    <span>{children}</span>
-  </li>
-)
 
-/** Rows of a pipeline: the step on the left, what it does on the right, and whether it is there now or comes next. */
-function Rows({ children }: { children: ReactNode }) {
-  return <dl className="grid grid-cols-[5.5rem_1fr_auto] items-baseline gap-x-4 gap-y-2.5">{children}</dl>
+/** How edits become a model, as a table: the step, what it does, and whether it is there now or comes next. */
+const LOOP: { step: string; what: string; now: boolean }[] = [
+  { step: "Record", what: "Every edit, and who made it", now: true },
+  { step: "Split", what: "Train, validation and test, by chapter", now: false },
+  { step: "Train", what: "Fine-tune a local model, in the app", now: false },
+  { step: "Evaluate", what: "Score it on held-out chapters", now: false },
+]
+function Loop() {
+  return (
+    <table className="w-full border-collapse text-left">
+      <thead>
+        <tr className="border-b border-line text-sm text-faint">
+          <th scope="col" className="w-28 py-2 font-normal">Step</th>
+          <th scope="col" className="py-2 font-normal">What it does</th>
+          <th scope="col" className="w-16 py-2 text-right font-normal">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {LOOP.map(({ step, what, now }) => (
+          <tr key={step} className="border-b border-line">
+            <th scope="row" className="py-2.5 font-normal text-strong">{step}</th>
+            <td className="py-2.5">{what}</td>
+            <td className={`py-2.5 text-right text-sm ${now ? "text-accent" : "text-faint"}`}>{now ? "Now" : "Next"}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
 }
-const Row = ({ left, tag, children }: { left: string; tag: "now" | "next"; children: ReactNode }) => (
-  <>
-    <dt className="text-strong">{left}</dt>
-    <dd>{children}</dd>
-    <dd className={`text-sm ${tag === "now" ? "text-accent" : "text-faint"}`}>{tag}</dd>
-  </>
-)
 
 export function Page() {
   return (
@@ -96,50 +106,32 @@ export function Page() {
 
       <Section title="What it is">
         <Dots>
-          <Dot>A book, <B>source and translation side by side</B>, a paragraph at a time.</Dot>
-          <Dot>An <B>agent</B> that reads the chapters, the glossary and the notes — and proposes; the translator decides.</Dot>
-          <Dot>The author’s <B>notes</B>, the <B>glossary</B> and the <B>reasons</B> behind each choice stay attached to the words.</Dot>
-          <Dot>The manuscript never leaves the desk: the PDF and its pages go to no model, and what does go is logged.</Dot>
-          <Dot accent>Built by a translator, while translating a book.</Dot>
+          <Dot>Source and translation, <B>side by side</B>.</Dot>
+          <Dot>An agent that <B>asks before it writes</B>.</Dot>
+          <Dot>Notes, glossary and reasons <B>stay with the text</B>.</Dot>
+          <Dot>The PDF <B>never leaves your Mac</B>.</Dot>
+          <Dot accent>Built by a translator, mid-book.</Dot>
         </Dots>
       </Section>
 
       <Section title="How it works">
         <div className="flex flex-col">
-          <Step open name="Translate" line="in place" clip={{ name: "translate", what: "An empty paragraph translated where it stands" }}>
-            <Sub>The translation is written where it is read: opening it to edit moves no line.</Sub>
-            <Sub>The glossary underlines its terms in the source, and says where the translation missed one.</Sub>
-          </Step>
-          <Step name="Ask" line="and the agent asks back" clip={{ name: "ask", what: "The agent asked about a sentence, its change shown as a card, allowed" }}>
-            <Sub>The agent knows the whole book, as text: its chapters, its glossary, its notes.</Sub>
-            <Sub>A change it wants to make comes as a card — before and after — to allow or decline.</Sub>
-            <Sub>Undo takes it back, as it takes back anything.</Sub>
-          </Step>
-          <Step name="Annotate" line="where the author put it" clip={{ name: "annotate", what: "An author's note placed at the words of the translation that match the source's" }}>
-            <Sub>Each of the author’s notes is shown on the words of the source it is on.</Sub>
-            <Sub>Choose the words that say the same in the translation, and the note is placed there.</Sub>
-          </Step>
-          <Step name="Decide" line="and keep the reason" clip={{ name: "decide", what: "A memo written on words chosen, then listed under the paragraph" }}>
-            <Sub>What was ambiguous, disputed or deliberately changed is written down on the words, as a memo.</Sub>
-            <Sub>Each is about the meaning, a fact, or the wording; done or not; for the editor, or for the translator alone.</Sub>
-          </Step>
+          <Step open name="Translate" line="Write the translation right where you read it." clip="translate" />
+          <Step name="Ask" line="The agent proposes a change; you allow it or not." clip="ask" />
+          <Step name="Annotate" line="Put each of the author’s notes on the matching words." clip="annotate" />
+          <Step name="Decide" line="Leave a memo on anything you had to decide." clip="decide" />
         </div>
       </Section>
 
       <Section title="From edits to a model">
-        <p className="mb-6">Every edit is already recorded. Next, fitz turns that record into a dataset and <B>fine-tunes a local model on it</B> — inside the app.</p>
-        <Rows>
-          <Row left="Record" tag="now">Every edit, with who made it — translator or agent — and what it replaced.</Row>
-          <Row left="Split" tag="next">Train, validation and test sets, divided by chapter so no passage leaks across.</Row>
-          <Row left="Train" tag="next">Fine-tune a local open-weight model on the translator’s own corrections, from inside the app.</Row>
-          <Row left="Evaluate" tag="next">Score it on the held-out chapters against the translator’s final text, before it drafts anything.</Row>
-        </Rows>
+        <p className="mb-5">Your edits become training data for a local model.</p>
+        <Loop />
       </Section>
 
       <Section title="Also next">
         <Dots>
-          <Dot>Export to Word, with the notes as notes and the memos as comments for the editor.</Dot>
-          <Dot>A wiki of the book that the agent researches and the translator approves.</Dot>
+          <Dot>Export to Word, notes and comments included.</Dot>
+          <Dot>A wiki of the book.</Dot>
         </Dots>
       </Section>
     </main>
