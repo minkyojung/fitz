@@ -24,8 +24,8 @@
 | 머리 | fitz · "A translator's desk for a whole book, with an agent that asks before it writes." |
 | What it is | 점 다섯: 원문과 번역 나란히 · 제안하는 조수, 정하는 번역가 · 주석·용어·이유가 말에 붙어 있음 · 원고는 책상을 떠나지 않음 · 번역가가 번역하며 만듦 |
 | How it works | 펼치는 줄 넷, 줄마다 두세 줄의 설명과 영상: **Translate** in place · **Ask** and the agent asks back · **Annotate** where the author put it · **Decide** and keep the reason |
-| Every edit is a lesson | 실제 수 넷(`site/src/stats.ts`, 센 날과 함께), 지금 기록되는 것과 설계만 한 것, 권리 |
-| Next | Word 내보내기 · 책의 위키 · 책상에서 도는 모델 |
+| From edits to a model | ML 엔지니어에게 보이는 자리(2026-12-13에 바꿈: 실제 수 넷과 설명 문단을 뺐다). 한 줄 — 수정은 이미 기록되고, 다음에 그 기록을 데이터셋으로 만들어 앱 안에서 로컬 모델을 미세조정한다 — 과 네 줄의 과정, 줄마다 `now`/`next`: **Record**(now) 모든 수정과 누가 했는지, 무엇을 바꿨는지 · **Split**(next) 장 단위로 나눈 train/validation/test · **Train**(next) 번역가 자신의 고침으로 로컬 오픈 웨이트 모델을 미세조정 · **Evaluate**(next) 떼어 둔 장에서 번역가의 최종본과 견주어 점수 |
+| Also next | Word 내보내기 · 책의 위키 |
 
 `site/src/page.tsx` 하나가 페이지 전부다. 펼치는 줄은 앱의 `components/ui/collapsible`을 그대로 쓴다(경로 별칭 `@` → `app/src`). 앱의 스타일시트는 가져오지 않는다: 페이지는 앱을 영상으로 보이고, 앱의 조각을 그리지 않는다.
 

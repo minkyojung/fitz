@@ -3,7 +3,6 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import type { ReactNode } from "react"
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { COUNTED_ON, COUNTS } from "@site/stats"
 
 /** A word the line is about: the type's own colour, where the rest is quiet. */
 const B = ({ children }: { children: ReactNode }) => <span className="text-strong">{children}</span>
@@ -74,14 +73,15 @@ const Sub = ({ children }: { children: ReactNode }) => (
   </li>
 )
 
-/** Rows of two: what is quiet on the left (a year, a count), what it is of on the right. */
+/** Rows of a pipeline: the step on the left, what it does on the right, and whether it is there now or comes next. */
 function Rows({ children }: { children: ReactNode }) {
-  return <dl className="grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2.5">{children}</dl>
+  return <dl className="grid grid-cols-[5.5rem_1fr_auto] items-baseline gap-x-4 gap-y-2.5">{children}</dl>
 }
-const Row = ({ left, children }: { left: ReactNode; children: ReactNode }) => (
+const Row = ({ left, tag, children }: { left: string; tag: "now" | "next"; children: ReactNode }) => (
   <>
-    <dt className="text-faint tabular-nums">{left}</dt>
+    <dt className="text-strong">{left}</dt>
     <dd>{children}</dd>
+    <dd className={`text-sm ${tag === "now" ? "text-accent" : "text-faint"}`}>{tag}</dd>
   </>
 )
 
@@ -126,28 +126,20 @@ export function Page() {
         </div>
       </Section>
 
-      <Section title="Every edit is a lesson">
-        <p className="mb-6">A finished translation shows the result. fitz keeps the path: <B>the draft, the correction, and why</B>.</p>
+      <Section title="From edits to a model">
+        <p className="mb-6">Every edit is already recorded. Next, fitz turns that record into a dataset and <B>fine-tunes a local model on it</B> — inside the app.</p>
         <Rows>
-          {COUNTS.map(({ value, what }) => (
-            <Row key={what} left={value.toLocaleString("en-US")}>{what}</Row>
-          ))}
+          <Row left="Record" tag="now">Every edit, with who made it — translator or agent — and what it replaced.</Row>
+          <Row left="Split" tag="next">Train, validation and test sets, divided by chapter so no passage leaks across.</Row>
+          <Row left="Train" tag="next">Fine-tune a local open-weight model on the translator’s own corrections, from inside the app.</Row>
+          <Row left="Evaluate" tag="next">Score it on the held-out chapters against the translator’s final text, before it drafts anything.</Row>
         </Rows>
-        <p className="mt-4 text-sm text-faint">Counted on {COUNTED_ON}, in the book being translated: numbers only, none of its words.</p>
-        <div className="mt-8">
-          <Dots>
-            <Dot><B>Recorded today</B>: every change with who made it and what it replaced; every memo with its reason.</Dot>
-            <Dot><B>Designed, not built yet</B>: turning these into training data — post-edit pairs, preferences, decisions with reasons — for a model that learns how one translator edits.</Dot>
-            <Dot>Only with the agreement of the translator and the rights holder; kept on the device; exported by choice.</Dot>
-          </Dots>
-        </div>
       </Section>
 
-      <Section title="Next">
+      <Section title="Also next">
         <Dots>
           <Dot>Export to Word, with the notes as notes and the memos as comments for the editor.</Dot>
           <Dot>A wiki of the book that the agent researches and the translator approves.</Dot>
-          <Dot>A model that runs on the desk.</Dot>
         </Dots>
       </Section>
     </main>
