@@ -120,17 +120,20 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
       <SelectionBar
         root={rows}
         onChoose={chose}
-        offer={(chosen, bar) => (
-          <Offered
-            // a choice of its own each: what was being written at other words is not carried to these
-            key={`${chosen.segmentId}:${chosen.side}:${chosen.at?.start}:${chosen.at?.end}`}
-            chosen={chosen}
-            bar={bar}
-            glossary={glossary}
-            pending={(notes.get(chosen.segmentId)?.notes ?? []).filter((n) => n.note.kind === "author" && n.at === null)}
-            onChanged={onChanged}
-          />
-        )}
+        offer={(chosen, bar) =>
+          // nothing to offer, no bar: not an empty one
+          offers(chosen) ? (
+            <Offered
+              // a choice of its own each: what was being written at other words is not carried to these
+              key={`${chosen.segmentId}:${chosen.side}:${chosen.at.start}:${chosen.at.end}`}
+              chosen={chosen}
+              bar={bar}
+              glossary={glossary}
+              pending={(notes.get(chosen.segmentId)?.notes ?? []).filter((n) => n.note.kind === "author" && n.at === null)}
+              onChanged={onChanged}
+            />
+          ) : null
+        }
       />
       <TermPopover handle={terms.form} terms={glossary} onChanged={onChanged} />
       <TermTip handle={terms.tip} />
@@ -138,12 +141,15 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
   )
 }
 
+/** Whether words chosen offer anything (Offered): a term in a source, or a note or a memo where the version is known. */
+const offers = (chosen: Chosen) => chosen.version !== null || (chosen.side === "source" && asTerm(chosen.words) !== null)
+
 /** What words chosen offer, in the bar over them. In a source: the glossary, and a memo. In a translation: notes, and a
- *  memo. A note or a memo is at words within one block, counted in the version they were chosen in: across blocks, or in
- *  a row that does not say its version, neither is offered. While one is written in the bar, it has the bar to itself. */
+ *  memo. A note or a memo is at the words counted in the version they were chosen in: in a row that does not say its
+ *  version, neither is offered. While one is written in the bar, it has the bar to itself. */
 function Offered({ chosen, bar, glossary, pending, onChanged }: { chosen: Chosen; bar: BarControl; glossary: GlossaryTerm[]; pending: NoteInPlace[]; onChanged: () => void }) {
   const [writing, setWriting] = useState<"note" | "memo" | null>(null)
-  const at = chosen.at && chosen.version !== null ? { ...chosen.at, expectVersion: chosen.version } : null
+  const at = chosen.version !== null ? { ...chosen.at, expectVersion: chosen.version } : null
   return (
     <>
       {writing !== "memo" && chosen.side === "source" && <AddToGlossary words={chosen.words} glossary={glossary} done={bar.done} onChanged={onChanged} />}

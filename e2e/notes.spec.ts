@@ -368,7 +368,9 @@ test("words chosen across two blocks of a translation offer no note; Escape whil
 
   await chooseInTranslation(page, segmentId, 0, 1)
   expect(await page.evaluate(() => window.getSelection()?.toString().length)).toBeGreaterThan(0)
-  await expect(page.locator("[data-selection-bar]").getByRole("button", { name: "Translator's note" })).toHaveCount(0)
+  // nothing to offer: no bar at all, not an empty one
+  await page.waitForTimeout(100)
+  await expect(page.locator("[data-selection-bar]")).toHaveCount(0)
   await page.evaluate(() => window.getSelection()?.removeAllRanges())
 
   await chooseInTranslation(page, segmentId, 1)
@@ -379,6 +381,111 @@ test("words chosen across two blocks of a translation offer no note; Escape whil
   await expect(bar).toHaveCount(0)
   await page.waitForTimeout(300)
   expect(notesOfSegment(sql, segmentId)).toEqual(before)
+})
+
+// ── the bar goes by the words chosen, not by where the mouse is let go ──
+
+/** Where, on the screen, the first word of block `block` of the paragraph's translation begins; where it is in the
+ *  translation's text (its blocks joined by a line break); the block's words from it on; and the block's box. */
+async function wordAndBlock(page: Page, segmentId: number, block: number) {
+  const target = page.locator(`[data-segment-id="${segmentId}"] [data-side=target]`)
+  await target.scrollIntoViewIfNeeded()
+  return target.evaluate((root, block) => {
+    const blocks = [...root.querySelectorAll("p")]
+    const p = blocks[block]!
+    const box = p.getBoundingClientRect()
+    const text = p.textContent ?? ""
+    const lead = blocks.slice(0, block).reduce((n, b) => n + (b.textContent?.length ?? 0) + 1, 0)
+    const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
+    let before = 0
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      const m = /[가-힣]{2,}/.exec(node.data)
+      if (m) {
+        const range = document.createRange()
+        range.setStart(node, m.index)
+        range.setEnd(node, m.index + m[0].length)
+        const r = range.getBoundingClientRect()
+        return { x: r.left + 1, y: r.top + r.height / 2, at: lead + before + m.index, rest: text.slice(before + m.index).trim(), block: { left: box.left, right: box.right, top: box.top, bottom: box.bottom } }
+      }
+      before += node.data.length
+    }
+    throw new Error("no word in the block")
+  }, block)
+}
+
+/** Press at `from`, drag to `to`, let go: as a person does. */
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+  await page.mouse.up()
+}
+
+/** A translator's note written in the bar at what is chosen: the note the book then holds. */
+async function noteAtChoice(page: Page, sql: import("node:sqlite").DatabaseSync, segmentId: number, body: string) {
+  const before = notesOfSegment(sql, segmentId).length
+  const bar = page.locator("[data-selection-bar]")
+  await bar.getByRole("button", { name: "Translator's note" }).click()
+  await page.keyboard.insertText(body)
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect.poll(() => notesOfSegment(sql, segmentId).length).toBe(before + 1)
+  return notesOfSegment(sql, segmentId).at(-1)!
+}
+
+test("words dragged to the end of a block and let go past it — below the paragraph, or in the space before the next block — take a note at those words", async ({ page, door, sql }) => {
+  const s = multiBlock(sql)
+  const segmentId = Number(s.id)
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${s.chapter_id}"] button`).click()
+  const blocks = page.locator(`[data-segment-id="${segmentId}"] [data-side=target] p`)
+  await expect(blocks.first()).toBeVisible()
+
+  // the last block, let go a little under it, where the paragraph's notes are listed
+  const last = await wordAndBlock(page, segmentId, (await blocks.count()) - 1)
+  await drag(page, last, { x: last.block.right - 4, y: last.block.bottom + 10 })
+  const below = await noteAtChoice(page, sql, segmentId, "아래에서 놓음")
+  expect({ exact: below.exact, start: below.start }).toEqual({ exact: last.rest, start: last.at })
+
+  // the first block, let go in the space between it and the next
+  const first = await wordAndBlock(page, segmentId, 0)
+  const next = await wordAndBlock(page, segmentId, 1)
+  await drag(page, first, { x: first.block.right - 4, y: (first.block.bottom + next.block.top) / 2 })
+  const between = await noteAtChoice(page, sql, segmentId, "사이에서 놓음")
+  expect({ exact: between.exact, start: between.start }).toEqual({ exact: first.rest, start: first.at })
+
+  await page.locator("header").click()
+  await page.keyboard.press("ControlOrMeta+z")
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(() => notesOfSegment(sql, segmentId).filter((n) => n.body === "아래에서 놓음" || n.body === "사이에서 놓음")).toEqual([])
+})
+
+test("words chosen while a memo is being written in the bar bring the bar over them; words grown with the keys are the words a note takes", async ({ page, door, sql }) => {
+  const s = multiBlock(sql)
+  const segmentId = Number(s.id)
+  const text = String(s.target_text)
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${s.chapter_id}"] button`).click()
+  const bar = page.locator("[data-selection-bar]")
+
+  // a memo begun at one word, then other words dragged over: the bar is theirs
+  await chooseInTranslation(page, segmentId, 0)
+  await bar.getByRole("button", { name: "Memo" }).click()
+  await expect(bar.locator("[data-memo-form]")).toBeVisible()
+  const { word } = await chooseInTranslation(page, segmentId, 1)
+  await expect(bar.getByRole("button", { name: "Translator's note" })).toBeVisible()
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(word)
+
+  // grown by two characters with the keys: the note is at all of them
+  await page.keyboard.press("Shift+ArrowRight")
+  await page.keyboard.press("Shift+ArrowRight")
+  const grown = await page.evaluate(() => window.getSelection()!.toString())
+  expect(grown.length).toBe(word.length + 2)
+  const made = await noteAtChoice(page, sql, segmentId, "키로 늘림")
+  expect({ exact: made.exact, start: made.start }).toEqual({ exact: grown.trim(), start: text.indexOf(word) })
+
+  await page.locator("header").click()
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(() => notesOfSegment(sql, segmentId).some((n) => n.body === "키로 늘림")).toBe(false)
 })
 
 // ── what is written and not yet saved (docs/view-state.md §3.3) ──
