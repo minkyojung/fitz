@@ -10,7 +10,7 @@ fitz의 조수는 Claude Code이고, 서버가 Claude Agent SDK로 띄운다. �
 | # | 원칙 | 어떻게 지키나 |
 |---|---|---|
 | 1 | 쓰기는 한 길 | Claude의 편집도 `server/commands.ts`의 명령으로 지나간다. `ops`에 `actor = 'agent'`와 그 도구 호출의 id(`tool_use_id`)가 남는다. 따로 쓰는 길은 없다 |
-| 2 | 글자만 나간다 | Claude Code의 내장 도구를 주지 않는다(파일을 열 수 없다). fitz 도구의 결과에 쪽 이미지 경로, PDF 경로, 상자 좌표가 없음을 테스트가 단언한다 |
+| 2 | 글자만 나간다 | Claude Code의 내장 도구는 웹 검색과 웹 페이지 읽기만 준다(파일을 열 수 없다, §14). fitz 도구의 결과에 쪽 이미지 경로, PDF 경로, 상자 좌표가 없음을 테스트가 단언한다 |
 | 3 | 쓰기 전에 묻는다 | Claude의 쓰기는 매번 "전 / 후"를 보여 주고 번역자가 허락한다. 미리 계산한 결과를 보여 주므로, 허락한 쓰기가 그 뒤에 실패하지 않는다 |
 | 4 | 초벌까지만 | Claude는 `draft`로만 쓴다. `reviewed`·`final`인 단락을 고치면 `draft`로 내려간다. 올리는 것은 사람만 한다 |
 | 5 | Claude의 말은 증거가 아니다 | 번역이 규칙(용어 표기 등)을 지켰는지는 앱이 검사하고 앱이 기록한다 |
@@ -49,7 +49,7 @@ SDK의 기본값은 터미널용이라 앱에 맞지 않는 것이 여럿이다.
 |---|---|---|
 | `pathToClaudeCodeExecutable` | SDK 플랫폼 패키지의 바이너리 | 어떤 바이너리를 쓰는지 앱이 정한다 |
 | `systemPrompt` | fitz의 글(문자열): 앱의 규칙 + 번역가의 원칙(책의 `meta.translator_principles`, 없으면 앱의 기본) | 코딩 조수용 기본 글을 쓰지 않는다. 번역 조수다. 이어 가는 대화(resume)는 시작할 때의 프롬프트를 그대로 쓴다: resume에 준 `systemPrompt`는 쓰이지 않는다(2.1.332에서 측정, `docs/settings.md` §2.3) |
-| `tools` | `[]` (웹 검색은 뒤에) | 원칙 2: 파일 도구가 없다 |
+| `tools` | `["WebSearch", "WebFetch"]`. 모델 목록과 사용량만 묻는 Claude Code는 `[]` | 원칙 2: 파일 도구가 없다. 웹은 §14 |
 | `mcpServers` | `{ fitz: createSdkMcpServer(…) }` 프로세스 안 | 도구가 서버의 명령 층을 직접 부른다 |
 | `allowedTools` | 읽기 도구 | 읽기는 묻지 않는다 |
 | `permissionMode` | `"default"` | 쓰기는 매번 묻는다 |
@@ -221,7 +221,7 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 댓글 쓰기 도구 | 댓글 기능을 옮긴 뒤(미룸, 2026-12-02). 용어집(`set_glossary_term`)과 주석(`add_translator_note`, `set_note`) 쓰기 도구는 2026-12-03에 생겼다: 매번 허락, Claude가 읽은 값(표기·버전·본문)을 함께 보내 그사이 바뀌면 거절, 녹화 `term`·`note` |
 | 리뷰·오탈자 작업과 제안 | 그 뒤 |
 | 모델과 노력 수준 바꾸기, 세션 미리 데우기, 대기 메시지, 맥락 사용량 | 대화가 선 뒤 |
-| 웹 검색 | AI 출구 기록과 함께 |
+| 웹 검색 | 됐다(2026-12-17, §14): 검색과 페이지 읽기, 묻지 않고 기록한 뒤 간다 |
 | AI 출구 기록(`docs/architecture.md`의 0단계) | 됐다(2026-12-03, §12) |
 | 저녁 퀴즈(Session) | 따로 |
 | 답의 마크다운 꾸밈 | 됐다(2026-12-04): react-markdown + remark-gfm(`~` 하나는 취소선 아님) + remark-breaks. 그림은 받아 오지 않고 HTML은 글자로. `docs/agent-messages.md` §5 |
@@ -233,13 +233,13 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 
 | 겹 | 무엇 | 어디 | 테스트 |
 |---|---|---|---|
-| ① 능력 | Claude Code의 도구는 없고(`tools: []`), MCP 서버는 `fitz` 하나뿐이다. 사람의 `~/.claude`, claude.ai 커넥터, 자동 메모리, 내장 스킬은 꺼져 있다. Claude Code의 트래픽은 대화에 필요한 것뿐이다(`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`: 텔레메트리, 오류 보고, 업데이트 없음) | `session.ts`의 `sessionOptions` | `session.test.ts`가 설정을 고정한다 |
+| ① 능력 | Claude Code의 도구는 웹 검색과 페이지 읽기 둘뿐이고(§14), MCP 서버는 `fitz` 하나뿐이다. 사람의 `~/.claude`, claude.ai 커넥터, 자동 메모리, 내장 스킬은 꺼져 있다. Claude Code의 트래픽은 대화에 필요한 것뿐이다(`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`: 텔레메트리, 오류 보고, 업데이트 없음) | `session.ts`의 `sessionOptions` | `session.test.ts`가 설정을 고정한다 |
 | ② 형태 | 도구 9개의 답은 저마다 정해진 필드(`OUTPUTS`, zod `strictObject`, 글자와 수만)로만 나간다. 내용 블록은 `text` 하나뿐이다. 맞지 않는 답과 뜻하지 않은 실패는 나가지 않고, 늘 같은 문구("fitz could not answer this…")만 간다. 실패의 내용(경로가 들어 있을 수 있다)은 로그로만 간다. `RequestError`는 fitz가 Claude에게 일부러 하는 말이라 그대로 간다 | `tools.ts`의 `result()`, `answer()` | 읽기·쓰기 도구의 실제 답이 통과하고, 좌표·경로 필드는 거절된다 |
-| ③ 기록 | 번역가의 메시지, 그와 함께 가는 있는 곳의 메모(§13), 도구의 답은 나가기 전에 책의 `agent/egress.jsonl`에 한 줄씩 남는다: 시각, 대화, 종류, 도구, 도구 호출 id, 바이트 수, SHA-256. 글은 남기지 않는다(Claude Code의 대화 파일에 있고, 해시로 맞춰 본다). 기록하지 못하면 보내지 않는다 | `egress.ts`, `host.ts`의 `send`, `tools.ts`의 `answer()` | `egress.test.ts`, 호스트와 도구 테스트 |
+| ③ 기록 | 번역가의 메시지, 그와 함께 가는 있는 곳의 메모(§13), 도구의 답, Claude의 웹 검색과 페이지 읽기(§14)는 나가기 전에 책의 `agent/egress.jsonl`에 한 줄씩 남는다: 시각, 대화, 종류, 도구, 도구 호출 id, 바이트 수, SHA-256. 글은 남기지 않는다(Claude Code의 대화 파일에 있고, 해시로 맞춰 본다). 기록하지 못하면 보내지 않는다 | `egress.ts`, `host.ts`의 `send`, `tools.ts`의 `answer()` | `egress.test.ts`, 호스트와 도구 테스트 |
 
 메시지는 SDK hook(`UserPromptSubmit`)이 아니라 `host.send()`에서 기록한다. 번역가의 말은 그 한 곳으로만 들어가고, 그곳은 이 앱의 코드다.
 
-나가는 것(의도한 것): 문단의 원문과 번역, 주석, 용어집, 책·장 제목, 쪽 번호, 문단 id와 버전, 검색 결과 앞뒤 40자, 번역가의 메시지, 번역가가 있는 곳의 메모(장 제목과 id, 화면의 단락 범위, 있는 단락, 그 단락에 실제로 있는 고른 글자, §13), 시스템 프롬프트.
+나가는 것(의도한 것): 문단의 원문과 번역, 주석, 용어집, 책·장 제목, 쪽 번호, 문단 id와 버전, 검색 결과 앞뒤 40자, 번역가의 메시지, 번역가가 있는 곳의 메모(장 제목과 id, 화면의 단락 범위, 있는 단락, 그 단락에 실제로 있는 고른 글자, §13), 시스템 프롬프트. 웹으로는 Claude가 쓴 검색어와 연 페이지의 주소, 그 페이지에 던진 질문(§14).
 
 막지 않는 것: 번역가가 메시지에 직접 붙여 넣은 글(기록은 된다). Anthropic에 닿은 뒤의 처리는 사용자 구독의 약관을 따른다.
 
@@ -283,3 +283,28 @@ Claude Code: UserPromptSubmit hook ─▶ 대기열에서 같은 글의 메모�
 | 2 | 세션: `session.ts`의 `context` 콜백과 hook, 시스템 프롬프트 한 줄, 가짜 세션이 hook을 부름, 녹화 `place` | `session.test.ts`, 녹화. **끝남(2026-12-04)**: 녹화 `place`(Haiku)에서 Claude가 묻지 않고 ¶3을 읽어 답하고, 고른 글자로 ¶5를 답했다. 메모는 스트림에도 다시 읽은 대화에도 나오지 않는다(`fold.test.ts`) |
 | 3 | 서버: `send`의 `place`, `host.ts`의 대기열과 기록(`egress` 종류 `context`), §6·§12 | 호스트·live 테스트. **끝남(2026-12-04)**: 메모는 메시지를 기록한 뒤 대기열에 들어가고, Claude Code가 그 메시지를 받을 때 꺼내져 기록된 뒤 간다. 같은 글은 보낸 순서대로, 한 번만. Claude Code가 끝나면 남은 메모는 버린다. `place`는 선택 항목이라 `PROTOCOL_VERSION`은 그대로다 |
 | 4 | 화면: `selection-bar`의 `onChoose`, `chapter-view`의 `onPlace`, `App`이 쥐고 패널이 보낸다 | e2e 하나: 편집한 단락의 id가 나간다. **끝남(2026-12-04)**: `e2e/claude-place.spec.ts`(지어낸 책, 녹화 `place`)에서 ¶3을 편집하다 패널로 가서 보내면 ¶3이, ¶5의 낱말을 고르고 보내면 그 낱말이 나간다(5번 반복 통과). 보이는 단락은 보낼 때 `app/src/lib/on-screen.ts`가 잰다(`docs/view-state.md`의 "보이는 맨 위 단락"도 이것을 쓴다). 번역 화면에서만 보낸다: 검수·용어집 화면에서는 위치가 없다 |
+
+## 14. 웹
+
+Claude는 책이 전제하고 말하지 않는 것(사람, 곳, 사건, 인용의 출처, 이름이나 작품이 한국어로 이미 어떻게 알려져 있는지)을 웹에서 찾아볼 수 있다. Claude Code가 가진 두 도구를 그대로 쓴다. 다른 검색 서비스는 붙이지 않는다.
+
+| 도구 | 무엇이 어디로 가나 |
+|---|---|
+| `WebSearch` | 검색어(와 Claude가 고른 도메인 제한)가 Anthropic의 서버 쪽 검색으로 간다. 결과는 제목, 주소, 본문 일부 |
+| `WebFetch` | 이 맥의 Claude Code가 그 주소를 직접 받아 온다. 페이지 글은 Claude Code가 작은 모델에 질문(`prompt`)과 함께 넘기고, Claude는 그 답만 받는다. 긴 페이지는 `offset`으로 이어 읽는다 |
+
+- **묻지 않는다.** 읽기처럼 대화를 끊지 않는다. 대신 패널에 줄 하나로 보인다: "Searched the web for “…”", "Read en.wikipedia.org"(`tool-call.tsx`). 줄을 열면 검색어나 주소와 받은 답이 있다.
+- **기록한 뒤 간다.** 둘은 `allowedTools`에 넣지 않아 쓸 때마다 `canUseTool`에 온다. `host.ts`의 `asking`이 Claude가 준 입력 그대로를 `egress.jsonl`에 `kind: "web"`으로 남기고 허락한다(바이트 수와 SHA-256, 글은 남기지 않는다). 기록하지 못하면 거절한다.
+- **이 맥과 그 네트워크의 페이지는 읽지 않는다**(`web.ts`의 `webRefusal`): http·https가 아닌 주소, `localhost`·`*.localhost`·`*.local`, 숫자로 쓴 내부 주소(127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, 0/8, `::1`, `fc00::/7`, `fe80::/10`, 그 IPv4가 든 IPv6). 이 맥에서 도는 다른 서버(개발용 Vite 등)가 무엇을 내주는지 fitz는 모른다. 어떤 형태로 쓴 주소든 URL 파서가 정규형으로 바꾼 뒤 판단한다(`127.1`, `2130706433`, `0x7f000001` → `127.0.0.1`). 막지 못하는 것: 공개 이름이 내부 주소로 풀리는 경우(DNS). fitz 서버 자체는 실행마다 바뀌는 토큰이 있어야 답한다.
+- **시스템 프롬프트**가 언제 쓰는지 말한다: 책 밖의 것을 찾을 때, 검색어는 책의 문장이 아니라 몇 낱말로, 찾은 것은 출처와 함께 아는 것과 구별해서. 이미 있던 대화는 시작할 때의 프롬프트를 그대로 쓰므로(§3) 이 말을 모른다. 그래도 도구는 쓸 수 있다.
+
+**실측**(SDK 0.3.332 / Claude Code 2.1.332, 2026-12-17, Haiku·low, `.context/probe-web.ts`, 녹화 `web`):
+
+| 사실 | 대응 |
+|---|---|
+| `permissionMode: "default"`에서 `allowedTools`에 없는 `WebSearch`와 `WebFetch`는 둘 다 `canUseTool`에 온다. `suggestions`는 `WebSearch` 전체, `WebFetch`는 `domain:<호스트>` 허락 규칙이다 | 여기서 기록하고 허락한다. 규칙은 쓰지 않는다(설정 파일을 읽지 않는다) |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`에서도 `WebFetch`가 된다(en.wikipedia.org, 3.3초, 200) | 꼭 필요한 통신만 하는 설정을 그대로 둔다 |
+| `localhost`와 점 없는 이름은 Claude Code가 스스로 거절한다. `http://127.0.0.1:…`은 https로 바꿔 접속을 시도했다 | 숫자 주소는 fitz가 막는다 |
+| 검색 결과는 도구 결과의 글(`Web search results for query: …` 뒤에 `Links: [...]`)로 온다. `WebFetch`의 결과는 작은 모델의 답이고, 긴 페이지면 끝에 `offset`으로 이어 읽으라는 메모가 붙는다 | `fold.ts`는 고칠 것이 없다 |
+| 녹화 `web`: 검색 하나(`allowed_domains: ["en.wikipedia.org"]`), 페이지 하나, 답에 출처 주소. 3턴, 20초, $0.018 | `host.test.ts`, `e2e/claude-web.spec.ts`가 재생한다 |
+

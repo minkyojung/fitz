@@ -38,9 +38,11 @@ describe("the options a Claude Code is started with", () => {
     return hook({ hook_event_name: "Stop", stop_hook_active: false } as HookInput, undefined, { signal })
   }
 
-  test("nothing of Claude Code's own and nothing of the person's: only the fitz tools, and every write is asked about", async () => {
+  test("nothing of Claude Code's own but the web's, and nothing of the person's: the fitz tools, and every write is asked about", async () => {
     const o = options()
-    assert.deepEqual([o.tools, o.settingSources, o.skills, o.strictMcpConfig, o.permissionMode], [[], [], [], true, "default"])
+    assert.deepEqual([o.tools, o.settingSources, o.skills, o.strictMcpConfig, o.permissionMode], [["WebSearch", "WebFetch"], [], [], true, "default"])
+    // the web's tools are not allowed beforehand: each use reaches canUseTool, where it is recorded before it goes
+    assert.ok(["WebSearch", "WebFetch"].every((name) => !o.allowedTools?.includes(name)))
     assert.deepEqual(Object.keys(o.mcpServers ?? {}), ["fitz"])
     // nor what settingSources does not reach: their claude.ai connectors, auto memory, the bundled skills
     assert.deepEqual(o.settings, { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true })

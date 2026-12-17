@@ -14,13 +14,16 @@ import type { ContextUsage, ModelChoice } from "../../shared/live-protocol.ts"
 import { DEFAULT_CHOICE } from "../../shared/protocol.ts"
 import { modelsFrom } from "./models.ts"
 import { READ_TOOLS, fitzServer } from "./tools.ts"
+import { WEB_TOOLS } from "./web.ts"
 import { contextFrom, planFrom, type Plan } from "./usage.ts"
 
 /** The model and effort a conversation is run at while nothing else is chosen (shared/protocol.ts). */
 export const DEFAULTS = DEFAULT_CHOICE
 export type Effort = NonNullable<Options["effort"]>
 
-const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters), read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version, and its notes), glossary (the agreed Korean forms of names and terms), search (where an exact text is, in the source or the translation) set_translation (write a paragraph's translation), edit_translation (change some words of one), set_glossary_term (set a term's agreed Korean form, or add a term), add_translator_note (a translator's note at some words of a translation) and set_note (translate an author's note, or rewrite a translator's). You cannot open files or pages; ask the translator for anything the tools do not give you.
+const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters), read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version, and its notes), glossary (the agreed Korean forms of names and terms), search (where an exact text is, in the source or the translation) set_translation (write a paragraph's translation), edit_translation (change some words of one), set_glossary_term (set a term's agreed Korean form, or add a term), add_translator_note (a translator's note at some words of a translation) and set_note (translate an author's note, or rewrite a translator's). You cannot open the book's files or its page images.
+
+Outside the book: for what the book assumes and does not say — a person, a place, an event, where a quotation comes from, how a name or a work is already known in Korean — you may search the web (WebSearch) and read a page (WebFetch). Search with a few words, not the book's sentences. Say where what you found comes from, and tell what you found apart from what you know. Ask the translator for anything else the tools do not give you.
 
 Writing: use set_translation or edit_translation only when the translator asks you to put something in — not when they ask what you would suggest. To change some words, use edit_translation: the translator then sees just that change. Each write is shown to the translator, who allows or declines it; if they decline, do not try it another way — ask, or carry on without it. Pass the version read gave you; if the paragraph changed since, read it again first.`
 
@@ -150,7 +153,8 @@ function fenced(cwd: string): Options {
     strictMcpConfig: true, // only the servers given here
     skills: [],
     settings: { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true },
-    tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened
+    tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened. A
+    // conversation is given the web's (sessionOptions)
     // env replaces the whole environment. Only the traffic the conversation needs: no telemetry, error reports or
     // updates of Claude Code's own (its "essential-traffic" mode, read in SDK 0.3.332); the binary is the app's, and
     // nothing else of it needs to leave
@@ -168,9 +172,13 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     effort,
     thinking: { type: "adaptive", display: "summarized" }, // the default display sends empty thinking blocks
     systemPrompt: systemPrompt(principles), // a string replaces Claude Code's coding prompt; one gone on with keeps its own
+    // of Claude Code's own tools, only the web's: still none of its files or shell (docs/assistant.md §14)
+    tools: WEB_TOOLS,
     mcpServers: { fitz: fitzServer({ book, writer, wrote, sent }) },
     allowedTools: READ_TOOLS, // reading never asks
-    permissionMode: "default", // not bypass: anything that is not a read is asked about
+    // not bypass: anything that is not a read is put to canUseTool — the web's tools too, left out of allowedTools so
+    // that each use is recorded before it goes (measured, 2.1.332: both reach canUseTool in this mode)
+    permissionMode: "default",
     canUseTool: async (toolName, input, options) => (ask ? ask(toolName, input, options) : { behavior: "deny", message: `${toolName} is not available in this conversation.` }),
     // hooks of the SDK's, not of a settings file: nothing the model does turns them off. What they must not be relied
     // on for: one that throws lets the turn end (the SDK ignores onFailure on Stop), so the app keeps the verdict itself

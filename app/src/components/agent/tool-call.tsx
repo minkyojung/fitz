@@ -1,4 +1,4 @@
-import { BookOpen01Icon, LanguageSkillIcon, NoteEditIcon, PencilEdit02Icon, Search01Icon, TextIcon } from "@hugeicons/core-free-icons"
+import { BookOpen01Icon, GlobalSearchIcon, Globe02Icon, LanguageSkillIcon, NoteEditIcon, PencilEdit02Icon, Search01Icon, TextIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import type { Item } from "@shared/fold.ts"
@@ -25,6 +25,15 @@ function readWhat(input: unknown) {
     return ids.length === 1 ? `¶${ids[0]}${around}` : ids.length === 2 ? `¶${ids[0]} and ¶${ids[1]}` : `¶${ids[0]} and ${ids.length - 1} more`
   }
   return typeof chapter === "number" ? `chapter ${chapter}` : "paragraphs"
+}
+
+/** The site of a page Claude reads: its host, without www. */
+function siteOf(input: unknown) {
+  try {
+    return new URL(String(field(input, "url"))).hostname.replace(/^www\./, "")
+  } catch {
+    return "a page"
+  }
 }
 
 /** What a tool call does, read from what Claude gave it: as it runs, once done, and as a bare deed ("write ¶5"), which
@@ -63,6 +72,15 @@ function describe(name: string, input: unknown): { icon: Icon; running: string; 
     }
     case "set_note":
       return { icon: NoteEditIcon, running: "Writing a note", done: "Wrote a note", deed: "write a note" }
+    case "WebSearch": {
+      const query = field(input, "query")
+      const what = `“${typeof query === "string" ? query : ""}”`
+      return { icon: GlobalSearchIcon, running: `Searching the web for ${what}`, done: `Searched the web for ${what}`, deed: `search the web for ${what}` }
+    }
+    case "WebFetch": {
+      const what = siteOf(input)
+      return { icon: Globe02Icon, running: `Reading ${what}`, done: `Read ${what}`, deed: `read ${what}` }
+    }
     default:
       return { icon: TextIcon, running: `Using ${name}`, done: `Used ${name}`, deed: `use ${name}` }
   }

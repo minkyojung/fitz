@@ -2,8 +2,9 @@
 // recording's next turn — everything up to and including its `result`. For tests of what stands on a session; it
 // spends nothing and starts no process.
 //
-// A write in the recording is asked about as Claude Code asks (the session's `ask`), the replay waiting for the
-// answer; allowed, it is made — on the book the session was given, which must be the recording's (the fixture book).
+// A write or a use of the web in the recording is asked about as Claude Code asks (the session's `ask`), the replay
+// waiting for the answer; a write allowed is made — on the book the session was given, which must be the recording's
+// (the fixture book).
 // What the recording says next is what was recorded: a test answers as the recording's translator did. So with the end
 // of a turn: the session's `stop` is asked where Claude Code asked it, and an answer other than the recorded one is an
 // error — what comes next would not have happened.
@@ -17,6 +18,7 @@ import type { ClaudeAccount } from "./auth.ts"
 import type { SessionStore } from "./keep.ts"
 import type { Session, SessionConfig } from "./session.ts"
 import { READ_TOOLS, makeWrite } from "./tools.ts"
+import { WEB_TOOLS } from "./web.ts"
 
 /** The uses of tools in a message of Claude's. */
 const toolUses = (message: SDKMessage): { id: string; name: string; input: Record<string, unknown> }[] =>
@@ -83,7 +85,8 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         asking = new AbortController()
         const answer = config.ask ? await config.ask(use.name, use.input, { signal: asking.signal, toolUseID: use.id, requestId: use.id }) : null
         asking = null
-        if (answer?.behavior !== "allow") return
+        // a use of the web, allowed, was Claude Code's own to make: the recording has what it found
+        if (answer?.behavior !== "allow" || WEB_TOOLS.includes(use.name)) return
         makeWrite({ book: config.book, writer: config.writer, wrote: config.wrote }, use.name.replace("mcp__fitz__", ""), answer.updatedInput ?? use.input, use.id)
       }
       return {

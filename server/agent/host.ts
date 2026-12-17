@@ -22,6 +22,7 @@ import type { Records } from "./records.ts"
 import { DEFAULTS, TRANSLATOR_PRINCIPLES, askModels as askClaudeCode, askPlan as askClaudeCodePlan, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
 import { planOf, type Plan } from "./usage.ts"
 import { previewWrite } from "./tools.ts"
+import { WEB_TOOLS, webRefusal } from "./web.ts"
 
 /** A conversation as it stands. */
 export interface Snapshot {
@@ -219,8 +220,21 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
   }
 
   /** A use of a tool that is not a read, put to the translator: Claude Code waits for what this resolves to. What the
-   *  write would do is worked out first — one that cannot be made is refused here, with the reason, and nobody is asked. */
+   *  write would do is worked out first — one that cannot be made is refused here, with the reason, and nobody is asked.
+   *  A search or a page of the web is not put to anyone: it goes once it is recorded, unless it is refused (web.ts). */
   const asking = (convId: string, held: Held): CanUseTool => async (toolName, input, { signal, toolUseID }) => {
+    if (WEB_TOOLS.includes(toolName)) {
+      const refused = webRefusal(toolName, input)
+      if (refused) return { behavior: "deny", message: refused }
+      try {
+        egress({ convId, kind: "web", tool: toolName, toolUseId: toolUseID, text: JSON.stringify(input) })
+      } catch (e) {
+        // what is not recorded does not go
+        console.error("a use of the web could not be recorded, and does not go:", e)
+        return { behavior: "deny", message: "fitz could not record this use of the web, so it did not go." }
+      }
+      return permission("allow", input)
+    }
     const tool = WRITE_TOOL_NAMES.find((name) => toolName === `mcp__fitz__${name}`)
     if (!tool) return { behavior: "deny", message: `${toolName} is not available in this conversation.` }
     let preview

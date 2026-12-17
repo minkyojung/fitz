@@ -1,7 +1,7 @@
 // Record a real conversation with Claude Code, for the tests to replay: every message the SDK gives, one a line, and
 // the conversation as the SDK reads it back from Claude Code's file. Run by hand — it spends from the person's plan:
 //
-//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit | check | leave | term | note | place | compact | nologin)
+//   node server/agent/record.ts <scenario>        (talk | stop | write | refuse | edit | check | leave | term | note | place | compact | web | nologin)
 //
 // nologin is run with CLAUDE_CONFIG_DIR set to an empty folder: signed in to nothing, it spends nothing.
 //
@@ -54,6 +54,8 @@ const SCENARIOS: Record<string, { says: string[]; places?: Place[]; stopAt?: (me
   },
   // a conversation compacted between two questions (Claude Code's own /compact), and asked after what came before it
   compact: { says: ["이 책의 첫 장을 읽고, 세 번째 단락(¶3)이 무슨 내용인지 한 문장으로 말해 줘.", "/compact", "앞에서 내가 물어본 단락이 몇 번이었지?"] },
+  // a search of the web and a page read, each used unasked (the translator's answer is not asked for them)
+  web: { says: ["먼저 웹 검색으로 Arthur Conan Doyle의 영문 위키백과 문서 주소를 찾아. 그다음 그 문서를 열어 읽고, 그가 태어난 해와 도시를 한 줄로 말해 줘."], answer: "allow" },
   // Claude Code signed in to nothing: what it says in place of an answer
   nologin: { says: ["이 책의 제목이 뭐야?"] },
 }

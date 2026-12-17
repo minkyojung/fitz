@@ -119,6 +119,39 @@ describe("the host of the conversations", () => {
     await broken.host.close()
   })
 
+  test("a search of the web and a page read go unasked, each recorded before it goes; one not recorded, or of this computer, does not go", async () => {
+    const kept: Sent[] = []
+    const { host, sessions, heard } = make("web", { egress: (sent) => { kept.push(sent) } })
+    await host.start("conv-web")
+    await host.send("conv-web", "웹에서 찾아 줘.")
+    await settle()
+    const uses = recording("web").flatMap((m) => (m.type === "assistant" ? (m.message.content as { type: string; id?: string; name?: string; input?: unknown }[]) : [])).filter((b) => b.type === "tool_use")
+    assert.deepEqual(uses.map((u) => u.name), ["WebSearch", "WebFetch"])
+    assert.deepEqual(kept, [
+      { convId: "conv-web", kind: "message", text: "웹에서 찾아 줘." },
+      ...uses.map((u) => ({ convId: "conv-web", kind: "web", tool: u.name, toolUseId: u.id, text: JSON.stringify(u.input) })),
+    ])
+    // nobody was asked, and both are done in the conversation
+    assert.deepEqual(heard.filter((e) => e.type === "ask"), [])
+    const opened = (await host.open("conv-web"))!
+    assert.deepEqual(opened.asks, [])
+    assert.deepEqual(opened.state.items.flatMap((i) => (i.type === "tool" ? [[i.name, i.status]] : [])), [["WebSearch", "done"], ["WebFetch", "done"]])
+
+    const ask = sessions.opened[0]!.config.ask!
+    const signal = new AbortController().signal
+    const local = await ask("WebFetch", { url: "http://127.0.0.1:5173/book.pdf", prompt: "x" }, { signal, toolUseID: "toolu_local", requestId: "r1" })
+    assert.deepEqual(local, { behavior: "deny", message: "Pages on this computer or its local network cannot be read." })
+    assert.equal(kept.length, 3, "what does not go is not recorded")
+    await host.close()
+
+    const broken = make("web", { egress: (sent) => { if (sent.kind === "web") throw new Error("disk full") } })
+    await broken.host.start("conv-web-unkept")
+    await broken.host.send("conv-web-unkept", "웹에서 찾아 줘.")
+    const unkept = await broken.sessions.opened[0]!.config.ask!("WebSearch", { query: "x" }, { signal, toolUseID: "toolu_unkept", requestId: "r2" })
+    assert.deepEqual(unkept, { behavior: "deny", message: "fitz could not record this use of the web, so it did not go." })
+    await broken.host.close()
+  })
+
   /** Places in the invented book, and the notes describePlace makes of them (place.test.ts). */
   const AT_3: Place = { chapterId: 1, onScreen: [1, 5], at: { segmentId: 3, side: "target", words: null } }
   const NOTE_3 = "The translator is in the chapter “1: The Harbor” (chapterId 1), with ¶1–¶5 on screen.\nThey are at ¶3, in its translation, which is empty so far."
