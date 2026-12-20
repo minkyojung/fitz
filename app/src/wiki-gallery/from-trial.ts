@@ -28,7 +28,7 @@ export function trialWiki(): Wiki | null {
   const trial = Object.values(found)[0]
   if (!trial) return null
   const tags = (list: (string | null | undefined)[]) => [...new Set(list.map((t) => (t ? TAGS[t] : undefined)).filter((t): t is FactTag => !!t))]
-  // the trial names things by words (“baker”, “f01”); the wiki by numbers, given here in the trial's order
+  // the trial names things by words (an entry by a short name, a fact as “f01”); the wiki by numbers, given here in the trial's order
   const numbered = (ids: string[]) => new Map(ids.map((id, i) => [id, i + 1]))
   const entry = numbered(trial.cards.map((c) => c.id))
   const fact = numbered(trial.facts.map((f) => f.id))
