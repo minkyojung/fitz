@@ -8,6 +8,7 @@ import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
 import { Book, Chapter, GlossaryTerm, Memo, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
 /** A request that cannot be answered as asked: 400 for what was sent, 404 for what is not there. */
@@ -81,6 +82,12 @@ export function readSegments(db: DatabaseSync, by: "chapter" | "one", key: numbe
   for (const b of q.boxes[by].all(key)) boxes.set(b.segment_id, [...(boxes.get(b.segment_id) ?? []), b])
   return q.rows[by].all(key).map((r) => toSegment(r, boxes.get(r.id) ?? []))
 }
+
+/** A fact's evidence as the book keeps it (wiki_evidence). */
+export const evidenceOf = (r: Record<string, unknown>): Evidence =>
+  r.kind === "book" ? { kind: "book", segmentId: Number(r.segment_id), quote: String(r.quote) }
+  : r.kind === "source" ? { kind: "source", sourceId: Number(r.source_id), quote: String(r.quote) }
+  : { kind: "calc", text: String(r.text) }
 
 /** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
@@ -200,6 +207,28 @@ export function openBook(path: string) {
         })
         const order = new Map(chapterRows.all(bookId).map((c, i) => [c.id, i]))
         return found.sort((a, b) => (order.get(a.chapterId) ?? 0) - (order.get(b.chapterId) ?? 0) || a.idx - b.idx)
+      },
+
+      /** The book's wiki: its entries, each with the glossary's terms that name it; its facts, by when (those with no date
+       *  last), each with what it is about and its evidence in order; its sources. */
+      getWiki(): KeptWiki {
+        const names = new Map<number, string[]>()
+        for (const r of db.prepare("SELECT entry_id, term FROM glossary WHERE entry_id IS NOT NULL ORDER BY term").all()) names.set(Number(r.entry_id), [...(names.get(Number(r.entry_id)) ?? []), String(r.term)])
+        const about = new Map<number, number[]>()
+        for (const r of db.prepare("SELECT fact_id, entry_id FROM wiki_fact_entry ORDER BY rowid").all()) about.set(Number(r.fact_id), [...(about.get(Number(r.fact_id)) ?? []), Number(r.entry_id)])
+        const evidence = new Map<number, Evidence[]>()
+        for (const r of db.prepare("SELECT * FROM wiki_evidence ORDER BY fact_id, ord").all()) evidence.set(Number(r.fact_id), [...(evidence.get(Number(r.fact_id)) ?? []), evidenceOf(r)])
+        return {
+          entries: db.prepare("SELECT * FROM wiki_entry ORDER BY id").all().map((r) =>
+            checked(WikiEntry, `entry ${String(r.id)}`, () => ({ id: r.id, kind: r.kind, name: r.name, names: names.get(Number(r.id)) ?? [], ...(r.summary !== null && { summary: r.summary }) })),
+          ),
+          facts: db.prepare("SELECT * FROM wiki_fact ORDER BY date IS NULL, replace(date, '~', ''), id").all().map((r) =>
+            checked(WikiFact, `fact ${String(r.id)}`, () => ({ id: r.id, text: r.text, ...(r.date !== null && { date: r.date }), tags: JSON.parse(String(r.tags)), entryIds: about.get(Number(r.id)) ?? [], evidence: evidence.get(Number(r.id)) ?? [] })),
+          ),
+          sources: db.prepare("SELECT * FROM wiki_source ORDER BY id").all().map((r) =>
+            checked(WikiSource, `source ${String(r.id)}`, () => ({ id: r.id, tier: r.tier, title: r.title, publisher: r.publisher, url: r.url, citesThisBook: r.cites_this_book === 1 })),
+          ),
+        }
       },
 
       /** The version each of these paragraphs is at, by id; one that is not there any more has none. */

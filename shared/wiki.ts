@@ -1,0 +1,96 @@
+// The book's wiki: entries (who and what the book is about), facts (one sentence each, with where it is said), the
+// outside sources facts lean on, the inbox of what Claude found and the translator has not taken yet, and articles
+// written from the facts. One shape for the book that keeps it (server/wiki.ts, book version 6), the rules that check
+// it (shared/rules/wiki.ts) and the page that shows it. The design is in hamburg/.context/book-wiki.md.
+import { z } from "zod"
+
+export const ENTRY_KINDS = ["person", "org", "place", "work", "other", "event"] as const
+export type EntryKind = (typeof ENTRY_KINDS)[number]
+
+export const WikiEntry = z.strictObject({
+  id: z.int(),
+  kind: z.enum(ENTRY_KINDS),
+  /** The Korean name, as the glossary or the translation has it. */
+  name: z.string(),
+  /** The names the source calls it by: the glossary's terms that name it (glossary.entry_id). */
+  names: z.array(z.string()),
+  /** Who or what it is, in a sentence or two (Korean): what a page about it opens with. */
+  summary: z.string().optional(),
+})
+export type WikiEntry = z.infer<typeof WikiEntry>
+
+/** Where a fact is said: a paragraph of the book, an outside source, or a sum worked out. */
+export const Evidence = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("book"), segmentId: z.int(), quote: z.string().min(1).max(2000) }),
+  z.strictObject({ kind: z.literal("source"), sourceId: z.int(), quote: z.string().min(1).max(2000) }),
+  z.strictObject({ kind: z.literal("calc"), text: z.string().trim().min(1).max(2000) }),
+])
+export type Evidence = z.infer<typeof Evidence>
+
+export const FACT_TAGS = ["author-view", "computed-date", "needs-source", "memo", "conversion", "allusion", "differs"] as const
+export type FactTag = (typeof FACT_TAGS)[number]
+
+/** As precise as is known: 1899, 1899-03, 1899-03-30; a trailing ~ is “about”. */
+export const FactDate = z.string().regex(/^\d{4}(-\d{2}(-\d{2})?)?~?$/, "a date: 1899, 1899-03 or 1899-03-30, ~ after for “about”")
+
+export const WikiFact = z.strictObject({
+  id: z.int(),
+  /** One sentence, in Korean. */
+  text: z.string(),
+  date: FactDate.optional(),
+  tags: z.array(z.enum(FACT_TAGS)),
+  /** The chapter it is said in (its first paragraph's). */
+  chapter: z.int().optional(),
+  entryIds: z.array(z.int()),
+  evidence: z.array(Evidence),
+})
+export type WikiFact = z.infer<typeof WikiFact>
+
+/** 1: a record of the time (a court's opinion); 2: a study of it; 3: an encyclopedia. */
+export const Tier = z.union([z.literal(1), z.literal(2), z.literal(3)])
+export type Tier = z.infer<typeof Tier>
+
+export const WikiSource = z.strictObject({
+  id: z.int(),
+  tier: Tier,
+  title: z.string(),
+  publisher: z.string(),
+  url: z.string(),
+  /** It cites this book: it cannot show the book is right. */
+  citesThisBook: z.boolean().optional(),
+})
+export type WikiSource = z.infer<typeof WikiSource>
+
+/** What Claude found, waiting for the translator: a fact to add, or a source for a fact already there. Not kept in the
+ *  book yet. */
+export type InboxItem =
+  | { id: number; kind: "fact"; fact: WikiFact }
+  | { id: number; kind: "source"; factId: number; sourceId: number; quote: string; reading: string; tag?: FactTag }
+
+/** A sentence of an article, and the facts it is written from: every sentence has at least one. */
+export interface ArticleSentence {
+  text: string
+  factIds: number[]
+}
+
+/** An entry's page as prose, an encyclopedia's way: written by Claude from the entry's facts alone, then read and kept or
+ *  changed by the translator. The facts are its notes. Not kept in the book yet. */
+export interface Article {
+  entryId: number
+  /** "draft" until the translator has read it. */
+  status: "draft" | "kept"
+  lead: ArticleSentence[]
+  sections: { title: string; sentences: ArticleSentence[] }[]
+}
+
+export interface Wiki {
+  entries: WikiEntry[]
+  facts: WikiFact[]
+  sources: WikiSource[]
+  inbox: InboxItem[]
+  articles?: Article[]
+}
+
+/** The wiki as the book keeps it now: its entries, facts and sources. */
+export const KeptWiki = z.strictObject({ entries: z.array(WikiEntry), facts: z.array(WikiFact), sources: z.array(WikiSource) })
+export type KeptWiki = z.infer<typeof KeptWiki>

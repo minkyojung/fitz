@@ -85,6 +85,7 @@ export const GLOSSARY: Record<string, Command> = {
     if (!cur) throw new RequestError(404, `“${term}” is not in the glossary`)
     const relations = Number(db.prepare("SELECT count(*) n FROM relation WHERE book_id = ? AND (from_term = ? OR to_term = ?)").get(bookId, term, term)?.n)
     if (relations) throw new RequestError(409, `“${term}” is in ${relations === 1 ? "a relation" : `${relations} relations`}, and cannot be taken out of the glossary`)
+    if (cur.entry_id !== null) throw new RequestError(409, `“${term}” names entry ${Number(cur.entry_id)} of the wiki, and cannot be taken out of the glossary`)
     db.prepare("DELETE FROM glossary WHERE id = ?").run(Number(cur.id))
     return { result: null, forward: { bookId, term }, inverse: asItIs(cur), segmentIds: [] }
   },

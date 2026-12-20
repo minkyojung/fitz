@@ -3,8 +3,10 @@
 // database (docs/data-contract.md) and keep the prototype's field names.
 import { z } from "zod"
 
+import { KeptWiki } from "./wiki.ts"
+
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 36
+export const PROTOCOL_VERSION = 37
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -367,6 +369,8 @@ export const REQUESTS = {
   undo: { params: none, result: Change.nullable() },
   /** Do again the translator's change taken back last; null when there is none. */
   redo: { params: none, result: Change.nullable() },
+  /** The book's wiki as it is kept: entries, facts and sources (shared/wiki.ts). */
+  getWiki: { params: none, result: KeptWiki },
   /** The version each of these paragraphs is at, by id; one that is not there any more has none. What a verdict on
    *  Claude's writes is held against: it says when it checked another version (shared/checks.ts). */
   segmentVersions: { params: z.strictObject({ ids: z.array(z.int()).max(1000) }), result: z.record(z.string(), z.int()) },

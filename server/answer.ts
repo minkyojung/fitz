@@ -145,6 +145,8 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return writer.undo()
     case "redo":
       return writer.redo()
+    case "getWiki":
+      return book.getWiki()
     case "segmentVersions":
       return book.segmentVersions(sent(name).ids)
     case "agentChanges":
