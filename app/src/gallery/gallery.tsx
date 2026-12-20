@@ -65,6 +65,7 @@ const tool = (name: string, status: "running" | "done" | "error", input: unknown
 /** A write Claude asks to make, by what it writes: each preview the server works out. */
 const ASKED: { label: string; ask: Ask }[] = [
   { label: "A first translation", ask: { toolUseId: "a1", tool: "set_translation", preview: { kind: "translation", segmentId: 5, before: "", after: "검사관이 마침내 찾아왔을 때 장부를 보여 달라고 했다. 마라는 말없이 장부를 건네고는 저울 쪽으로 다시 돌아갔다.", status: "untranslated", demoted: false } } },
+  { label: "A translation the checks find wrong", ask: { toolUseId: "a1w", tool: "set_translation", preview: { kind: "translation", segmentId: 5, before: "", after: "검사관이 마침내 찾아왔을 때 장부를 보여 달라고 했다.", status: "untranslated", demoted: false }, findings: [{ segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }] } },
   { label: "A confirmed translation changed", ask: { toolUseId: "a2", tool: "edit_translation", preview: { kind: "translation", segmentId: 7, before: "마라는 장부를 적었다. 아무도 시키지 않은 일이었다.", after: "마라는 회계장부를 적었다. 누가 시킨 일도 아니었다.", status: "confirmed", demoted: true } } },
   { label: "An author's note translated", ask: { toolUseId: "a3", tool: "set_note", preview: { kind: "note", segmentId: 9, noteId: 2, noteKind: "author", quote: "저울", source: "The scales were her mother's.", before: null, after: "저울은 그녀 어머니의 것이었다." } } },
   { label: "A translator's note added", ask: { toolUseId: "a4", tool: "add_translator_note", preview: { kind: "note", segmentId: 9, noteId: null, noteKind: "translator", quote: "장부", source: null, before: null, after: "원문의 ledger를 ‘장부’로 옮겼다." } } },

@@ -7,7 +7,8 @@ import type { Checks, Failure } from "@shared/checks.ts"
 const paragraphs = (ids: number[]) => (ids.length > 3 ? `${ids.length} paragraphs` : ids.map((id) => `¶${id}`).join(", "))
 const TIMES = ["", "once", "twice", "three times"]
 
-function What({ failure: f }: { failure: Failure }) {
+/** A failure in a line: the verdict's, and a write's before it is allowed. */
+export function What({ failure: f }: { failure: Failure }) {
   if (f.kind === "note") return <>¶{f.segmentId}: the words {f.noteKind === "author" ? "an author’s" : "a translator’s"} note is placed at, <span lang="ko">“{f.quote}”</span>, are gone</>
   return <>¶{f.segmentId}: “{f.term}” is <span lang="ko">{f.forms[0]}</span> in the glossary</>
 }

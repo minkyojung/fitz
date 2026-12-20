@@ -13,7 +13,7 @@ import { DECLINED, Effort, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type Choice, 
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import type { SettingsStore } from "../settings.ts"
-import { checkTranslations, reasonFor } from "./checks.ts"
+import { checkTranslations, checkWrite, reasonFor } from "./checks.ts"
 import { fitEffort, startingChoice } from "./models.ts"
 import { egressLog, type Sent } from "./egress.ts"
 import type { SessionStore } from "./keep.ts"
@@ -245,8 +245,16 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
       throw e
     }
     if (held.always.has(tool)) return permission("always", input)
+    // what the checks would find in it, from the paragraph as the turn found it: said on the card (docs/assistant.md §7).
+    // Checks that break do not keep the write from the translator: the turn's end says they could not be made.
+    let findings: Failure[] = []
+    try {
+      if (preview.kind === "translation") findings = checkWrite(book, preview.segmentId, held.turn.wrote.get(preview.segmentId)?.before ?? preview.before, preview.after)
+    } catch (e) {
+      console.error("a write Claude asks to make could not be checked:", e)
+    }
     return new Promise((resolve) => {
-      const ask: Ask = { toolUseId: toolUseID, tool, preview }
+      const ask: Ask = { toolUseId: toolUseID, tool, preview, ...(findings.length > 0 && { findings }) }
       const settle = (decision: Decision) => {
         if (!held.asks.delete(toolUseID)) return
         if (decision === "always") held.always.add(tool)

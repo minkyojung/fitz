@@ -909,6 +909,23 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
+  test("a translation is checked before the translator is asked: what the checks would find goes with the question, and nothing when they find nothing", async () => {
+    const { host, sessions, asks } = await make("write")
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    assert.equal(asks()[0]!.findings, undefined, "¶3 has no term of the glossary")
+    const ask = sessions.opened[0]!.config.ask!
+    const signal = new AbortController().signal
+    // ¶5 has “inspector”, agreed as 감찰관
+    void ask("mcp__fitz__set_translation", { id: 5, text: "검사관이 마침내 왔다.", expectVersion: 5 }, { signal, toolUseID: "toolu_w", requestId: "r1" })
+    void ask("mcp__fitz__set_translation", { id: 5, text: "감찰관이 마침내 왔다.", expectVersion: 5 }, { signal, toolUseID: "toolu_r", requestId: "r2" })
+    await settle()
+    assert.deepEqual(asks().find((a) => a.toolUseId === "toolu_w")!.findings, [{ segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }])
+    assert.equal(asks().find((a) => a.toolUseId === "toolu_r")!.findings, undefined)
+    await host.close()
+  })
+
   test("a glossary term Claude would set waits for the translator, shown as it is and as it would be; allowed, it is set as Claude's", async () => {
     const { host, ops, asks, glossary } = await make("term")
     await host.start("t")

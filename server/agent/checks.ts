@@ -14,6 +14,12 @@ export function checkTranslations(book: BookReader, before: ReadonlyMap<number, 
   return runChecks(changes, { glossary: book.listGlossary(), placedNotes: (id) => book.placedNotes(id) })
 }
 
+/** What would be wrong with a paragraph if Claude's write were made: the same rules, from its translation when the turn
+ *  began, so the card says what the turn's end would. */
+export function checkWrite(book: BookReader, segmentId: number, before: string, after: string): Failure[] {
+  return runChecks([{ segmentId, source: book.getSegments([segmentId])[0]!.sourceText, before, after }], { glossary: book.listGlossary(), placedNotes: (id) => book.placedNotes(id) })
+}
+
 /** The failures as Claude is told them when its turn is sent back: where, what, and what would make it right — and
  *  leave to say one is right as it is, so that a right translation is not rewritten and the translator's word is not
  *  overruled by the glossary. */
