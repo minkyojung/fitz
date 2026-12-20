@@ -150,13 +150,15 @@
 
   /* The window's buttons are over the page, and do not grow with it: env() says where the title would begin after
      them, and is nothing in a browser and in full screen. The header is as tall as they need, less the margin above
-     and below it. What stands beside them (the sidebar's trigger) begins 12 px before that, as Electron leaves 20 px
-     after the buttons (measured 2026-12-06: the buttons end at 80, the title at 100): its icon 16 px after them. With
+     and below it. What stands beside them (the sidebar's trigger) begins where the buttons end, before where the title
+     would (measured 2026-12-20: the buttons end at 80, the title at 92): its icon 16 px after them. That is a share of
+     env(), not env() less 12 px: env() is in the page's pixels, which zoom shrinks and grows, and 12 of them at 150%
+     would put the trigger under the buttons. Rounded up, as env() is given in whole pixels and so a little short. With
      no buttons, 8 px in. */
   :root {
     color-scheme: light;
     --header-height: max(--spacing(12), calc(env(titlebar-area-height, 0px) - --spacing(4)));
-    --window-controls-x: max(calc(env(titlebar-area-x, 0px) - --spacing(3)), --spacing(2));
+    --window-controls-x: max(round(up, env(titlebar-area-x, 0px) * 80 / 92, 1px), --spacing(2));
     /* The middle, inset in the window: its corner as far in from the window's as it stands from its edge, for the two
        curves to run side by side. The window's corner is macOS's (measured 2026-12-06, the window captured without its
        shadow and a circle fitted to its edge: 16 px). shadcn's inset is 8 px with an 18 px corner, rounder than the

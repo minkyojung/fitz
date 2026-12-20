@@ -156,8 +156,8 @@ test("the page's header is the window's: level with its buttons, clear of them, 
   for (const zoom of [0.5, 0.8, 1, 1.5, 2]) {
     await launched.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(z), zoom)
     await expect.poll(() => page.evaluate(() => innerWidth)).toBe(Math.floor(width / zoom))
-    // where things come to rest, not where they pass on the way
-    await expect.poll(() => page.evaluate(() => document.getAnimations().length), { message: "all is still" }).toBe(0)
+    // where things come to rest, not where they pass on the way; one run by scrolling (the conversation's fade) is never done
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.timeline === document.timeline).length), { message: "all is still" }).toBe(0)
     // three of 14, 9 apart: the last one ends at 80
     expect((await rect("[data-slot=sidebar-trigger]")).x * zoom, `the trigger is right of the window's buttons at ${zoom}`).toBeGreaterThanOrEqual(80)
     const { y, height: tall } = await rect("header")
