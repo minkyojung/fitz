@@ -187,9 +187,13 @@ function Thread({ convId, draft, setDraft, know, changes, place, actions, head, 
   const wrote = items.flatMap((item) => (item.type === "tool" && WRITE_TOOLS.includes(item.name) && item.status === "done" ? [item.id] : []))
   const loaded = useLoad(wrote.join(" "), (signal) => (wrote.length ? request("agentChanges", { toolUseIds: wrote }, signal) : Promise.resolve(NO_CHANGES)), changes)
   const made = loaded.status === "ready" ? loaded.data : NO_CHANGES
+  // the versions the paragraphs judged in it are at now, for each verdict to say whether it checked them as they are
+  const judged = [...new Set(items.flatMap((item) => (item.type === "turn" && item.checks?.versions ? Object.keys(item.checks.versions).map(Number) : [])))]
+  const versions = useLoad(judged.join(" "), (signal) => (judged.length ? request("segmentVersions", { ids: judged }, signal) : Promise.resolve({})), changes)
   const writes = {
     standing: new Set(made.filter((change) => !change.undone).map((change) => change.toolUseId)),
     undone: new Set(made.filter((change) => change.undone).map((change) => change.toolUseId)),
+    ...(versions.status === "ready" && { versions: versions.data }),
   }
   /** Take back these writes of Claude's: the server says the book changed, and everything on screen is asked for again. */
   const undo = async (toolUseIds: string[]) => {

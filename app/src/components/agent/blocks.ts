@@ -30,6 +30,8 @@ export interface End {
   ms: number | null
   /** The app's verdict on what Claude wrote in it; none once all it wrote was taken back. */
   verdict: Checks | null
+  /** The paragraphs it judged that have changed since: it was given on another version of them. */
+  changed?: number[]
   /** The translator stopped it. */
   stopped: boolean
   /** It ended on Claude Code's own error: its code ("authentication_failed"…). */
@@ -47,6 +49,9 @@ export type Block =
 export interface Changes {
   standing: ReadonlySet<string>
   undone: ReadonlySet<string>
+  /** The versions the paragraphs verdicts were given on are at now (`segmentVersions`), by id; until they are known,
+   *  none. */
+  versions?: Readonly<Record<string, number>>
 }
 const NO_CHANGES: Changes = { standing: new Set(), undone: new Set() }
 
@@ -108,7 +113,9 @@ export function blocksOf({
       claude()
       const allUndone = tools.some((id) => changes.undone.has(id)) && !tools.some((id) => changes.standing.has(id))
       const stopped = item.reason === "stopped"
-      open!.end = { ms: item.ms, verdict: allUndone ? null : item.checks, stopped, error: !stopped && item.isError ? item.reason : null }
+      const { versions } = changes
+      const changed = item.checks?.versions && versions ? Object.entries(item.checks.versions).flatMap(([id, version]) => (versions[id] === version ? [] : [Number(id)])) : []
+      open!.end = { ms: item.ms, verdict: allUndone ? null : item.checks, ...(changed.length > 0 && { changed }), stopped, error: !stopped && item.isError ? item.reason : null }
       open = null
       tools = []
     } else if (item.type === "text") {

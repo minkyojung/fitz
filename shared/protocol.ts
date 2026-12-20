@@ -367,6 +367,9 @@ export const REQUESTS = {
   undo: { params: none, result: Change.nullable() },
   /** Do again the translator's change taken back last; null when there is none. */
   redo: { params: none, result: Change.nullable() },
+  /** The version each of these paragraphs is at, by id; one that is not there any more has none. What a verdict on
+   *  Claude's writes is held against: it says when it checked another version (shared/checks.ts). */
+  segmentVersions: { params: z.strictObject({ ids: z.array(z.int()).max(1000) }), result: z.record(z.string(), z.int()) },
   /** The changes these tool calls of Claude's made, oldest first. A call that changed nothing has none. */
   agentChanges: { params: z.strictObject({ toolUseIds: ToolUseIds }), result: z.array(AgentChange) },
   /** Take back the changes these tool calls of Claude's made — a conversation's, from a chosen turn on — newest first,

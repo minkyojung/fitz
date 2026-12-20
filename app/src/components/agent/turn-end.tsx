@@ -33,7 +33,7 @@ export function TurnEnd({ end }: { end: End }) {
           <BubbleContent>{errorSaid(end.error)}</BubbleContent>
         </Bubble>
       )}
-      {end.verdict && <TurnVerdict checks={end.verdict} />}
+      {end.verdict && <TurnVerdict checks={end.verdict} changed={end.changed} />}
       {(end.stopped || end.ms !== null) && (
         <MessageFooter className="gap-1.5 px-0 font-normal">
           {end.stopped && <span data-item="turn">Stopped</span>}

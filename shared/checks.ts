@@ -16,6 +16,9 @@ export const Checks = z.strictObject({
   checked: z.array(z.int()),
   /** What each check found, in order. All but the last were sent back to Claude; the last is the verdict. */
   rounds: z.array(z.array(Failure)),
+  /** The version each paragraph checked had when it was, by its id: one at another version now has changed since.
+   *  Verdicts kept before 2026-12-20 have none. */
+  versions: z.record(z.string(), z.int()).optional(),
   /** It could not be checked, and why: never a pass. */
   error: z.string().optional(),
 })

@@ -115,6 +115,7 @@ const MARKDOWN = `**¶5 (1장 다섯 번째 단락)**
 /** How a turn can end, by what is said under Claude's message. */
 const ENDED: { label: string; end: End }[] = [
   { label: "Checked", end: { ms: 4622, verdict: { checked: [3], rounds: [[]] }, stopped: false, error: null } },
+  { label: "Checked, and changed since", end: { ms: 4622, verdict: { checked: [3], rounds: [[]], versions: { 3: 6 } }, changed: [3], stopped: false, error: null } },
   { label: "Checked after being sent back twice", end: { ms: 18_486, verdict: { checked: [3, 4, 5, 6], rounds: [[{ segmentId: 3, kind: "term", term: "Mara", forms: ["마라"] }], [{ segmentId: 4, kind: "term", term: "inspector", forms: ["검사관"] }], []] }, stopped: false, error: null } },
   { label: "Something left wrong", end: { ms: 12_684, verdict: { checked: [3, 4], rounds: [[{ segmentId: 3, kind: "term", term: "Mara", forms: ["마라"] }, { segmentId: 4, kind: "note", noteId: 2, noteKind: "author", quote: "저울" }]] }, stopped: false, error: null } },
   { label: "Not checked", end: { ms: 64_000, verdict: { checked: [3], rounds: [], error: "the turn ended before it could be checked" }, stopped: false, error: null } },

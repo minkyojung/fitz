@@ -14,8 +14,20 @@ export function What({ failure: f }: { failure: Failure }) {
 }
 
 /** The app's verdict on what Claude wrote in a turn: checked, said in a word; what is left wrong, in the open, for the
- *  translator to see and decide; or that it could not be checked, which is never shown as checked. */
-export function TurnVerdict({ checks: { checked, rounds, error } }: { checks: Checks }) {
+ *  translator to see and decide; or that it could not be checked, which is never shown as checked. Paragraphs that have
+ *  changed since (`changed`) are said under it: it was given on what they were. */
+export function TurnVerdict({ checks, changed = [] }: { checks: Checks; changed?: number[] }) {
+  const verdict = <Verdict checks={checks} />
+  if (!changed.length) return verdict
+  return (
+    <>
+      {verdict}
+      <p data-verdict-changed className="text-xs text-muted-foreground">{paragraphs(changed)} {changed.length === 1 ? "has changed since it was" : "have changed since they were"} checked</p>
+    </>
+  )
+}
+
+function Verdict({ checks: { checked, rounds, error } }: { checks: Checks }) {
   if (error)
     return (
       <div data-verdict="unchecked" className="flex gap-1.5 text-xs text-muted-foreground">

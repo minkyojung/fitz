@@ -211,6 +211,10 @@ describe("the development copy of the book", () => {
     refused("undoAgent", { toolUseIds: "toolu_1" }, 400)
     refused("undoAgent", { toolUseIds: ["toolu_1", "' OR 1=1 --"] }, 400)
     refused("undoAgent", { toolUseIds: [7] }, 400)
+    refused("segmentVersions", { ids: ["1"] }, 400)
+    assert.deepEqual(answer(library, "segmentVersions", { ids: [] }), {})
+    const one = book.listSegments(first.id)[0]!
+    assert.deepEqual(answer(library, "segmentVersions", { ids: [one.id, 999_999] }), { [one.id]: one.version }, "one not there has none")
     refused("agentChanges", { toolUseIds: ["x".repeat(101)] }, 400)
     assert.deepEqual(answer(library, "agentChanges", { toolUseIds: ["toolu_nobody"] }), [])
     assert.deepEqual(answer(library, "undoAgent", { toolUseIds: ["toolu_nobody"] }), [])

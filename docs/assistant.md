@@ -139,7 +139,7 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 
 **언제 되돌려 보내나**(`host.ts`의 `checkTurn`): 새로 어긴 것이 있고, 3번이 안 됐고, 되돌려 받은 뒤 Claude가 다시 썼을 때. 다시 쓰지 않았으면(이대로가 맞다고 하거나, 번역자가 고치는 쓰기를 거절했으면) 남은 것은 번역자의 몫이다. 쓴 것이 없는 턴은 바로 끝난다.
 
-**판정**(`shared/checks.ts`, `agent_turn.checks`에 프로토타입과 같은 모양): `checked`는 본 단락, `rounds`는 검사마다 찾은 것이고 마지막이 판정이다. `error`가 있으면 검사하지 못한 것이고, 통과가 아니다.
+**판정**(`shared/checks.ts`, `agent_turn.checks`에 프로토타입과 같은 모양): `checked`는 본 단락, `rounds`는 검사마다 찾은 것이고 마지막이 판정이다. `versions`는 본 단락마다 검사할 때의 버전이다(2026-12-20부터, 그전 판정에는 없다). `error`가 있으면 검사하지 못한 것이고, 통과가 아니다.
 
 | 턴 | 판정 |
 |---|---|
@@ -149,7 +149,7 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 쓴 뒤 검사 없이 끝남(되돌려 받은 뒤 오류로 끝난 것도) | `error: "the turn ended before it could be checked"` |
 | 저장된 판정을 읽을 수 없음 | `error: "the verdict kept for this turn could not be read"` |
 
-화면은 턴 아래에 판정을 그린다(`turn-verdict.tsx`): 통과는 한 마디(`Checked ¶5 · sent back once`), 남은 것은 눌러야 보이게 숨기지 않고 한 줄씩, 검사 못 함은 이유와 함께. 그 턴의 쓰기를 모두 되돌렸으면 책에 없는 글에 대한 판정이므로 감춘다.
+화면은 턴 아래에 판정을 그린다(`turn-verdict.tsx`): 통과는 한 마디(`Checked ¶5 · sent back once`), 남은 것은 눌러야 보이게 숨기지 않고 한 줄씩, 검사 못 함은 이유와 함께. 그 턴의 쓰기를 모두 되돌렸으면 책에 없는 글에 대한 판정이므로 감춘다. 본 단락이 그 뒤에 바뀌었으면(지금 버전이 `versions`와 다르거나 단락이 없어졌으면) 판정 아래에 "¶5 has changed since it was checked"라고 한 줄 덧붙인다. 판정은 그때의 글에 대한 것이기 때문이다. 지금 버전은 `segmentVersions` 요청으로 받고, 책이 바뀔 때마다 다시 받는다.
 
 턴은 `result`로 끝난다. 보낸 때가 아니라 그때 다음 턴의 기록을 새로 시작한다(턴 도중에도 보낼 수 있다). 판정은 Claude Code의 말이 아니라서 접기가 모르고, 호스트가 턴 항목에 채운 뒤 화면에는 스냅샷을 한 번 더 보낸다.
 

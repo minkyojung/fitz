@@ -77,7 +77,10 @@ function verdictOf(turn: Turn, reason: string): Checks | null {
   const byId = (ids: Iterable<number>) => [...ids].sort((a, b) => a - b)
   const error = turn.error ?? (turn.judged ? null : "the turn ended before it could be checked")
   if (error) return { checked: byId(turn.wrote.keys()), rounds: turn.rounds, error }
-  return turn.checked.length ? { checked: byId(turn.checked), rounds: turn.rounds } : null
+  if (!turn.checked.length) return null
+  // each at the version it was checked at: the version Claude's last write left it at, as nothing was written since
+  const checked = byId(turn.checked)
+  return { checked, rounds: turn.rounds, versions: Object.fromEntries(checked.map((id) => [id, turn.wrote.get(id)!.version])) }
 }
 
 /** What the translator said to a write Claude asked to make — or that the turn stopped before they said anything. */
