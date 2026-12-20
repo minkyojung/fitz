@@ -8,8 +8,8 @@ import type { Level } from "./rule.ts"
 
 export type WikiRuleId = "cite-exists" | "link-exists" | "cite-every" | "numbers" | "cites-this-book"
 
-/** Something wrong in the wiki: by which rule, how much it weighs, and where — a fact by its id, an article by its
- *  entry's — said in a line. */
+/** Something wrong in the wiki: by which rule, how much it weighs, and where (“fact 12”, “the article on entry 3”),
+ *  said in a line. */
 export interface WikiFinding {
   rule: WikiRuleId
   level: Level
@@ -46,14 +46,14 @@ const RULES: WikiRule[] = [
     level: "invalid",
     check({ facts, sources }, book) {
       return facts.flatMap((fact) => {
-        if (!fact.evidence.length) return [{ at: fact.id, says: "it rests on nothing: a fact has at least one piece of evidence" }]
+        if (!fact.evidence.length) return [{ at: `fact ${fact.id}`, says: "it rests on nothing: a fact has at least one piece of evidence" }]
         return fact.evidence.flatMap((e) => {
-          if (e.kind === "source") return sources.some((s) => s.id === e.sourceId) ? [] : [{ at: fact.id, says: `it cites source ${e.sourceId}, which is not kept` }]
+          if (e.kind === "source") return sources.some((s) => s.id === e.sourceId) ? [] : [{ at: `fact ${fact.id}`, says: `it cites source ${e.sourceId}, which is not kept` }]
           if (e.kind !== "book") return []
           const text = book.sourceText(e.segmentId)
-          if (text === undefined) return [{ at: fact.id, says: `it cites ¶${e.segmentId}, which is not in the book` }]
+          if (text === undefined) return [{ at: `fact ${fact.id}`, says: `it cites ¶${e.segmentId}, which is not in the book` }]
           const n = timesIn(text, e.quote)
-          return n === 1 ? [] : [{ at: fact.id, says: `“${e.quote}” is ${n === 0 ? "not" : `${n} times`} in ¶${e.segmentId}` }]
+          return n === 1 ? [] : [{ at: `fact ${fact.id}`, says: `“${e.quote}” is ${n === 0 ? "not" : `${n} times`} in ¶${e.segmentId}` }]
         })
       })
     },
@@ -66,11 +66,11 @@ const RULES: WikiRule[] = [
       const entry = new Set(entries.map((e) => e.id))
       const fact = new Set(facts.map((f) => f.id))
       return [
-        ...facts.flatMap((f) => f.entryIds.filter((id) => !entry.has(id)).map((id) => ({ at: f.id, says: `it is about entry ${id}, which is not in the wiki` }))),
+        ...facts.flatMap((f) => f.entryIds.filter((id) => !entry.has(id)).map((id) => ({ at: `fact ${f.id}`, says: `it is about entry ${id}, which is not in the wiki` }))),
         ...articles.flatMap((a) => [
-          ...(entry.has(a.entryId) ? [] : [{ at: a.entryId, says: "the article's entry is not in the wiki" }]),
+          ...(entry.has(a.entryId) ? [] : [{ at: `the article on entry ${a.entryId}`, says: "the article's entry is not in the wiki" }]),
           ...sentencesOf(a).flatMap(({ where, sentence }) =>
-            sentence.factIds.filter((id) => !fact.has(id)).map((id) => ({ at: a.entryId, says: `${where}: ${opening(sentence.text)} cites ${id}, which is not a fact` })),
+            sentence.factIds.filter((id) => !fact.has(id)).map((id) => ({ at: `the article on entry ${a.entryId}`, says: `${where}: ${opening(sentence.text)} cites ${id}, which is not a fact` })),
           ),
         ]),
       ]
@@ -83,10 +83,10 @@ const RULES: WikiRule[] = [
     check({ facts, articles = [] }) {
       return articles.flatMap((a) =>
         sentencesOf(a).flatMap(({ where, sentence }) => {
-          if (!sentence.factIds.length) return [{ at: a.entryId, says: `${where}: ${opening(sentence.text)} cites nothing` }]
+          if (!sentence.factIds.length) return [{ at: `the article on entry ${a.entryId}`, says: `${where}: ${opening(sentence.text)} cites nothing` }]
           return sentence.factIds.flatMap((id) => {
             const f = facts.find((fact) => fact.id === id)
-            return f && !f.entryIds.includes(a.entryId) ? [{ at: a.entryId, says: `${where}: ${opening(sentence.text)} cites ${id}, which is not about this entry` }] : []
+            return f && !f.entryIds.includes(a.entryId) ? [{ at: `the article on entry ${a.entryId}`, says: `${where}: ${opening(sentence.text)} cites ${id}, which is not about this entry` }] : []
           })
         }),
       )
@@ -102,12 +102,12 @@ const RULES: WikiRule[] = [
       const factIssues = facts.flatMap((f) => {
         if (f.tags.includes("needs-source")) return []
         const said = new Set(f.evidence.flatMap((e) => numbersIn(e.kind === "calc" ? e.text : e.kind === "book" ? (book.sourceText(e.segmentId) ?? e.quote) : e.quote)))
-        return [...new Set(numbersIn(f.text))].filter((n) => !said.has(n)).map((n) => ({ at: f.id, says: `it has ${n}, which its evidence does not` }))
+        return [...new Set(numbersIn(f.text))].filter((n) => !said.has(n)).map((n) => ({ at: `fact ${f.id}`, says: `it has ${n}, which its evidence does not` }))
       })
       const articleIssues = articles.flatMap((a) =>
         sentencesOf(a).flatMap(({ where, sentence }) => {
           const said = new Set(sentence.factIds.flatMap((id) => numbersIn(facts.find((f) => f.id === id)?.text ?? "")))
-          return [...new Set(numbersIn(sentence.text))].filter((n) => !said.has(n)).map((n) => ({ at: a.entryId, says: `${where}: ${opening(sentence.text)} has ${n}, which no fact it cites has` }))
+          return [...new Set(numbersIn(sentence.text))].filter((n) => !said.has(n)).map((n) => ({ at: `the article on entry ${a.entryId}`, says: `${where}: ${opening(sentence.text)} has ${n}, which no fact it cites has` }))
         }),
       )
       return [...factIssues, ...articleIssues]
@@ -119,7 +119,7 @@ const RULES: WikiRule[] = [
     level: "note",
     check({ facts, sources }) {
       const citing = new Set(sources.filter((s) => s.citesThisBook).map((s) => s.id))
-      return facts.flatMap((f) => f.evidence.flatMap((e) => (e.kind === "source" && citing.has(e.sourceId) ? [{ at: f.id, says: `source ${e.sourceId} cites this book, so it cannot confirm it` }] : [])))
+      return facts.flatMap((f) => f.evidence.flatMap((e) => (e.kind === "source" && citing.has(e.sourceId) ? [{ at: `fact ${f.id}`, says: `source ${e.sourceId} cites this book, so it cannot confirm it` }] : [])))
     },
   },
 ]

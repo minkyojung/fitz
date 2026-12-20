@@ -12,7 +12,7 @@ import { ReviewList } from "./review-list"
 import { type EntryKind, factsOf, type InboxItem, type Wiki, type WikiEntry } from "./types"
 
 /** A page a layer in: an entry, or the things to review. */
-export type WikiPage = { at: "entry"; id: string } | { at: "review" }
+export type WikiPage = { at: "entry"; id: number } | { at: "review" }
 
 /** The way taken from the first layer, the page shown last: going from entry to entry adds to it, Back takes one off.
  *  Empty is the first layer. */
@@ -28,7 +28,7 @@ interface Pages {
 
 /** The wiki beside the paragraph being translated: who and what the paragraph names, and from there anywhere the
  *  wiki leads. What waits to be reviewed is the Wiki page's, not here: one place for it. */
-export function WikiPanel({ paragraph, entryIds, ...pages }: Pages & { paragraph: number; entryIds: string[] }) {
+export function WikiPanel({ paragraph, entryIds, ...pages }: Pages & { paragraph: number; entryIds: number[] }) {
   const { wiki, trail, onTrail } = pages
   if (trail.length) return <Inner {...pages} first="In this paragraph" />
   const named = entryIds.map((id) => wiki.entries.find((e) => e.id === id)).filter((e) => !!e)

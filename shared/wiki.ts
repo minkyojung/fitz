@@ -6,11 +6,11 @@
 export type EntryKind = "person" | "org" | "place" | "work" | "other" | "event"
 
 export interface WikiEntry {
-  id: string
+  id: number
   kind: EntryKind
   /** The Korean name, as the glossary or the translation has it. */
   name: string
-  /** The names the source calls it by. */
+  /** The names the source calls it by: the glossary's terms that name it (glossary.entry_id). */
   names: string[]
   /** Who or what it is, in a sentence or two (Korean): what a page about it opens with. */
   summary?: string
@@ -19,13 +19,13 @@ export interface WikiEntry {
 /** Where a fact is said: a paragraph of the book, an outside source, or a sum worked out. */
 export type Evidence =
   | { kind: "book"; segmentId: number; quote: string }
-  | { kind: "source"; sourceId: string; quote: string }
+  | { kind: "source"; sourceId: number; quote: string }
   | { kind: "calc"; text: string }
 
 export type FactTag = "author-view" | "computed-date" | "needs-source" | "memo" | "conversion" | "allusion" | "differs"
 
 export interface WikiFact {
-  id: string
+  id: number
   /** One sentence, in Korean. */
   text: string
   /** As precise as is known: 1899, 1899-03, 1899-03-30; a trailing ~ is “about”. */
@@ -33,7 +33,7 @@ export interface WikiFact {
   tags: FactTag[]
   /** The chapter it is said in (its first paragraph's). */
   chapter?: number
-  entryIds: string[]
+  entryIds: number[]
   evidence: Evidence[]
 }
 
@@ -41,7 +41,7 @@ export interface WikiFact {
 export type Tier = 1 | 2 | 3
 
 export interface WikiSource {
-  id: string
+  id: number
   tier: Tier
   title: string
   publisher: string
@@ -52,19 +52,19 @@ export interface WikiSource {
 
 /** What Claude found, waiting for the translator: a fact to add, or a source for a fact already there. */
 export type InboxItem =
-  | { id: string; kind: "fact"; fact: WikiFact }
-  | { id: string; kind: "source"; factId: string; sourceId: string; quote: string; reading: string; tag?: FactTag }
+  | { id: number; kind: "fact"; fact: WikiFact }
+  | { id: number; kind: "source"; factId: number; sourceId: number; quote: string; reading: string; tag?: FactTag }
 
 /** A sentence of an article, and the facts it is written from: every sentence has at least one. */
 export interface ArticleSentence {
   text: string
-  factIds: string[]
+  factIds: number[]
 }
 
 /** An entry's page as prose, an encyclopedia's way: written by Claude from the entry's facts alone, then read and kept or
  *  changed by the translator. The facts are its notes. */
 export interface Article {
-  entryId: string
+  entryId: number
   /** "draft" until the translator has read it. */
   status: "draft" | "kept"
   lead: ArticleSentence[]

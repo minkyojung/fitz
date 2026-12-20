@@ -17,4 +17,4 @@ export const TAG_LABEL: Record<FactTag, string> = {
 /** The order of a timeline: by the date as written, “about” as if exact. */
 export const dateKey = (fact: WikiFact) => (fact.date ?? "9999").replace("~", "")
 
-export const factsOf = (wiki: Wiki, entryId: string) => wiki.facts.filter((f) => f.entryIds.includes(entryId)).sort((a, b) => dateKey(a).localeCompare(dateKey(b)))
+export const factsOf = (wiki: Wiki, entryId: number) => wiki.facts.filter((f) => f.entryIds.includes(entryId)).sort((a, b) => dateKey(a).localeCompare(dateKey(b)))

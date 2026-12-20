@@ -19,7 +19,7 @@ export function EntryDetail({ entry, wiki, back, onBack, onOpen }: {
   /** Where Back goes, by name. */
   back: string
   onBack: () => void
-  onOpen: (entryId: string) => void
+  onOpen: (entryId: number) => void
 }) {
   const [allConnected, setAllConnected] = useState(false)
   const facts = factsOf(wiki, entry.id)
@@ -134,8 +134,8 @@ function Sources({ article, wiki, notes }: { article: Article; wiki: Wiki; notes
 }
 
 /** The entries an entry shares facts with, those it shares most with first. */
-function connections(wiki: Wiki, entryId: string, facts: WikiFact[]) {
-  const together = new Map<string, number>()
+function connections(wiki: Wiki, entryId: number, facts: WikiFact[]) {
+  const together = new Map<number, number>()
   for (const fact of facts) for (const id of fact.entryIds) if (id !== entryId) together.set(id, (together.get(id) ?? 0) + 1)
   return [...together]
     .map(([id, n]) => ({ other: wiki.entries.find((e) => e.id === id)!, together: n }))
@@ -144,7 +144,7 @@ function connections(wiki: Wiki, entryId: string, facts: WikiFact[]) {
 }
 
 /** A fact: its year and its sentence; opened, where it is said and who else it is about. */
-function FactRow({ fact, entryId, wiki, onOpen }: { fact: WikiFact; entryId: string; wiki: Wiki; onOpen: (entryId: string) => void }) {
+function FactRow({ fact, entryId, wiki, onOpen }: { fact: WikiFact; entryId: number; wiki: Wiki; onOpen: (entryId: number) => void }) {
   const others = fact.entryIds.filter((id) => id !== entryId).map((id) => wiki.entries.find((e) => e.id === id)).filter((e) => !!e)
   return (
     <li data-fact={fact.id} className="border-t">

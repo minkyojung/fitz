@@ -166,15 +166,15 @@ export function AppMock({ wiki, onAdd, onDiscard }: { wiki: Wiki; onAdd: (item: 
   )
 }
 
-interface Row { segmentId: number; entryIds: string[] }
+interface Row { segmentId: number; entryIds: number[] }
 
 /** Three paragraphs the wiki has most to say of: their numbers and the entries their facts name. */
 function paragraphs(wiki: Wiki): Row[] {
-  const named = new Map<number, Set<string>>()
+  const named = new Map<number, Set<number>>()
   for (const fact of wiki.facts)
     for (const e of fact.evidence)
       if (e.kind === "book") named.set(e.segmentId, new Set([...(named.get(e.segmentId) ?? []), ...fact.entryIds]))
-  const withNames = (ids: Set<string>) => [...ids].filter((id) => wiki.entries.find((e) => e.id === id)?.names.length)
+  const withNames = (ids: Set<number>) => [...ids].filter((id) => wiki.entries.find((e) => e.id === id)?.names.length)
   return [...named]
     .map(([segmentId, ids]) => ({ segmentId, entryIds: withNames(ids) }))
     .filter((row) => row.entryIds.length >= 2)
@@ -193,7 +193,7 @@ function ChapterMock({ wiki, rows, focused, onFocus, onName }: {
   onFocus: (segmentId: number) => void
   onName: (entry: WikiEntry, segmentId: number) => void
 }) {
-  const entry = (id: string) => wiki.entries.find((e) => e.id === id)!
+  const entry = (id: number) => wiki.entries.find((e) => e.id === id)!
   return (
     <div className="flex flex-col px-4 pb-8">
       <h1 className="py-2 text-lg font-medium">Chapter 6</h1>

@@ -57,66 +57,69 @@ describe("the rules on the wiki", () => {
     3: "The inspector came in the spring of 1886.",
   }
   const book = { sourceText: (id: number) => PARAGRAPHS[id] }
-  const fact = (id: string, text: string, more: Partial<WikiFact> = {}): WikiFact => ({ id, text, tags: [], entryIds: ["mara"], evidence: [{ kind: "book", segmentId: 2, quote: "Mara kept the ledger." }], ...more })
+  const MARA = 1
+  const HARBOR = 2
+  const fact = (id: number, text: string, more: Partial<WikiFact> = {}): WikiFact => ({ id, text, tags: [], entryIds: [MARA], evidence: [{ kind: "book", segmentId: 2, quote: "Mara kept the ledger." }], ...more })
   const wiki = (more: Partial<Wiki> = {}): Wiki => ({
-    entries: [{ id: "mara", kind: "person", name: "마라", names: ["Mara"] }, { id: "harbor", kind: "place", name: "항구", names: ["harbor"] }],
-    facts: [fact("f1", "마라는 장부를 맡았다."), fact("f2", "1885년 마라는 상자 1,200개를 셌다.")],
+    entries: [{ id: MARA, kind: "person", name: "마라", names: ["Mara"] }, { id: HARBOR, kind: "place", name: "항구", names: ["harbor"] }],
+    facts: [fact(1, "마라는 장부를 맡았다."), fact(2, "1885년 마라는 상자 1,200개를 셌다.")],
     sources: [],
     inbox: [],
     ...more,
   })
   const found = (w: Wiki) => checkWiki(w, book).map(({ rule, level, at, says }: WikiFinding) => `${level} ${rule} ${at}: ${says}`)
+  const kept = (evidence: WikiFact["evidence"]) => wiki({ facts: [fact(1, "마라는 장부를 맡았다.", { evidence })] })
 
   test("a wiki that holds together has nothing found", () => {
     assert.deepEqual(found(wiki()), [])
   })
 
   test("a fact rests on words that are in their paragraph, once, and on sources that are kept — or it cannot be written", () => {
-    assert.deepEqual(found(wiki({ facts: [fact("f1", "마라는 장부를 맡았다.", { evidence: [] })] })), ["invalid cite-exists f1: it rests on nothing: a fact has at least one piece of evidence"])
-    assert.deepEqual(found(wiki({ facts: [fact("f1", "마라는 장부를 맡았다.", { evidence: [{ kind: "book", segmentId: 2, quote: "Mara lost the ledger." }] })] })), ["invalid cite-exists f1: “Mara lost the ledger.” is not in ¶2"])
-    assert.deepEqual(found(wiki({ facts: [fact("f1", "마라는 장부를 맡았다.", { evidence: [{ kind: "book", segmentId: 2, quote: "the ledger" }] })] })), ["invalid cite-exists f1: “the ledger” is 2 times in ¶2"])
-    assert.deepEqual(found(wiki({ facts: [fact("f1", "마라는 장부를 맡았다.", { evidence: [{ kind: "book", segmentId: 9, quote: "Mara" }] })] })), ["invalid cite-exists f1: it cites ¶9, which is not in the book"])
-    assert.deepEqual(found(wiki({ facts: [fact("f1", "마라는 장부를 맡았다.", { evidence: [{ kind: "source", sourceId: "s1", quote: "Mara" }] })] })), ["invalid cite-exists f1: it cites source s1, which is not kept"])
+    assert.deepEqual(found(kept([])), ["invalid cite-exists fact 1: it rests on nothing: a fact has at least one piece of evidence"])
+    assert.deepEqual(found(kept([{ kind: "book", segmentId: 2, quote: "Mara lost the ledger." }])), ["invalid cite-exists fact 1: “Mara lost the ledger.” is not in ¶2"])
+    assert.deepEqual(found(kept([{ kind: "book", segmentId: 2, quote: "the ledger" }])), ["invalid cite-exists fact 1: “the ledger” is 2 times in ¶2"])
+    assert.deepEqual(found(kept([{ kind: "book", segmentId: 9, quote: "Mara" }])), ["invalid cite-exists fact 1: it cites ¶9, which is not in the book"])
+    assert.deepEqual(found(kept([{ kind: "source", sourceId: 1, quote: "Mara" }])), ["invalid cite-exists fact 1: it cites source 1, which is not kept"])
   })
 
   test("what is named is there: a fact's entries, an article's entry, the facts an article cites", () => {
-    assert.deepEqual(found(wiki({ facts: [fact("f1", "마라는 장부를 맡았다.", { entryIds: ["mara", "nobody"] })] })), ["invalid link-exists f1: it is about entry nobody, which is not in the wiki"])
-    const article = { entryId: "ghost", status: "draft" as const, lead: [{ text: "유령은 장부를 맡았다.", factIds: ["f9"] }], sections: [] }
+    assert.deepEqual(found(wiki({ facts: [fact(1, "마라는 장부를 맡았다.", { entryIds: [MARA, 8] })] })), ["invalid link-exists fact 1: it is about entry 8, which is not in the wiki"])
+    const article = { entryId: 9, status: "draft" as const, lead: [{ text: "유령은 장부를 맡았다.", factIds: [9] }], sections: [] }
     assert.deepEqual(found(wiki({ articles: [article] })), [
-      "invalid link-exists ghost: the article's entry is not in the wiki",
-      "invalid link-exists ghost: lead: “유령은 장부를 맡았다.” cites f9, which is not a fact",
+      "invalid link-exists the article on entry 9: the article's entry is not in the wiki",
+      "invalid link-exists the article on entry 9: lead: “유령은 장부를 맡았다.” cites 9, which is not a fact",
     ])
   })
 
   test("an article says only what its facts do: every sentence cites some, each about its entry", () => {
     const article = {
-      entryId: "harbor", status: "draft" as const,
+      entryId: HARBOR, status: "draft" as const,
       lead: [{ text: "항구는 일찍 깨어났다.", factIds: [] }],
-      sections: [{ title: "Ledger", sentences: [{ text: "마라가 장부를 맡았다.", factIds: ["f1"] }] }],
+      sections: [{ title: "Ledger", sentences: [{ text: "마라가 장부를 맡았다.", factIds: [1] }] }],
     }
     assert.deepEqual(found(wiki({ articles: [article] })), [
-      "fix cite-every harbor: lead: “항구는 일찍 깨어났다.” cites nothing",
-      "fix cite-every harbor: Ledger: “마라가 장부를 맡았다.” cites f1, which is not about this entry",
+      "fix cite-every the article on entry 2: lead: “항구는 일찍 깨어났다.” cites nothing",
+      "fix cite-every the article on entry 2: Ledger: “마라가 장부를 맡았다.” cites 1, which is not about this entry",
     ])
   })
 
   test("a fact's numbers are in where it is said — its paragraph whole, its sum, words read as numbers — but for one marked as needing a source", () => {
-    const harbor = (text: string, more: Partial<WikiFact> = {}) => fact("f1", text, { entryIds: ["harbor"], evidence: [{ kind: "book", segmentId: 1, quote: "Eleven boats went out" }], ...more })
+    const harbor = (text: string, more: Partial<WikiFact> = {}) => fact(1, text, { entryIds: [HARBOR], evidence: [{ kind: "book", segmentId: 1, quote: "Eleven boats went out" }], ...more })
     assert.deepEqual(found(wiki({ facts: [harbor("다섯 시, 배 11척이 나갔다.")] })), [], "eleven, and the 5 of the sentence before")
-    assert.deepEqual(found(wiki({ facts: [harbor("배 12척이 나갔다.")] })), ["fix numbers f1: it has 12, which its evidence does not"])
+    assert.deepEqual(found(wiki({ facts: [harbor("배 12척이 나갔다.")] })), ["fix numbers fact 1: it has 12, which its evidence does not"])
     assert.deepEqual(found(wiki({ facts: [harbor("배 12척이 나갔다.", { tags: ["needs-source"] })] })), [], "it says already that it needs a source")
     const sum = harbor("11척은 하루 22번 오갔다.", { evidence: [{ kind: "book", segmentId: 1, quote: "Eleven boats went out" }, { kind: "calc", text: "11 × 2 = 22" }] })
     assert.deepEqual(found(wiki({ facts: [sum] })), [])
   })
 
   test("an article sentence's numbers are in the facts it cites: a number nothing says cannot come in", () => {
-    const article = { entryId: "mara", status: "draft" as const, lead: [{ text: "마라는 1885년 상자 1,200개를 셌다.", factIds: ["f2"] }, { text: "1870년부터 장부를 맡았다.", factIds: ["f1"] }], sections: [] }
-    assert.deepEqual(found(wiki({ articles: [article] })), ["fix numbers mara: lead: “1870년부터 장부를 맡았다.” has 1870, which no fact it cites has"])
+    const article = { entryId: MARA, status: "draft" as const, lead: [{ text: "마라는 1885년 상자 1,200개를 셌다.", factIds: [2] }, { text: "1870년부터 장부를 맡았다.", factIds: [1] }], sections: [] }
+    assert.deepEqual(found(wiki({ articles: [article] })), ["fix numbers the article on entry 1: lead: “1870년부터 장부를 맡았다.” has 1870, which no fact it cites has"])
   })
 
   test("a source that cites this book is said, as it cannot confirm it", () => {
-    const sources = [{ id: "s1", tier: 3 as const, title: "Harbors", publisher: "An encyclopedia", url: "https://example.org/harbors", citesThisBook: true }]
-    const cited = fact("f1", "마라는 장부를 맡았다.", { evidence: [{ kind: "book", segmentId: 2, quote: "Mara kept the ledger." }, { kind: "source", sourceId: "s1", quote: "Mara kept a ledger" }] })
-    assert.deepEqual(found(wiki({ sources, facts: [cited] })), ["note cites-this-book f1: source s1 cites this book, so it cannot confirm it"])
+    const sources = [{ id: 1, tier: 3 as const, title: "Harbors", publisher: "An encyclopedia", url: "https://example.org/harbors", citesThisBook: true }]
+    const cited = fact(1, "마라는 장부를 맡았다.", { evidence: [{ kind: "book", segmentId: 2, quote: "Mara kept the ledger." }, { kind: "source", sourceId: 1, quote: "Mara kept a ledger" }] })
+    assert.deepEqual(found(wiki({ sources, facts: [cited] })), ["note cites-this-book fact 1: source 1 cites this book, so it cannot confirm it"])
   })
 })
