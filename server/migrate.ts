@@ -93,6 +93,57 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE comment ADD COLUMN external INTEGER NOT NULL DEFAULT 0 CHECK (external IN (0, 1))`)
     },
   },
+  {
+    // The book's wiki (shared/wiki.ts, server/wiki.ts): entries — who and what the book is about, named by the glossary's
+    // terms that point to them — facts, one Korean sentence each about some of them, and the evidence each rests on: words
+    // of a paragraph, of an outside source, or a sum worked out. A fact's evidence is kept in order, and goes with it.
+    to: 6,
+    name: "the book's wiki",
+    changes: { wiki_entry: 0, wiki_source: 0, wiki_fact: 0, wiki_fact_entry: 0, wiki_evidence: 0 },
+    up(db) {
+      db.exec(`CREATE TABLE wiki_entry (
+        id      INTEGER PRIMARY KEY,
+        kind    TEXT NOT NULL CHECK (kind IN ('person', 'org', 'place', 'work', 'other', 'event')),
+        name    TEXT NOT NULL CHECK (trim(name) <> ''),  -- in Korean
+        summary TEXT                                     -- NULL = none yet
+      );
+      ALTER TABLE glossary ADD COLUMN entry_id INTEGER REFERENCES wiki_entry(id);
+      CREATE TABLE wiki_source (
+        id              INTEGER PRIMARY KEY,
+        tier            INTEGER NOT NULL CHECK (tier IN (1, 2, 3)),  -- a record of the time, a study, an encyclopedia
+        title           TEXT NOT NULL,
+        publisher       TEXT NOT NULL,
+        url             TEXT NOT NULL,
+        cites_this_book INTEGER NOT NULL DEFAULT 0 CHECK (cites_this_book IN (0, 1))
+      );
+      CREATE TABLE wiki_fact (
+        id   INTEGER PRIMARY KEY,
+        text TEXT NOT NULL CHECK (trim(text) <> ''),       -- one sentence, in Korean
+        date TEXT,                                         -- 1899, 1899-03, 1899-03-30; ~ after for "about"; NULL = none
+        tags TEXT NOT NULL DEFAULT '[]'                    -- JSON array of shared/wiki.ts FACT_TAGS
+      );
+      CREATE TABLE wiki_fact_entry (
+        fact_id  INTEGER NOT NULL REFERENCES wiki_fact(id) ON DELETE CASCADE,
+        entry_id INTEGER NOT NULL REFERENCES wiki_entry(id),
+        PRIMARY KEY (fact_id, entry_id)
+      );
+      CREATE TABLE wiki_evidence (
+        id         INTEGER PRIMARY KEY,
+        fact_id    INTEGER NOT NULL REFERENCES wiki_fact(id) ON DELETE CASCADE,
+        ord        INTEGER NOT NULL,                       -- its place among the fact's evidence
+        kind       TEXT NOT NULL CHECK (kind IN ('book', 'source', 'calc')),
+        segment_id INTEGER REFERENCES segment(id),         -- book: the paragraph
+        source_id  INTEGER REFERENCES wiki_source(id),     -- source: the source
+        quote      TEXT,                                   -- book, source: the words, as they are there
+        text       TEXT,                                   -- calc: the sum
+        CHECK ((kind = 'book' AND segment_id IS NOT NULL AND quote IS NOT NULL AND source_id IS NULL AND text IS NULL)
+            OR (kind = 'source' AND source_id IS NOT NULL AND quote IS NOT NULL AND segment_id IS NULL AND text IS NULL)
+            OR (kind = 'calc' AND text IS NOT NULL AND segment_id IS NULL AND source_id IS NULL AND quote IS NULL))
+      );
+      CREATE INDEX wiki_evidence_fact ON wiki_evidence(fact_id);
+      CREATE INDEX wiki_evidence_segment ON wiki_evidence(segment_id);`)
+    },
+  },
 ]
 export const LATEST = MIGRATIONS.length
 

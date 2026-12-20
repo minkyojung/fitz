@@ -8,7 +8,7 @@ import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import { COPY, newBook } from "../testing.ts"
+import { bookCopy, newBook } from "../testing.ts"
 import { planResync, type Plan, type Step } from "./plan.ts"
 
 const doc = (text: string) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] })
@@ -217,8 +217,9 @@ describe("planning a move to another edition", () => {
 
   // The real book and its new import (dev-data/reimport, made by hand from the publisher's PDF: not in every checkout).
   const IMPORT = process.env.FITZ_REIMPORT ?? resolve(import.meta.dirname, "../../dev-data/reimport/out/book.db")
-  test("the real book: every paragraph of either book is in the plan once, and the pairs keep their order", { skip: !existsSync(IMPORT) && `no new import at ${IMPORT}` }, () => {
-    const old = new DatabaseSync(COPY, { readOnly: true })
+  test("the real book: every paragraph of either book is in the plan once, and the pairs keep their order", { skip: !existsSync(IMPORT) && `no new import at ${IMPORT}` }, async () => {
+    // the book as the app has it, as scripts/resync.ts plans on it: brought to this app's version first
+    const old = new DatabaseSync((await bookCopy(dir, "migrated")).path, { readOnly: true })
     const next = new DatabaseSync(IMPORT, { readOnly: true })
     opened.push(old, next)
     const plan = planResync(old, next)

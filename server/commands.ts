@@ -18,6 +18,7 @@ import { LATEST } from "./migrate.ts"
 import { MEMOS } from "./memos.ts"
 import { NOTES } from "./notes.ts"
 import { STRUCTURE } from "./structure.ts"
+import { WIKI } from "./wiki.ts"
 
 /** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
 export interface By {
@@ -94,6 +95,7 @@ const COMMANDS: Record<string, Command> = {
   ...GLOSSARY,
   ...NOTES,
   ...MEMOS,
+  ...WIKI,
 }
 
 /** A field of a logged change's command. */
@@ -104,13 +106,16 @@ function touches(row: Row): string[] {
   const segmentIds = JSON.parse(String(row.segment_ids)) as number[]
   switch (row.name) {
     case "updateSegment":
+      return segmentIds.map((id) => `seg:${id}`)
     case "splitSegment":
     case "unsplit":
     case "mergeWithNext":
     case "unmerge":
     case "insertSegment":
     case "deleteSegment":
-      return segmentIds.map((id) => `seg:${id}`)
+      // and where a paragraph's evidence for the wiki is: a fact quoting it and a change of what paragraphs there are
+      // cannot be taken back past each other
+      return segmentIds.flatMap((id) => [`seg:${id}`, `struct:${id}`])
     case "setGlossaryTerm":
     case "removeGlossaryWord":
       // the same word under another case is the same term: there is only ever one of them
@@ -127,6 +132,21 @@ function touches(row: Row): string[] {
     case "deleteMemo":
       // a memo is changed on its own, as a note is
       return [`memo:${paramOf(row, "id")}`]
+    case "addEntry":
+    case "setEntry":
+    case "deleteEntry": {
+      // and the glossary's terms it names: a term changed later stands in the way of taking its naming back
+      const terms = (JSON.parse(String(row.params)) as { terms?: string[] }).terms ?? []
+      return [`entry:${paramOf(row, "id")}`, ...terms.map((term) => `term:${term.toLowerCase()}`)]
+    }
+    case "addSource":
+    case "deleteSource":
+      return [`source:${paramOf(row, "id")}`]
+    case "addFact":
+    case "setFact":
+    case "deleteFact":
+      // not the paragraphs it quotes, whose words may change without it: only what paragraphs there are
+      return [`fact:${paramOf(row, "id")}`, ...segmentIds.map((id) => `struct:${id}`)]
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)

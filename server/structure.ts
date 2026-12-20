@@ -11,7 +11,7 @@ import { docText } from "../shared/doc.ts"
 import { type Command, type Row, checkVersion, getSegment, segmentOut, sent, textDoc } from "./command-kit.ts"
 
 /** Tables whose rows belong to one paragraph (each has `segment_id`). The source-side ones carry offsets into its text. */
-const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick"] as const
+export const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence"] as const
 type Moved = Partial<Record<(typeof BELONGING)[number], number[]>>
 
 type TextNode = { type: "text"; text: string; marks?: { type: string }[] }
@@ -89,6 +89,7 @@ const MOVE: Record<(typeof BELONGING)[number], string> = {
   agent_suggestion: "UPDATE agent_suggestion SET segment_id = ? WHERE id = ?",
   drill_card: "UPDATE drill_card SET segment_id = ? WHERE id = ?",
   drill_pick: "UPDATE drill_pick SET segment_id = ? WHERE id = ?",
+  wiki_evidence: "UPDATE wiki_evidence SET segment_id = ? WHERE id = ?",
 }
 
 /** Move what belongs to paragraph `from` — or only the rows named in `only` — to `to`, offsets into the source by
@@ -159,7 +160,9 @@ export const STRUCTURE: Record<string, Command> = {
       `INSERT INTO segment(id, chapter_id, idx, kind, page_start, page_end, source_doc, source_text, ocr_text, verified, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 'untranslated')`,
     ).run(p.tailId ?? null, Number(cur.chapter_id), Number(cur.idx) + 1, String(cur.kind), Number(cur.page_end), Number(cur.page_end), JSON.stringify(tailDoc), tail).lastInsertRowid)
-    const inTail = { note: ids(db, "SELECT id FROM note WHERE segment_id = ? AND src_start >= ?", p.id, p.offset), comment: ids(db, "SELECT id FROM comment WHERE segment_id = ? AND side = 'source' AND src_start >= ?", p.id, p.offset) }
+    // a fact's quote goes with the part that has it; one the cut goes through stays, and the wiki's rules say it is gone
+    const quotedInTail = db.prepare("SELECT id, quote FROM wiki_evidence WHERE segment_id = ?").all(p.id).filter((r) => !head.includes(String(r.quote)) && tail.includes(String(r.quote))).map((r) => Number(r.id))
+    const inTail = { note: ids(db, "SELECT id FROM note WHERE segment_id = ? AND src_start >= ?", p.id, p.offset), comment: ids(db, "SELECT id FROM comment WHERE segment_id = ? AND side = 'source' AND src_start >= ?", p.id, p.offset), wiki_evidence: quotedInTail }
     moveBelonging(db, p.id, tailId, -shift, inTail)
     setBoxes(db, tailId, boxesOf(db, p.id))
     return {
