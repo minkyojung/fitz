@@ -1,0 +1,25 @@
+/* The site's own sheet: one narrow column of words on a light ground, set in Figtree (docs/demo.md). Not the app's
+   stylesheet: the page shows the app in clips, and draws none of its components. */
+@import "tailwindcss";
+@import "@fontsource-variable/figtree";
+
+@theme {
+  --font-sans: "Figtree Variable", ui-sans-serif, system-ui, sans-serif;
+  /* the ground; what is read (quiet); what is named (strong); the faintest, for dates and marks; a line */
+  --color-ground: oklch(0.99 0 0);
+  --color-quiet: oklch(0.52 0 0);
+  --color-strong: oklch(0.2 0 0);
+  --color-faint: oklch(0.7 0 0);
+  --color-line: oklch(0.92 0 0);
+  /* the one accent: the blue the app gives its notes */
+  --color-accent: oklch(0.55 0.17 255);
+}
+
+@layer base {
+  html {
+    @apply bg-ground font-sans text-quiet antialiased;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--color-accent) 18%, transparent);
+  }
+}

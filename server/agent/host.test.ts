@@ -4,22 +4,24 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { after, before, describe, test } from "node:test"
+import { after, before, describe, mock, test } from "node:test"
 
 import { foldAll } from "../../shared/fold.ts"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
 import type { Checks } from "../../shared/checks.ts"
-import { WRITE_TOOLS, type Ask } from "../../shared/live-protocol.ts"
+import { WRITE_TOOLS, type Ask, type ModelChoice, type Place } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
+import { openSettings } from "../settings.ts"
 import { fixtureBook } from "./fixture-book.ts"
 import type { Sent } from "./egress.ts"
 import { createAgentHost, type HostEvent } from "./host.ts"
 import { FIXTURE_PARAGRAPHS } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
-import { DEFAULTS, type Session, type SessionConfig } from "./session.ts"
-import { recording, stubSessions, stubStore } from "./stub-session.ts"
+import { DEFAULTS, TRANSLATOR_PRINCIPLES, type Session, type SessionConfig } from "./session.ts"
+import type { Plan } from "./usage.ts"
+import { STUB_CONTEXT, STUB_MODELS, STUB_PLAN, recording, stubSessions, stubStore } from "./stub-session.ts"
 import { makeWrite } from "./tools.ts"
 
 /** The preview of a write of a translation, as these tests expect it to be. */
@@ -51,7 +53,7 @@ describe("the host of the conversations", () => {
     sql?.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  const make = (name = "talk", { idleMs, closingMs = 0, egress }: { idleMs?: number; closingMs?: number; egress?: (sent: Sent) => void } = {}) => {
+  const make = (name = "talk", { idleMs, closingMs = 0, egress, askModels, settings }: { idleMs?: number; closingMs?: number; egress?: (sent: Sent) => void; askModels?: () => Promise<ModelChoice[] | null>; settings?: ReturnType<typeof openSettings> } = {}) => {
     const sessions = stubSessions(name)
     const store = stubStore(name)
     // ending takes a while, as Claude Code's does (0.4–0.5 s): it writes its file on its way out
@@ -59,7 +61,7 @@ describe("the host of the conversations", () => {
       const session = sessions.open(config)
       return closingMs ? { ...session, close: async () => { await new Promise((r) => setTimeout(r, closingMs)); await session.close() } } : session
     }
-    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }), ...(egress && { egress }) })
+    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession, ...(idleMs !== undefined && { idleMs }), ...(egress && { egress }), ...(askModels && { askModels }), ...(settings && { settings }) })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
     return { host, sessions, store, heard }
@@ -115,6 +117,117 @@ describe("the host of the conversations", () => {
     await assert.rejects(broken.host.send("conv-unkept", "보내지 않을 말"), /disk full/)
     assert.deepEqual(broken.sessions.opened.map((s) => s.sent), [[]])
     await broken.host.close()
+  })
+
+  test("a search of the web and a page read go unasked, each recorded before it goes; one not recorded, or of this computer, does not go", async () => {
+    const kept: Sent[] = []
+    const { host, sessions, heard } = make("web", { egress: (sent) => { kept.push(sent) } })
+    await host.start("conv-web")
+    await host.send("conv-web", "웹에서 찾아 줘.")
+    await settle()
+    const uses = recording("web").flatMap((m) => (m.type === "assistant" ? (m.message.content as { type: string; id?: string; name?: string; input?: unknown }[]) : [])).filter((b) => b.type === "tool_use")
+    assert.deepEqual(uses.map((u) => u.name), ["WebSearch", "WebFetch"])
+    assert.deepEqual(kept, [
+      { convId: "conv-web", kind: "message", text: "웹에서 찾아 줘." },
+      ...uses.map((u) => ({ convId: "conv-web", kind: "web", tool: u.name, toolUseId: u.id, text: JSON.stringify(u.input) })),
+    ])
+    // nobody was asked, and both are done in the conversation
+    assert.deepEqual(heard.filter((e) => e.type === "ask"), [])
+    const opened = (await host.open("conv-web"))!
+    assert.deepEqual(opened.asks, [])
+    assert.deepEqual(opened.state.items.flatMap((i) => (i.type === "tool" ? [[i.name, i.status]] : [])), [["WebSearch", "done"], ["WebFetch", "done"]])
+
+    const ask = sessions.opened[0]!.config.ask!
+    const signal = new AbortController().signal
+    const local = await ask("WebFetch", { url: "http://127.0.0.1:5173/book.pdf", prompt: "x" }, { signal, toolUseID: "toolu_local", requestId: "r1" })
+    assert.deepEqual(local, { behavior: "deny", message: "Pages on this computer or its local network cannot be read." })
+    assert.equal(kept.length, 3, "what does not go is not recorded")
+    await host.close()
+
+    const broken = make("web", { egress: (sent) => { if (sent.kind === "web") throw new Error("disk full") } })
+    await broken.host.start("conv-web-unkept")
+    await broken.host.send("conv-web-unkept", "웹에서 찾아 줘.")
+    const unkept = await broken.sessions.opened[0]!.config.ask!("WebSearch", { query: "x" }, { signal, toolUseID: "toolu_unkept", requestId: "r2" })
+    assert.deepEqual(unkept, { behavior: "deny", message: "fitz could not record this use of the web, so it did not go." })
+    await broken.host.close()
+  })
+
+  /** Places in the invented book, and the notes describePlace makes of them (place.test.ts). */
+  const AT_3: Place = { chapterId: 1, onScreen: [1, 5], at: { segmentId: 3, side: "target", words: null } }
+  const NOTE_3 = "The translator is in the chapter “1: The Harbor” (chapterId 1), with ¶1–¶5 on screen.\nThey are at ¶3, in its translation, which is empty so far."
+  const AT_5: Place = { chapterId: 1, onScreen: null, at: { segmentId: 5, side: "source", words: "the inspector finally came" } }
+  const NOTE_5 = "The translator is in the chapter “1: The Harbor” (chapterId 1).\nThey chose these words in ¶5's source: “the inspector finally came”"
+
+  test("where the translator is goes with their message as a note, recorded as it goes; a place the book does not have adds none", async () => {
+    const kept: Sent[] = []
+    const { host, sessions } = make("talk", { egress: (sent) => { kept.push(sent) } })
+    await host.start("conv-place")
+    await host.send("conv-place", "이거 무슨 뜻이야?", AT_3)
+    await settle()
+    await host.send("conv-place", "고마워")
+    await settle()
+    await host.send("conv-place", "여기는?", { chapterId: 99, onScreen: null, at: null })
+    await settle()
+    assert.deepEqual(sessions.opened[0]!.notes, [NOTE_3, null, null])
+    // the message first, then its note as Claude Code takes it
+    assert.deepEqual(kept.filter((k) => k.kind !== "tool"), [
+      { convId: "conv-place", kind: "message", text: "이거 무슨 뜻이야?" },
+      { convId: "conv-place", kind: "context", text: NOTE_3 },
+      { convId: "conv-place", kind: "message", text: "고마워" },
+      { convId: "conv-place", kind: "message", text: "여기는?" },
+    ])
+    await host.close()
+  })
+
+  test("each note goes with its own message — the same words twice too, in the order sent — and only once", async () => {
+    const kept: Sent[] = []
+    // Claude Code asks for the note when it takes the message, which may be later (mid-turn): here, when the test says
+    let context: SessionConfig["context"]
+    const sessions = stubSessions("talk")
+    const host = createAgentHost({
+      book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), egress: (sent) => { kept.push(sent) },
+      openSession: (config) => {
+        context = config.context
+        return sessions.open({ ...config, context: undefined })
+      },
+    })
+    await host.start("conv-notes")
+    await host.send("conv-notes", "이것도", AT_3)
+    await host.send("conv-notes", "이것도", AT_5)
+    await host.send("conv-notes", "그리고", AT_3)
+    assert.equal(context!("그리고"), NOTE_3)
+    assert.equal(context!("이것도"), NOTE_3)
+    assert.equal(context!("이것도"), NOTE_5)
+    assert.equal(context!("이것도"), null, "taken once")
+    assert.equal(context!("보낸 적 없는 말"), null)
+    assert.deepEqual(kept.filter((k) => k.kind === "context").map((k) => k.text), [NOTE_3, NOTE_3, NOTE_5])
+    await host.close()
+  })
+
+  test("a note that cannot be recorded does not go; notes not taken when Claude Code goes go with it", async () => {
+    let context: SessionConfig["context"]
+    const sessions = stubSessions("talk")
+    const host = createAgentHost({
+      book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"),
+      egress: (sent) => { if (sent.kind === "context") throw new Error("disk full") },
+      openSession: (config) => {
+        context = config.context
+        return sessions.open({ ...config, context: undefined })
+      },
+    })
+    await host.start("conv-unnoted")
+    await host.send("conv-unnoted", "이거", AT_3)
+    // the session's hook lets the message go without it (session.test.ts)
+    assert.throws(() => context!("이거"), /disk full/)
+    await settle()
+    await host.send("conv-unnoted", "이거", AT_5)
+    sessions.opened[0]!.die()
+    await settle()
+    await host.send("conv-unnoted", "저거")
+    await settle()
+    assert.equal(sessions.opened.length, 2)
+    assert.equal(context!("이거"), null, "the note of the Claude Code that went is gone with it")
+    await host.close()
   })
 
   test("the conversation's session id and each turn's end are kept in the book's records", async () => {
@@ -250,23 +363,36 @@ describe("the host of the conversations", () => {
   })
 
   // ── a Claude Code left idle is ended, and started again on the next message ──
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  // the idle time on a clock the test moves (node:test's mock timers), not the machine's: a busy machine, whose timers
+  // fire late, says the same. What a message sets off runs to its end meanwhile (setImmediate is not mocked: it lets the
+  // host's promises and the stub's work go on); then the clock is moved, and what was due by then has run.
+  type Clock = { mock: { timers: { enable: (o: { apis: "setTimeout"[] }) => void; tick: (ms: number) => void } } }
+  const clocked = (t: Clock) => t.mock.timers.enable({ apis: ["setTimeout"] })
+  const ran = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  const elapse = async (t: Clock, ms: number) => {
+    t.mock.timers.tick(ms)
+    await ran()
+  }
   const turns = async (host: ReturnType<typeof make>["host"], convId: string) => (await host.open(convId))!.state.items.filter((i) => i.type === "turn").length
 
-  test("a Claude Code idle for the idle time is ended; the next message starts another on the same session, nothing lost", async () => {
+  test("a Claude Code idle for the idle time is ended; the next message starts another on the same session, nothing lost", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 40 })
     await host.start("idle-1")
     await host.send("idle-1", "하나")
-    await settle()
+    await ran()
     const sessionId = (await host.open("idle-1"))!.state.sessionId
+    await elapse(t, 39)
     assert.equal(sessions.opened[0]!.closed, false, "not yet")
-    await wait(100)
+    await elapse(t, 1)
     assert.equal(sessions.opened[0]!.closed, true, "ended once idle long enough")
     assert.equal((await host.open("idle-1"))!.working, false)
     assert.equal(await turns(host, "idle-1"), 1, "what was said stays")
 
     await host.send("idle-1", "둘")
-    await settle()
+    await ran()
     assert.equal(sessions.opened.length, 2)
     assert.equal(sessions.opened[1]!.config.resume, sessionId)
     assert.deepEqual(sessions.opened[1]!.sent, ["둘"])
@@ -274,41 +400,306 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
-  test("a message within the idle time keeps the same Claude Code, and its time starts over from the new turn's end", async () => {
+  test("how much is used is asked of the conversation's Claude Code while it runs; the plan's limits as last said once it has gone", async (t) => {
+    clocked(t)
+    const { host, sessions } = make("talk", { idleMs: 40 })
+    await host.start("use-1")
+    // nothing has run yet: nothing is asked, and nothing is started to ask it
+    assert.deepEqual(await host.usage("use-1"), { context: null, plan: null })
+    assert.equal(sessions.opened.length, 0)
+
+    await host.send("use-1", "하나")
+    await ran()
+    assert.deepEqual(await host.usage("use-1"), { context: STUB_CONTEXT, plan: STUB_PLAN })
+    assert.equal(sessions.opened[0]!.usageAsked, 2)
+
+    // gone idle: the context is that Claude Code's, gone with it; the plan's limits are the account's, and stay
+    await elapse(t, 40)
+    assert.equal(sessions.opened[0]!.closed, true)
+    assert.deepEqual(await host.usage("use-1"), { context: null, plan: STUB_PLAN })
+    // another conversation, never run, hears the account's limits too
+    await host.start("use-2")
+    assert.deepEqual(await host.usage("use-2"), { context: null, plan: STUB_PLAN })
+    assert.equal(sessions.opened.length, 1, "nothing was started to be asked")
+    await host.close()
+  })
+
+  test("a conversation's model and effort: as kept, chosen before Claude Code runs and when it does, heard by every page", async () => {
+    const { host, sessions, heard } = make("talk")
+    const begun = await host.start("pick-1")
+    assert.deepEqual(begun.choice, { model: DEFAULTS.model, effort: DEFAULTS.effort })
+    // no Claude Code to ask which models there are (a stand-in session's host has none): not known until one has said
+    assert.equal(await host.models("pick-1"), null)
+    assert.equal(sessions.opened.length, 0)
+
+    // chosen before any runs: kept, said, and the Claude Code started next is run so
+    await host.choose("pick-1", { model: "claude-haiku-5-5", effort: "low" })
+    assert.deepEqual(heard.filter((e) => e.type === "snapshot" && e.convId === "pick-1").at(-1)?.type === "snapshot" && (heard.filter((e) => e.type === "snapshot").at(-1) as { choice: unknown }).choice, { model: "claude-haiku-5-5", effort: "low" })
+    assert.deepEqual({ ...sql.prepare("SELECT model, effort FROM agent_conversation WHERE id = 'pick-1'").get() }, { model: "claude-haiku-5-5", effort: "low" })
+    await host.send("pick-1", "하나")
+    await settle()
+    assert.deepEqual([sessions.opened[0]!.config.model, sessions.opened[0]!.config.effort], ["claude-haiku-5-5", "low"])
+    assert.deepEqual(await host.models("pick-1"), STUB_MODELS)
+
+    // chosen while it runs: said to it at once; an effort the model cannot run at is the nearest it can
+    await host.choose("pick-1", { model: "claude-haiku-5-5", effort: "max" })
+    assert.deepEqual(sessions.opened[0]!.chosen, [{ model: "claude-haiku-5-5", effort: "high" }])
+    assert.deepEqual((await host.open("pick-1"))!.choice, { model: "claude-haiku-5-5", effort: "high" })
+    // a model Claude Code does not offer is refused, and nothing changes
+    await assert.rejects(host.choose("pick-1", { model: "claude-nothing-1", effort: "low" }), /not a model Claude Code offers/)
+    assert.deepEqual((await host.open("pick-1"))!.choice, { model: "claude-haiku-5-5", effort: "high" })
+    await host.close()
+  })
+
+  test("a new conversation starts at the choice the translator made last, or at the one set in the settings — of a model offered", async () => {
+    const settings = openSettings(join(dir, "starting", "settings.json"))
+    const { host, sessions } = make("talk", { settings, askModels: async () => STUB_MODELS })
+    const row = (id: string) => ({ ...sql.prepare("SELECT model, effort FROM agent_conversation WHERE id = ?").get(id) })
+    assert.deepEqual((await host.start("start-1")).choice, DEFAULTS)
+
+    // a choice made is kept in the settings, and the next new conversation starts at it — kept, and run so
+    await host.choose("start-1", { model: "claude-haiku-5-5", effort: "high" })
+    assert.deepEqual(settings.get().lastChoice, { model: "claude-haiku-5-5", effort: "high" })
+    assert.deepEqual((await host.start("start-2")).choice, { model: "claude-haiku-5-5", effort: "high" })
+    assert.deepEqual(row("start-2"), { model: "claude-haiku-5-5", effort: "high" })
+    await host.send("start-2", "하나")
+    await settle()
+    assert.deepEqual([sessions.opened[0]!.config.model, sessions.opened[0]!.config.effort], ["claude-haiku-5-5", "high"])
+
+    // one set in the settings: every new conversation starts at it, whatever was chosen since
+    settings.save({ newConversationChoice: { model: "claude-opus-5-5", effort: "max" } })
+    await host.choose("start-2", { model: "claude-haiku-5-5", effort: "low" })
+    assert.deepEqual(settings.get().lastChoice, { model: "claude-haiku-5-5", effort: "low" })
+    assert.deepEqual((await host.start("start-3")).choice, { model: "claude-opus-5-5", effort: "max" })
+
+    // a model no longer offered, once what is offered is known: the default instead
+    assert.deepEqual(await host.models(), STUB_MODELS)
+    settings.save({ newConversationChoice: { model: "claude-gone-1", effort: "high" } })
+    assert.deepEqual((await host.start("start-4")).choice, DEFAULTS)
+
+    // a conversation there already keeps its own
+    assert.deepEqual((await host.start("start-2")).choice, { model: "claude-haiku-5-5", effort: "low" })
+    await host.close()
+  })
+
+  test("a Claude Code is started with the translator's principles as the book keeps them now, or with the app's own", async () => {
+    const { host, sessions } = make("talk")
+    await host.start("rules-1")
+    await host.send("rules-1", "하나")
+    await settle()
+    assert.equal(sessions.opened[0]!.config.principles, TRANSLATOR_PRINCIPLES)
+    writer.setPrinciples("1. 존댓말로 옮긴다.")
+    try {
+      await host.start("rules-2")
+      await host.send("rules-2", "둘")
+      await settle()
+      assert.equal(sessions.opened[1]!.config.principles, "1. 존댓말로 옮긴다.")
+    } finally {
+      writer.setPrinciples(null)
+    }
+    await host.close()
+  })
+
+  test("which models there are, while no conversation's Claude Code runs: asked of one started for that alone, once for all who ask", async () => {
+    let asked = 0
+    let answer: (models: ModelChoice[] | null) => void = () => {}
+    const { host, sessions } = make("talk", { askModels: () => { asked++; return new Promise((resolve) => { answer = resolve }) } })
+    await host.start("cat-1")
+    // asked twice before it has answered: one asking
+    const both = Promise.all([host.models("cat-1"), host.models("cat-2")])
+    answer(STUB_MODELS)
+    assert.deepEqual(await both, [STUB_MODELS, STUB_MODELS])
+    assert.equal(asked, 1)
+    // known: not asked again, and no conversation's Claude Code was started to ask
+    assert.deepEqual(await host.models("cat-1"), STUB_MODELS)
+    assert.equal(asked, 1)
+    assert.equal(sessions.opened.length, 0)
+    // known, a model it does not offer is refused before any Claude Code has run
+    await assert.rejects(host.choose("cat-1", { model: "claude-nothing-1", effort: "low" }), /not a model Claude Code offers/)
+    await host.close()
+  })
+
+  test("which models there are, not answered or not read: none, said, and asked again the next time", async () => {
+    let asked = 0
+    const answers: (() => Promise<ModelChoice[] | null>)[] = [async () => { throw new Error("no Claude Code") }, async () => null, async () => STUB_MODELS]
+    const { host } = make("talk", { askModels: () => answers[asked++]!() })
+    const said = mock.method(console, "error", () => {})
+    try {
+      assert.equal(await host.models("cat-1"), null)
+      assert.match(String(said.mock.calls[0]?.arguments.join(" ")), /models could not be asked: no Claude Code/)
+      assert.equal(await host.models("cat-1"), null)
+      assert.deepEqual(await host.models("cat-1"), STUB_MODELS)
+      assert.equal(asked, 3)
+    } finally {
+      said.mock.restore()
+    }
+    await host.close()
+  })
+
+  test("a model that declined, answered by another for the session: the conversation's model is that one, kept and told", async () => {
+    const sessions = stubSessions("talk")
+    // Claude Code says it before the turn's end (not recorded: made as the SDK's types say)
+    const declined = (scope: string) => ({ type: "system", subtype: "model_refusal_fallback", trigger: "refusal", direction: "retry", scope, original_model: "claude-opus-5-5", fallback_model: "claude-haiku-5-5", request_id: null, content: "…", uuid: `d-${scope}`, session_id: "s" })
+    const openSession = (config: SessionConfig): Session => {
+      const session = sessions.open(config)
+      return { ...session, messages: (async function* () {
+        for await (const message of session.messages) {
+          if (message.type === "result") yield* [declined("local"), declined("session")] as unknown as SDKMessage[]
+          yield message
+        }
+      })() }
+    }
+    const settings = openSettings(join(dir, "fallback", "settings.json"))
+    const host = createAgentHost({ book, writer, records, settings, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession, askModels: async () => STUB_MODELS })
+    const heard: HostEvent[] = []
+    host.watch((event) => heard.push(event))
+    await host.start("fall-1")
+    await host.models("fall-1")
+    await host.choose("fall-1", { model: "claude-opus-5-5", effort: "max" })
+    await host.send("fall-1", "하나")
+    await settle()
+    // a subagent's leaves it; the session's is the conversation's from now on, at the nearest effort the model can run
+    const choice = { model: "claude-haiku-5-5", effort: "high" }
+    assert.deepEqual((await host.open("fall-1"))!.choice, choice)
+    assert.deepEqual({ ...sql.prepare("SELECT model, effort FROM agent_conversation WHERE id = 'fall-1'").get() }, choice)
+    assert.deepEqual(heard.flatMap((e) => (e.type === "snapshot" && e.convId === "fall-1" ? [e.choice] : [])).at(-1), choice)
+    // Claude Code was not told: it is running at it already
+    assert.deepEqual(sessions.opened[0]!.chosen, [])
+    // and it is not the translator's choice: a new conversation starts at the one they made
+    assert.deepEqual(settings.get().lastChoice, { model: "claude-opus-5-5", effort: "max" })
+    await host.close()
+  })
+
+  test("what is said goes under the uuid the page made for it: Claude Code says it back under that, and its turn is kept under it", async () => {
+    const { host, sessions } = make("talk")
+    await host.start("uuid-1")
+    const uuid = "6f1c7a52-3d0e-4b8a-9c2f-1a2b3c4d5e6f"
+    await host.send("uuid-1", "첫 장을 읽어 줘.", null, uuid)
+    await settle()
+    const state = (await host.open("uuid-1"))!.state
+    assert.deepEqual(state.items.filter((i) => i.type === "user").map((i) => i.uuid), [uuid])
+    assert.deepEqual(state.items.flatMap((i) => (i.type === "turn" ? [i.userUuid] : [])), [uuid])
+    assert.deepEqual(sessions.opened[0]!.sent, ["첫 장을 읽어 줘."])
+    await host.close()
+  })
+
+  test("a conversation is named from how it begins: told as it is given, without saying it is not at work, and kept", async () => {
+    const { host, heard } = make("talk")
+    assert.equal((await host.start("name-1")).title, null)
+    await host.send("name-1", "첫 장을 읽어 줘.\n둘째 줄")
+    await settle()
+    // only the name: a snapshot said before Claude Code has begun would say it is not at work
+    assert.deepEqual(heard.filter((e) => e.type === "titled"), [{ type: "titled", convId: "name-1", title: "첫 장을 읽어 줘." }])
+    assert.equal((await host.open("name-1"))!.title, "첫 장을 읽어 줘.")
+    // named once: what is said next does not rename it
+    await host.send("name-1", "다음")
+    await settle()
+    assert.equal(heard.filter((e) => e.type === "titled").length, 1)
+    await host.close()
+  })
+
+  test("each model's week the running Claude Code leaves out is asked once of one started for it, then kept", async () => {
+    const week = { label: "Current week (all models)", percent: 49, resetsAt: "2026-12-06T23:00:00+00:00" }
+    const fable = { label: "Current week (Fable)", percent: 58, resetsAt: "2026-12-06T23:00:00+00:00" }
+    const sessions = stubSessions("talk")
+    // as one in the middle of a conversation answers: from what it has kept, each model's week not said
+    let answer: Plan = { windows: [week], scoped: null }
+    const openSession = (config: SessionConfig): Session => ({ ...sessions.open(config), planUsage: async () => answer })
+    let asked = 0
+    const host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession, askPlan: async () => { asked++; return { windows: [week], scoped: [fable] } } })
+    await host.start("plan-1")
+    await host.send("plan-1", "하나")
+    await settle()
+    const labels = async () => (await host.usage("plan-1")).plan?.windows.map((w) => w.label)
+    assert.deepEqual(await labels(), ["Current week (all models)", "Current week (Fable)"])
+    assert.equal(asked, 1)
+    // known now: shown as last known, not asked again
+    assert.deepEqual(await labels(), ["Current week (all models)", "Current week (Fable)"])
+    assert.equal(asked, 1)
+    // said by the running one: as it says; said empty: none
+    answer = { windows: [week], scoped: [{ ...fable, percent: 61 }] }
+    assert.deepEqual((await host.usage("plan-1")).plan?.windows.at(-1)?.percent, 61)
+    answer = { windows: [week], scoped: [] }
+    assert.deepEqual(await labels(), ["Current week (all models)"])
+    answer = { windows: [week], scoped: null }
+    assert.deepEqual(await labels(), ["Current week (all models)"])
+    assert.equal(asked, 1)
+    await host.close()
+  })
+
+  test("each model's week that cannot be asked is left out, and the rest is shown", async () => {
+    const sessions = stubSessions("talk")
+    const openSession = (config: SessionConfig): Session => ({ ...sessions.open(config), planUsage: async () => ({ windows: [{ label: "Current week (all models)", percent: 49, resetsAt: null }], scoped: null }) })
+    const said = mock.method(console, "error", () => {})
+    const host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession, askPlan: async () => { throw new Error("no Claude Code") } })
+    try {
+      await host.start("plan-2")
+      await host.send("plan-2", "하나")
+      await settle()
+      assert.deepEqual((await host.usage("plan-2")).plan?.windows.map((w) => w.label), ["Current week (all models)"])
+      assert.match(String(said.mock.calls[0]?.arguments.join(" ")), /week of the plan could not be asked: no Claude Code/)
+    } finally {
+      said.mock.restore()
+      await host.close()
+    }
+  })
+
+  test("what Claude Code cannot answer of how much is used is none, and the rest is answered", async () => {
+    const sessions = stubSessions("talk")
+    const store = stubStore("talk")
+    const openSession = (config: SessionConfig): Session => ({ ...sessions.open(config), planUsage: async () => { throw new Error("the usage endpoint is down") } })
+    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession })
+    await host.start("use-3")
+    await host.send("use-3", "하나")
+    await settle()
+    assert.deepEqual(await host.usage("use-3"), { context: STUB_CONTEXT, plan: null })
+    await host.close()
+  })
+
+  test("a message within the idle time keeps the same Claude Code, and its time starts over from the new turn's end", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 120 })
     await host.start("idle-2")
     await host.send("idle-2", "하나")
-    await settle()
-    await wait(70)
+    await ran()
+    await elapse(t, 70)
     await host.send("idle-2", "둘")
-    await settle()
-    await wait(70)
-    // 160 ms since the first turn's end, 90 since the second's
+    await ran()
+    await elapse(t, 119)
+    // 189 ms since the first turn's end, 119 since the second's
     assert.equal(sessions.opened.length, 1)
     assert.equal(sessions.opened[0]!.closed, false)
     assert.deepEqual(sessions.opened[0]!.sent, ["하나", "둘"])
-    await wait(120)
+    await elapse(t, 1)
     assert.equal(sessions.opened[0]!.closed, true)
     await host.close()
   })
 
-  test("a message sent while an idle Claude Code is ending is not lost: it waits, and goes to the next on the same session", async () => {
+  test("a message sent while an idle Claude Code is ending is not lost: it waits, and goes to the next on the same session", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 30, closingMs: 150 })
     await host.start("idle-3")
     await host.send("idle-3", "하나")
-    await settle()
+    await ran()
     const sessionId = (await host.open("idle-3"))!.state.sessionId
-    await wait(60) // idle long enough: ending, which takes 150 ms
+    await elapse(t, 30) // idle long enough: ending, which takes 150 ms
     assert.equal(sessions.opened[0]!.closed, false, "still ending")
-    await host.send("idle-3", "둘")
-    await settle()
+    const sending = host.send("idle-3", "둘")
+    await ran()
+    assert.equal(sessions.opened.length, 1, "it waits for the one ending")
+    await elapse(t, 150)
+    await sending
+    await ran()
     assert.equal(sessions.opened[0]!.closed, true)
     assert.deepEqual(sessions.opened[0]!.sent, ["하나"], "nothing went to the one ending")
     assert.equal(sessions.opened.length, 2)
     assert.equal(sessions.opened[1]!.config.resume, sessionId)
     assert.deepEqual(sessions.opened[1]!.sent, ["둘"])
     assert.equal(await turns(host, "idle-3"), 2)
-    await host.close()
+    // the next one takes as long to end
+    const closing = host.close()
+    await elapse(t, 150)
+    await closing
   })
 
   test("a turn that ended for want of a sign-in ends its Claude Code at once: the next message starts one with the sign-in as it is then", async () => {
@@ -326,14 +717,15 @@ describe("the host of the conversations", () => {
     await host.close()
   })
 
-  test("a host that closes leaves no idle time running behind it", async () => {
+  test("a host that closes leaves no idle time running behind it", async (t) => {
+    clocked(t)
     const { host, sessions } = make("talk", { idleMs: 60 })
     await host.start("idle-4")
     await host.send("idle-4", "하나")
-    await settle()
+    await ran()
     await host.close()
     assert.equal(sessions.opened[0]!.closed, true)
-    await wait(120)
+    await elapse(t, 120)
     assert.equal(sessions.opened.length, 1, "nothing started again")
   })
 

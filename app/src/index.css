@@ -26,6 +26,8 @@
     --color-chart-2: var(--chart-2);
     --color-chart-1: var(--chart-1);
     --color-ring: var(--ring);
+    --color-note: var(--note);
+    --color-memo: var(--memo);
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
@@ -68,6 +70,10 @@
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
+    /* a note in the book's text: its number, and the words it is on — a tint, apart from the terms' grey */
+    --note: oklch(0.55 0.17 255);
+    /* a translation memo's words: a highlighter's, apart from the notes' tint and the terms' grey */
+    --memo: oklch(0.8 0.16 85);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
@@ -81,7 +87,9 @@
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
+    /* a sidebar item hovered, pressed or chosen: shadcn's 0.97 was 1.05 : 1 on the sidebar's 0.985, all but unseen;
+       0.93 is 1.18 : 1, as the dark theme's own pair (0.269 on 0.205) is */
+    --sidebar-accent: oklch(0.93 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
@@ -103,6 +111,8 @@
     --accent: oklch(0.269 0 0);
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
+    --note: oklch(0.72 0.13 255);
+    --memo: oklch(0.78 0.14 85);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
@@ -130,13 +140,48 @@
 }
 
 @layer base {
-  /* The window's buttons are over the page, and do not grow with it: env() says where they end, and is nothing in a
-     browser and in full screen. The header is as tall as they need, less the margin above and below it; what stands
-     first in it begins after them, less the margin and the padding it has already. */
+  /* No scrollbar anywhere: everything still scrolls by wheel, trackpad and keys. */
+  * {
+    scrollbar-width: none !important;
+  }
+  *::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* The window's buttons are over the page, and do not grow with it: env() says where the title would begin after
+     them, and is nothing in a browser and in full screen. The header is as tall as they need, less the margin above
+     and below it. What stands beside them (the sidebar's trigger) begins where the buttons end, before where the title
+     would (measured 2026-12-20: the buttons end at 80, the title at 92): its icon 16 px after them. That is a share of
+     env(), not env() less 12 px: env() is in the page's pixels, which zoom shrinks and grows, and 12 of them at 150%
+     would put the trigger under the buttons. Rounded up, as env() is given in whole pixels and so a little short. With
+     no buttons, 8 px in. */
   :root {
     color-scheme: light;
     --header-height: max(--spacing(12), calc(env(titlebar-area-height, 0px) - --spacing(4)));
-    --titlebar-inset: max(0px, calc(env(titlebar-area-x, 0px) - --spacing(5)));
+    --window-controls-x: max(round(up, env(titlebar-area-x, 0px) * 80 / 92, 1px), --spacing(2));
+    /* The middle, inset in the window: its corner as far in from the window's as it stands from its edge, for the two
+       curves to run side by side. The window's corner is macOS's (measured 2026-12-06, the window captured without its
+       shadow and a circle fitted to its edge: 16 px). shadcn's inset is 8 px with an 18 px corner, rounder than the
+       window's; 4 and 12 here, and the sidebar is as far in as the middle (--frame-gap). */
+    --window-radius: 16px;
+    /* how far in the sidebar's content stands: its own padding (shadcn's inset sidebar) and an item's (shadcn's plain
+       item; its luma item has 12). Together, the window's buttons' x (16, electron/main.ts): what is in an item starts
+       on their line, and a chosen item's ground is as wide as the controls over it */
+    --sidebar-pad: 8px;
+    --item-pad: 8px;
+    --frame-gap: 4px;
+    --frame-radius: calc(var(--window-radius) - var(--frame-gap));
+    /* how long a line of the book is at most (.reading), and so how wide each of the source and its translation stands
+       side by side: the two in the middle, the room a wide window leaves on either side of them alike */
+    --measure: 38rem;
+    /* where the window's buttons have their middle: half the title area Electron leaves them (21 down, 14 tall: 28),
+       or as much without them. What is in the middle, the sidebar's trigger and the headers are level with it; the
+       middle keeps inside what lifts its header that far (--frame-lift: none now), and a button at its corner stands
+       as far from its side as from its top (--header-end) */
+    --titlebar-centre: calc(env(titlebar-area-height, 56px) / 2);
+    --frame-lift: max(0px, calc(var(--titlebar-centre) - var(--header-height) / 2 - var(--frame-gap)));
+    --controls-top: calc(var(--titlebar-centre) - var(--header-height) / 2);
+    --header-end: calc(var(--frame-lift) + (var(--header-height) - --spacing(8)) / 2);
     }
   .dark {
     color-scheme: dark;
@@ -149,7 +194,7 @@
     @apply border-border outline-ring/50;
     }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
     }
   html {
     @apply font-sans;
@@ -162,7 +207,7 @@
   .reading {
     font-size: 0.9375rem;
     line-height: 1.65;
-    max-width: 38rem;
+    max-width: var(--measure);
     text-wrap: pretty;
     white-space: break-spaces;
     overflow-wrap: break-word;

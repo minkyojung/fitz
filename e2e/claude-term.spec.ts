@@ -5,7 +5,7 @@ import { expect, test } from "./server.ts"
 
 test.use({ recording: "term", inventedBook: true })
 
-test("the card shows the term's forms before and after; allowed, the glossary has the new one, and Undo from here takes it back", async ({ page, door, sql }) => {
+test("the card shows the term's forms before and after; allowed, the glossary has the new one, and Undo changes takes it back", async ({ page, door, sql }) => {
   const agreed = () => sql.prepare("SELECT translation FROM glossary WHERE term = 'inspector'").get()?.translation
   const { panel, composer, ask } = await openPanel(page, door)
   await composer.fill("용어집에서 inspector의 확정 표기를 '감독관'으로 바꿔 줘.")
@@ -21,10 +21,10 @@ test("the card shows the term's forms before and after; allowed, the glossary ha
   await ask.getByRole("button", { name: "Allow", exact: true }).click()
   await expect(ask).toHaveCount(0)
   await expect.poll(agreed).toBe("감독관")
-  await expect(panel.locator("[data-item=tool][data-status=done]").filter({ hasText: "set_glossary_term" })).toHaveCount(1)
+  await expect(panel.locator("[data-item=tool][data-tool=set_glossary_term][data-status=done]")).toHaveCount(1)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
 
-  await panel.getByRole("button", { name: "Undo from here" }).click()
+  await panel.getByRole("button", { name: "Undo changes" }).click()
   await expect.poll(agreed).toBe("감찰관")
   await expect(panel.locator("[data-item=tool][data-undone]")).toHaveCount(1)
 })

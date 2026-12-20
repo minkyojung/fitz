@@ -7,8 +7,10 @@ const untranslated = (sql: DatabaseSync) => {
   const s = sql.prepare("SELECT id, chapter_id FROM segment WHERE target_doc IS NULL AND id NOT IN (SELECT segment_id FROM draft) ORDER BY chapter_id DESC, idx DESC LIMIT 1").get()!
   return { id: Number(s.id), chapterId: Number(s.chapter_id) }
 }
-/** The writes the save itself makes; everything else asked for is the page reading the book again. */
-const WRITES = new Set(["saveDraft", "dropDraft", "updateSegment"])
+/** The writes the save makes — its own, and keeping where the translator now is (Tab goes on to the next paragraph: the
+ *  window's place is kept, as it is whenever it changes, sooner or later after the save); everything else asked for is
+ *  the page reading the book again. */
+const WRITES = new Set(["saveDraft", "dropDraft", "updateSegment", "saveSettings"])
 
 test("one save asks for the book again once", async ({ page, door, sql }) => {
   const { id, chapterId } = untranslated(sql)
@@ -33,7 +35,7 @@ test("one save asks for the book again once", async ({ page, door, sql }) => {
   await expect(badge).toHaveText(`${done! + 1}/${total}`)
   await expect(target).toHaveText("한 번만 다시 묻는 번역")
   // the save's own word of it and the server's are one change; what no change touches is not asked for again
-  expect(asked).toEqual({ listChapters: 1, listGlossary: 1, listSegments: 1, listNotes: 1 })
+  expect(asked).toEqual({ listChapters: 1, listGlossary: 1, listSegments: 1, listNotes: 1, listMemos: 1 })
 })
 
 test("a connection that drops asks for everything again", async ({ page, door }) => {

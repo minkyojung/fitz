@@ -24,15 +24,19 @@ const marksIn = (text: string, glossary: GlossaryEntry[]) => {
   }
   return n
 }
-/** A translated paragraph, with a term whose agreed form its translation has, the form being in it once. */
+/** A translated paragraph, with a term whose agreed form its translation has, the form being in it once — a term alone
+ *  in its mark, so that what the mark says is missing is that term and no other. (Terms that overlap are one mark, which
+ *  names them all: "terms that overlap…" below. The development copy has such a pair, Sam the Banana Man and Banana
+ *  Man, in a paragraph translated on 2026-12-04 that comes before any other this finds.) */
 function agreeing(sql: DatabaseSync) {
   const glossary = glossaryOf(sql)
   for (const id of chapterIds(sql))
     for (const s of segmentsOf(sql, id)) {
       if (!s.target || s.target.includes("\n")) continue
-      // of places that overlap, the one the mark is named by
-      const entry = findTerms(s.source, glossary).filter((p, i, all) => !all.slice(0, i).some((q) => q.end > p.start)).map((p) => p.entry).find((e) => e.translation && !e.aliases && s.target!.split(e.translation).length === 2)
-      if (entry && !missingForms(findTerms(s.source, glossary).map((p) => p.entry), s.target).length) return { segment: s, entry }
+      const places = findTerms(s.source, glossary)
+      const alone = places.filter((p) => !places.some((q) => q !== p && q.start < p.end && p.start < q.end))
+      const entry = alone.map((p) => p.entry).find((e) => e.translation && !e.aliases && s.target!.split(e.translation).length === 2)
+      if (entry && !missingForms(places.map((p) => p.entry), s.target).length) return { segment: s, entry }
     }
   throw new Error("the copy has no such paragraph")
 }

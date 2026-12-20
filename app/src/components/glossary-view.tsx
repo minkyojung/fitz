@@ -46,7 +46,7 @@ export function GlossaryView({ terms, onChanged, onGo }: {
             }}
           />
         </InputGroup>
-        <PopoverTrigger handle={handle} payload={{ term: null }} render={<Button variant="outline" />}>
+        <PopoverTrigger handle={handle} payload={{ term: null }} data-term-trigger="" render={<Button variant="outline" />}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
           Add term
         </PopoverTrigger>
@@ -73,7 +73,7 @@ export function GlossaryView({ terms, onChanged, onGo }: {
             {shown.map((t) => (
               <TableRow key={t.term} data-term={t.term}>
                 <TableCell lang="en">
-                  <PopoverTrigger handle={handle} payload={{ term: t.term }} render={<Button variant="ghost" size="sm" className="-ml-3" />}>
+                  <PopoverTrigger handle={handle} payload={{ term: t.term }} data-term-trigger={t.term} render={<Button variant="ghost" size="sm" className="-ml-3" />}>
                     {t.term}
                   </PopoverTrigger>
                 </TableCell>

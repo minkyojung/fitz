@@ -27,7 +27,7 @@ test("a write is shown before it is made, appears in the book when allowed, and 
   // it is in the book, and on the page without a reload
   await expect(target(page, 3)).toContainText(third!.text)
   expect(text(3)).toBe(third!.text)
-  await expect(panel.locator("[data-item=tool][data-status=done]").filter({ hasText: "set_translation" })).toHaveCount(1)
+  await expect(panel.locator("[data-item=tool][data-tool=set_translation][data-status=done]")).toHaveCount(1)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
 
   // nothing was wrong with it: checked, and said in a word
@@ -43,7 +43,7 @@ test("a write is shown before it is made, appears in the book when allowed, and 
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
 
   // each turn that wrote can be taken back from; from the first, both go
-  const undo = panel.getByRole("button", { name: "Undo from here" })
+  const undo = panel.getByRole("button", { name: "Undo changes" })
   await expect(undo).toHaveCount(2)
   // not over a change the translator made since: then none of them is taken back, and the reason is said
   const mine = await api("updateSegment", { id: 4, patch: { targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "번역자가 고친 번역" }] }] } }, expectVersion: Number(sql.prepare("SELECT version FROM segment WHERE id = 4").get()?.version) })

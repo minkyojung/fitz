@@ -30,7 +30,7 @@ test("an author's note translated and a translator's note added: shown, allowed,
   await expect(list.locator("[data-note-id]")).toHaveCount(2)
   await expect(target(page, 2).locator("[data-note-mark]")).not.toHaveCount(0)
 
-  await panel.getByRole("button", { name: "Undo from here" }).click()
+  await panel.getByRole("button", { name: "Undo changes" }).click()
   await expect(list.locator("[data-note-id]")).toHaveCount(1)
   await expect.poll(notes).toEqual(before)
   await expect(panel.locator("[data-item=tool][data-undone]")).toHaveCount(2)

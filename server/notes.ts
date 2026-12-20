@@ -10,10 +10,10 @@ import { makeAnchor, type Anchor } from "../shared/anchor.ts"
 import { RequestError } from "./book.ts"
 import { type Command, type Row, checkVersion, getSegment, sent } from "./command-kit.ts"
 
-const StoredAnchor = z.strictObject({ exact: z.string(), prefix: z.string(), suffix: z.string(), start: z.int(), end: z.int() })
+export const StoredAnchor = z.strictObject({ exact: z.string(), prefix: z.string(), suffix: z.string(), start: z.int(), end: z.int() })
 /** Some words of a paragraph's translation, as the writer sees it: offsets into its text at that version. The anchor is
  *  made here, so that none is stored that was not words of the translation. */
-const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.int() })
+export const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.int() })
 const Body = z.string().trim().max(10_000)
 
 const NewNote = z.strictObject({ segmentId: z.int(), at: Place, body: Body.min(1) })
@@ -44,20 +44,23 @@ const anchorOf = (row: Row): Anchor | null =>
 const columns = (anchor: Anchor | null) => (anchor ? [anchor.exact, anchor.prefix, anchor.suffix, anchor.start, anchor.end] : [null, null, null, null, null])
 const changed = (id: number) => new RequestError(409, `note ${id} changed since it was read`)
 
-/** The anchor of some words of a paragraph's translation. */
-function anchorAt(db: DatabaseSync, segmentId: number, place: z.infer<typeof Place>): Anchor {
+/** The anchor of some words of a paragraph's source or translation, as the writer sees it (`place`): so that none is
+ *  stored that was not words of it. `what` is placed there, for what is said when it cannot be. */
+export function anchorIn(db: DatabaseSync, segmentId: number, side: "source" | "target", place: z.infer<typeof Place>, what: string): Anchor {
   const segment = getSegment(db, segmentId)
   checkVersion(segment, place.expectVersion)
-  const text = segment.target_text === null ? "" : String(segment.target_text)
-  if (!text.trim()) throw new RequestError(400, `¶${segmentId} has no translation to place a note in`)
+  const of = side === "source" ? "source" : "translation"
+  const text = segment[`${side}_text`] === null ? "" : String(segment[`${side}_text`])
+  if (!text.trim()) throw new RequestError(400, `¶${segmentId} has no ${of} to place ${what} in`)
   const { start, end } = place
   const words = start >= 0 && start < end && end <= text.length ? text.slice(start, end) : ""
-  if (!words.trim()) throw new RequestError(400, "a note is placed at some words of the translation")
-  if (words.trim().includes("\n")) throw new RequestError(400, "a note is placed at words within one block of the translation")
+  if (!words.trim()) throw new RequestError(400, `${what} is placed at some words of the ${of}`)
+  if (words.trim().includes("\n")) throw new RequestError(400, `${what} is placed at words within one block of the ${of}`)
   // the blanks at the ends of what was chosen are not part of the words
   const from = start + (words.length - words.trimStart().length)
   return makeAnchor(text, from, from + words.trim().length)
 }
+const anchorAt = (db: DatabaseSync, segmentId: number, place: z.infer<typeof Place>) => anchorIn(db, segmentId, "target", place, "a note")
 
 /** A number no note has or had, as far as the log goes: one that was taken away can be brought back under its own,
  *  whoever has added one since. */

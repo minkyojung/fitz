@@ -1,11 +1,12 @@
-import { Fragment, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 import { Add01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { usePanelRef } from "react-resizable-panels"
 import { toast } from "sonner"
 
-import type { Chapter, Page, Segment, SegmentPatch } from "@shared/protocol.ts"
+import type { Chapter, Note, Page, Segment, SegmentPatch } from "@shared/protocol.ts"
 
+import type { ChapterData } from "@/components/chapter-view"
 import { LoadError } from "@/components/load-error"
 import { PageViewer } from "@/components/page-viewer"
 import { ReviewRow } from "@/components/review-row"
@@ -17,51 +18,73 @@ import { request } from "@/data/api"
 import { useKeymap } from "@/hooks/use-keymap"
 import { useLoad } from "@/hooks/use-load"
 import { useSegmentEdits } from "@/hooks/use-segment-edits"
+import type { Cache } from "@/lib/chapter-cache"
 import { chapterForPage } from "@/lib/pages"
 
 const on = (segment: Segment, pageNo: number) => segment.pageStart <= pageNo && pageNo <= segment.pageEnd
 
 /** A chapter's source beside the scan, the two always on the same page: choosing a paragraph turns the scan to it,
  *  turning the scan chooses the page's first paragraph — in another chapter, if the page is past this one's end. */
-export function ReviewView({ chapter, chapters, pages, arrivalPage, changes, onChanged, onChapter }: {
+export function ReviewView({ chapter, data, unlinkedNotes, chapters, pages, arrivalPage, openAt, scanSize, changes, onChanged, onChapter, onAt, onScanSize }: {
   chapter: Chapter
+  /** What chapters show, kept (lib/chapter-cache.ts), as in translation: this one begins with it when it was asked for
+   *  before it was gone to. */
+  data: Cache<ChapterData>
+  /** The book's author's notes tied to no paragraph, kept the same way (under 0: they are the book's, not a chapter's). */
+  unlinkedNotes: Cache<Note[]>
   chapters: Chapter[]
   pages: Page[]
   /** The page to open on, when the chapter was reached by turning the scan. */
   arrivalPage: number | null
+  /** The paragraph to open at, chosen: the one the translator was at in this chapter. */
+  openAt: number | null
+  /** How much of the width the scan takes, in percent, as it opens; 0: folded away. */
+  scanSize: number
   /** Counts the book's changes: a new number loads the paragraphs again. */
   changes: number
   /** Called once this view has changed what the server holds. */
   onChanged: () => void
   /** Turning the scan reached a page of another chapter. */
   onChapter: (chapterId: number, pageNo: number) => void
+  /** Told the paragraph chosen, once the chapter is shown. */
+  onAt: (chapterId: number, segmentId: number) => void
+  /** Told how much of the width the scan takes, as it is dragged or folded. */
+  onScanSize: (percent: number) => void
 }) {
-  const loaded = useLoad(chapter.id, (signal) => request("listSegments", { chapterId: chapter.id }, signal), changes)
+  const loaded = useLoad(chapter.id, () => data.get(chapter.id, changes), changes, data.peek(chapter.id, changes))
   // the book's author's notes tied to no paragraph, whatever chapter is shown: any can be tied here
-  const unlinked = useLoad("unlinked", (signal) => request("listUnlinkedNotes", {}, signal), changes)
+  const unlinked = useLoad("unlinked", () => unlinkedNotes.get(0, changes), changes, unlinkedNotes.peek(0, changes))
   // undefined: nothing chosen yet, so the arrival page's first paragraph, or the chapter's first
-  const [chosen, setChosen] = useState<number | null | undefined>(undefined)
+  const [chosen, setChosen] = useState<number | null | undefined>(openAt ?? undefined)
   const [shownPage, setShownPage] = useState<number | null>(arrivalPage)
   const scan = usePanelRef()
+  // read as it opens: a size given later would lay the panels out again
+  const [scanOpens] = useState(scanSize)
 
-  const segments = loaded.status === "ready" ? loaded.data : []
+  const segments = loaded.status === "ready" ? loaded.data.segments : []
+  // the paragraph it opened at is gone (merged away, or the book moved to another edition): as if none was chosen
+  if (loaded.status === "ready" && openAt !== null && chosen === openAt && !segments.some((s) => s.id === openAt)) setChosen(undefined)
   const selectedId = chosen === undefined ? (segments.find((s) => shownPage === null || on(s, shownPage))?.id ?? null) : chosen
   const selected = segments.find((s) => s.id === selectedId) ?? null
   const pageNo = shownPage ?? selected?.pageStart ?? chapter.startPage ?? pages[0]?.pageNo ?? 0
+  const shown = loaded.status === "ready"
+  useEffect(() => {
+    if (shown && selectedId !== null) onAt(chapter.id, selectedId)
+  }, [shown, chapter.id, selectedId, onAt])
 
   const select = (segment: Segment) => {
     setChosen(segment.id)
     setShownPage(segment.pageStart)
   }
   // the source is edited where it is shown; an edit chooses its paragraph, so the scan follows Tab
-  const edits = useSegmentEdits({ side: "source", segments, setSegments: (s) => loaded.status === "ready" && loaded.set(s), onChanged, onEditing: select })
+  const edits = useSegmentEdits({ side: "source", segments, setSegments: (s) => loaded.status === "ready" && loaded.set({ ...loaded.data, segments: s }), onChanged, onEditing: select })
   /** A caption on a page the import left it out of: put after the page's last paragraph (or the one before the page),
    *  and opened with its placeholder chosen, to be typed over. */
   async function addCaption(pageNo: number) {
     const before = segments.filter((s) => s.pageStart <= pageNo).at(-1)
     try {
       const caption = await request("insertSegment", { chapterId: chapter.id, afterIdx: before?.idx ?? -1, kind: "caption", text: "Caption", pageNo })
-      if (loaded.status === "ready") loaded.set(segments.toSpliced(before ? segments.indexOf(before) + 1 : 0, 0, caption))
+      if (loaded.status === "ready") loaded.set({ ...loaded.data, segments: segments.toSpliced(before ? segments.indexOf(before) + 1 : 0, 0, caption) })
       select(caption)
       edits.edit(caption, "all")
     } catch (e) {
@@ -83,7 +106,7 @@ export function ReviewView({ chapter, chapters, pages, arrivalPage, changes, onC
   async function change(segment: Segment, patch: SegmentPatch) {
     try {
       const saved = await request("updateSegment", { id: segment.id, patch, expectVersion: segment.version })
-      if (loaded.status === "ready") loaded.set(segments.map((s) => (s.id === saved.id ? saved : s)))
+      if (loaded.status === "ready") loaded.set({ ...loaded.data, segments: segments.map((s) => (s.id === saved.id ? saved : s)) })
     } catch (e) {
       toast.error("The paragraph was not changed", { description: e instanceof Error ? e.message : String(e) })
     } finally {
@@ -118,12 +141,20 @@ export function ReviewView({ chapter, chapters, pages, arrivalPage, changes, onC
   })
 
   return (
-    <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1 border-t">
-      <ResizablePanel panelRef={scan} defaultSize="45%" minSize="20%" collapsible collapsedSize={0}>
+    <ResizablePanelGroup
+      orientation="horizontal"
+      className="min-h-0 flex-1 border-t"
+      onLayoutChanged={(layout, { requestedLayout }) => {
+        // the size asked for, not the one a narrow window holds it to for now
+        const size = requestedLayout?.scan ?? layout.scan
+        if (size !== undefined) onScanSize(Math.round(size * 10) / 10)
+      }}
+    >
+      <ResizablePanel id="scan" panelRef={scan} defaultSize={`${scanOpens}%`} minSize="20%" collapsible collapsedSize={0}>
         <PageViewer pages={pages} pageNo={pageNo} boxes={selected?.boxes ?? []} onPage={turnTo} />
       </ResizablePanel>
       <ResizableHandle withHandle />
-      <ResizablePanel defaultSize="55%" minSize="30%">
+      <ResizablePanel id="list" defaultSize={`${100 - scanOpens}%`} minSize="30%">
         {/* the page's notice stays above the list, where the list's page headers cannot cover it */}
         <div className="flex h-full flex-col">
           {unlinked.status === "ready" && <UnlinkedNotes notes={unlinked.data} chosen={selected} onChanged={onChanged} />}

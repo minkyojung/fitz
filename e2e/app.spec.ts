@@ -1,7 +1,7 @@
 // The real app: Electron started as a person starts it, with a profile of its own, on the development copy.
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
 import { _electron as electron, expect, test, type ElectronApplication } from "@playwright/test"
@@ -9,6 +9,7 @@ import { _electron as electron, expect, test, type ElectronApplication } from "@
 import { LATEST } from "../server/migrate.ts"
 import { PAGES, bookCopy } from "../server/testing.ts"
 import { leaveEditor } from "./editing.ts"
+import { chooseTheme, openSettings, themeShown } from "./settings.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
 
@@ -155,8 +156,8 @@ test("the page's header is the window's: level with its buttons, clear of them, 
   for (const zoom of [0.5, 0.8, 1, 1.5, 2]) {
     await launched.app.evaluate(({ BrowserWindow }, z) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(z), zoom)
     await expect.poll(() => page.evaluate(() => innerWidth)).toBe(Math.floor(width / zoom))
-    // where things come to rest, not where they pass on the way
-    await expect.poll(() => page.evaluate(() => document.getAnimations().length), { message: "all is still" }).toBe(0)
+    // where things come to rest, not where they pass on the way; one run by scrolling (the conversation's fade) is never done
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.timeline === document.timeline).length), { message: "all is still" }).toBe(0)
     // three of 14, 9 apart: the last one ends at 80
     expect((await rect("[data-slot=sidebar-trigger]")).x * zoom, `the trigger is right of the window's buttons at ${zoom}`).toBeGreaterThanOrEqual(80)
     const { y, height: tall } = await rect("header")
@@ -196,7 +197,7 @@ test("what the shell, the server and the page say is kept in the log beside the 
   expect(text, "the token is never written").not.toMatch(/token=(?!\[hidden\])/)
 })
 
-test("the menu bar is Electron's own menus, editing keys and all, with Restore under File and Show Logs under Help", async () => {
+test("the menu bar is Electron's own menus, editing keys and all, with Restore under File, Appearance under View and Show Logs under Help", async () => {
   const launched = await launch()
   running = launched
   await launched.app.firstWindow()
@@ -204,8 +205,10 @@ test("the menu bar is Electron's own menus, editing keys and all, with Restore u
   const menus = await launched.app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()?.items.map((menu) => ({ name: menu.role?.toLowerCase() ?? menu.label, items: menu.submenu?.items.map((item) => item.role?.toLowerCase() ?? item.label) ?? [] })),
   )
-  expect(menus?.map((m) => m.name)).toEqual(["appmenu", "File", "editmenu", "viewmenu", "windowmenu", "help"])
+  expect(menus?.map((m) => m.name)).toEqual(["appmenu", "File", "editmenu", "View", "windowmenu", "help"])
   expect(menus?.find((m) => m.name === "File")?.items).toEqual(["Restore from a Backup…", "", "close"])
+  // View is its role's items, in its order, with Appearance before full screen
+  expect(menus?.find((m) => m.name === "View")?.items).toEqual(["reload", "forcereload", "toggledevtools", "", "resetzoom", "zoomin", "zoomout", "", "Appearance", "", "togglefullscreen"])
   expect(menus?.find((m) => m.name === "editmenu")?.items).toEqual(expect.arrayContaining(["undo", "redo", "cut", "copy", "paste", "selectall"]))
   expect(menus?.find((m) => m.name === "appmenu")?.items).toEqual(expect.arrayContaining(["quit"]))
   expect(menus?.find((m) => m.name === "help")?.items).toEqual(["Show Logs"])
@@ -339,4 +342,97 @@ test("what was saved and what was being typed are both there when the app is ope
   } finally {
     sql.close()
   }
+})
+
+test("the window opens where it was left, as large, in the theme chosen from View ▸ Appearance", async () => {
+  const first = await launch()
+  running = first
+  const page = await first.app.firstWindow()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  // Playwright draws the page light whatever the app says: here the page hears what Electron tells it, as it does unwatched
+  await page.emulateMedia({ colorScheme: null })
+  const scheme = (on: typeof page) => on.evaluate(() => getComputedStyle(document.documentElement).colorScheme)
+  const placed = { x: 60, y: 80, width: 1000, height: 640 }
+  await first.app.evaluate(({ BrowserWindow }, to) => BrowserWindow.getAllWindows()[0]!.setBounds(to), placed)
+  // the theme chosen as a person chooses it: the menu's item
+  await first.app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!
+    view.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.find((item) => item.label === "Dark")!.click()
+  })
+  await expect.poll(() => scheme(page)).toBe("dark")
+  const kept = join(dirname(first.book.path), "window.json")
+  await expect.poll(() => existsSync(kept) && JSON.parse(readFileSync(kept, "utf8")).bounds).toEqual(placed)
+  await first.app.close()
+
+  const second = await launch({ profile: first.profile, book: first.book })
+  running = second
+  const reopened = await second.app.firstWindow()
+  await expect(reopened.locator("[data-chapter-id]").first()).toBeVisible()
+  await reopened.emulateMedia({ colorScheme: null })
+  expect(await second.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getBounds())).toEqual(placed)
+  expect(await second.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("dark")
+  await expect.poll(() => scheme(reopened)).toBe("dark")
+  const checked = await second.app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.filter((item) => item.checked).map((item) => item.label))
+  expect(checked).toEqual(["Dark"])
+})
+
+test("a theme chosen in the settings is the window's, as one chosen in the menu is: applied, kept, checked in the menu — and given again by a server started after a crash", async () => {
+  const launched = await launch()
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  await page.emulateMedia({ colorScheme: null })
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)
+  const checked = () => launched.app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.filter((item) => item.checked).map((item) => item.label))
+  const kept = join(dirname(launched.book.path), "window.json")
+
+  await openSettings(page)
+  await expect(themeShown(page)).toHaveText("System")
+  await chooseTheme(page, "Dark")
+  await expect.poll(() => launched.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("dark")
+  await expect.poll(scheme).toBe("dark")
+  await expect.poll(() => existsSync(kept) && JSON.parse(readFileSync(kept, "utf8")).theme).toBe("dark")
+  expect(await checked()).toEqual(["Dark"])
+
+  // chosen in the menu, it shows in the settings still open
+  await launched.app.evaluate(({ Menu }) => {
+    const view = Menu.getApplicationMenu()!.items.find((menu) => menu.label === "View")!
+    view.submenu!.items.find((item) => item.label === "Appearance")!.submenu!.items.find((item) => item.label === "Light")!.click()
+  })
+  await expect(themeShown(page)).toHaveText("Light")
+  await expect.poll(scheme).toBe("light")
+
+  // the server started again is told the theme as it is now, not as it was at launch
+  const [first] = await launched.serverPids()
+  process.kill(first!, "SIGKILL")
+  await launched.serverPids(2)
+  await openSettings(page)
+  await expect(themeShown(page)).toHaveText("Light")
+})
+
+test("each place About names is shown in Finder by the shell: the book, its backups, the log — and nowhere else", async () => {
+  const launched = await launch()
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  // Finder is not opened in a test: what the shell would show is kept instead
+  await launched.app.evaluate(({ shell }) => {
+    const shown: string[] = []
+    ;(globalThis as { shown?: string[] }).shown = shown
+    shell.showItemInFolder = (path: string) => { shown.push(`item ${path}`) }
+    shell.openPath = async (path: string) => { shown.push(`open ${path}`); return "" }
+  })
+  await openSettings(page)
+  await page.locator("[data-settings-section=about] button").click()
+  const about = page.locator("[data-about]")
+  for (const what of ["book", "backups", "logs"]) await about.locator(`[data-place=${what}]`).getByRole("button", { name: "Show in Finder" }).click()
+  const logFile = await about.locator("[data-place=logs] .font-mono").textContent()
+  expect(logFile).toMatch(/\.log$/)
+  await expect.poll(() => launched.app.evaluate(() => (globalThis as { shown?: string[] }).shown)).toEqual([
+    `item ${launched.book.path}`,
+    `open ${launched.book.backupDir}`,
+    `item ${logFile}`,
+  ])
 })

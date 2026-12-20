@@ -1,6 +1,7 @@
 // The live channel as a page meets it: a real WebSocket to the real HTTP server on 127.0.0.1.
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { createHash, randomUUID } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -16,7 +17,10 @@ import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
+import { openAbout } from "./about.ts"
+import { openAppearance } from "./appearance.ts"
 import { createAgentHost, type AgentHost } from "./agent/host.ts"
+import { describePlace } from "./agent/place.ts"
 import { openRecords, type Records } from "./agent/records.ts"
 import { fixtureBook } from "./agent/fixture-book.ts"
 import { recording, stubSessions, stubStore } from "./agent/stub-session.ts"
@@ -71,16 +75,18 @@ describe("the live channel", () => {
     return { ws, heard, next, opened }
   }
 
+  const appearance = openAppearance(null)
+
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "fitz-live-"))
     const { path } = await bookCopy(join(dir, "book"), "migrated")
     book = openBook(path)
     writer = openWriter(path)
-    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance, about: openAbout({ dbPath: dir, backupDir: dir, logFile: null, shell: null }), pagesDir: PAGES, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
     // Claude Code is a recording here, played a message every 2 ms so that a turn takes a while
     host = createAgentHost({ book, writer, records, store: stubStore("talk"), agentDir: join(dir, "agent"), openSession: stubSessions("talk", { pace: 2 }).open })
-    live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
+    live = attachLive(server, { writer, host, appearance, token: TOKEN, bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
   })
@@ -172,17 +178,42 @@ describe("the live channel", () => {
     tell(page.ws, { type: "start", convId: "conv-a" })
     const begun = await page.next()
     assert.deepEqual(begun.type === "snapshot" && { convId: begun.convId, items: begun.state.items, working: begun.working }, { convId: "conv-a", items: [], working: false })
-    tell(page.ws, { type: "send", convId: "conv-a", text: "첫 장을 읽어 줘." })
+    const uuid = randomUUID()
+    tell(page.ws, { type: "send", uuid, convId: "conv-a", text: "첫 장을 읽어 줘." })
     await until(() => follow("conv-a", page.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives")
-    assert.deepEqual(follow("conv-a", page.heard), foldAll(firstTurn()))
+    // the recorded turn, said back under the uuid the page sent it under
+    const recorded = firstTurn().find((m) => m.type === "user" && typeof (m as { message: { content: unknown } }).message.content === "string")!.uuid!
+    assert.deepEqual(follow("conv-a", page.heard), foldAll(JSON.parse(JSON.stringify(firstTurn()).replaceAll(recorded, uuid))))
     assert.deepEqual(follow("conv-a", page.heard), (await host.open("conv-a"))?.state, "the page ends where the server is")
+  })
+
+  test("where the translator is, sent with a message, goes to Claude beside it: recorded as it went", async () => {
+    const chapter = book.listChapters()[0]!
+    const [first] = book.listSegments(chapter.id)
+    const place = { chapterId: chapter.id, onScreen: null, at: { segmentId: first!.id, side: "source" as const, words: null } }
+    const page = connect()
+    await page.next()
+    tell(page.ws, { type: "start", convId: "conv-place" })
+    tell(page.ws, { type: "send", uuid: randomUUID(), convId: "conv-place", text: "이거 무슨 뜻이야?", place })
+    await until(() => follow("conv-place", page.heard)?.items.at(-1)?.type === "turn", "the turn's end arrives")
+    // what went is recorded by its hash: the note describePlace makes of that place
+    const sent = readFileSync(join(dir, "agent", "egress.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((r) => r.convId === "conv-place")
+    const note = describePlace(book, place)!
+    assert.deepEqual(sent.filter((r) => r.kind !== "tool").map((r) => [r.kind, r.sha256]), [
+      ["message", createHash("sha256").update("이거 무슨 뜻이야?").digest("hex")],
+      ["context", createHash("sha256").update(note).digest("hex")],
+    ])
+    // a place that is not one is not taken, and nothing of the message goes
+    page.ws.send(JSON.stringify({ type: "send", uuid: randomUUID(), convId: "conv-place", text: "여기는?", place: { ...place, at: { ...place.at, side: "page" } } }))
+    await until(() => page.heard.some((m) => m.type === "error"), "it is refused")
+    assert.equal(readFileSync(join(dir, "agent", "egress.jsonl"), "utf8").split("\n").filter((line) => line.includes("conv-place") && line.includes('"message"')).length, 1)
   })
 
   test("a page that opens the conversation in the middle of a turn ends where the server is", async () => {
     const first = connect()
     await first.next()
     tell(first.ws, { type: "start", convId: "conv-b" })
-    tell(first.ws, { type: "send", convId: "conv-b", text: "첫 장을 읽어 줘." })
+    tell(first.ws, { type: "send", uuid: randomUUID(), convId: "conv-b", text: "첫 장을 읽어 줘." })
     await until(() => first.heard.filter((m) => m.type === "message").length > 40, "the turn is under way")
     const late = connect()
     await late.next()
@@ -205,17 +236,43 @@ describe("the live channel", () => {
     assert.deepEqual(listed.conversations, host.list())
   })
 
+  test("how much is used can be asked for: the answer is the host's", async () => {
+    const page = connect()
+    await page.next()
+    tell(page.ws, { type: "usage", convId: "conv-a" })
+    await until(() => page.heard.some((m) => m.type === "usage"), "the answer arrives")
+    assert.deepEqual(page.heard.find((m) => m.type === "usage"), { type: "usage", convId: "conv-a", ...(await host.usage("conv-a")) })
+  })
+
+  test("the models offered can be asked for, and a model and effort chosen is said to every page", async () => {
+    const page = connect()
+    const other = connect()
+    await page.next()
+    await other.next()
+    tell(page.ws, { type: "models", convId: "conv-a" })
+    await until(() => page.heard.some((m) => m.type === "models"), "the models arrive")
+    assert.deepEqual(page.heard.find((m) => m.type === "models"), { type: "models", convId: "conv-a", models: await host.models("conv-a") })
+    // asked for no conversation (the settings): answered for none
+    tell(page.ws, { type: "models" })
+    await until(() => page.heard.filter((m) => m.type === "models").length === 2, "the models arrive again")
+    assert.deepEqual(page.heard.filter((m) => m.type === "models")[1], { type: "models", models: await host.models() })
+    tell(page.ws, { type: "choose", convId: "conv-a", choice: { model: "claude-haiku-5-5", effort: "low" } })
+    const chosen = (m: { type: string }) => m.type === "snapshot" && (m as { choice?: { model: string } }).choice?.model === "claude-haiku-5-5"
+    await until(() => page.heard.some(chosen) && other.heard.some(chosen), "every page hears the choice")
+    assert.deepEqual((await host.open("conv-a"))?.choice, { model: "claude-haiku-5-5", effort: "low" })
+  })
+
   test("stop reaches Claude Code; a conversation that is not there, or words that are not a message, get an error", async () => {
     const page = connect()
     await page.next()
     tell(page.ws, { type: "open", convId: "nobody" })
     const none = await page.next()
     assert.deepEqual(none.type === "error" && none.convId, "nobody")
-    tell(page.ws, { type: "send", convId: "nobody", text: "여보세요" })
+    tell(page.ws, { type: "send", uuid: randomUUID(), convId: "nobody", text: "여보세요" })
     assert.equal((await page.next()).type, "error")
-    page.ws.send(JSON.stringify({ type: "send", convId: "conv-a", text: "" }))
+    page.ws.send(JSON.stringify({ type: "send", uuid: randomUUID(), convId: "conv-a", text: "" }))
     assert.equal((await page.next()).type, "error")
-    page.ws.send(JSON.stringify({ type: "send", convId: "conv-a", text: "x".repeat(20_001) }))
+    page.ws.send(JSON.stringify({ type: "send", uuid: randomUUID(), convId: "conv-a", text: "x".repeat(20_001) }))
     assert.equal((await page.next()).type, "error")
     tell(page.ws, { type: "stop", convId: "conv-a" })
     tell(page.ws, { type: "stop", convId: "nobody" })
@@ -244,16 +301,18 @@ describe("a write Claude asks to make, over the live channel", () => {
   let port: number
   const sockets: WebSocket[] = []
 
+  const appearance = openAppearance(null)
+
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "fitz-live-write-"))
     // the book the recording was made on
     const path = await fixtureBook(join(dir, "book.db"))
     book = openBook(path)
     writer = openWriter(path)
-    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), pagesDir: dir, token: TOKEN, clientDir: dir, bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance, about: openAbout({ dbPath: dir, backupDir: dir, logFile: null, shell: null }), pagesDir: dir, token: TOKEN, clientDir: dir, bootId: BOOT })
     records = openRecords(path)
     host = createAgentHost({ book, writer, records, store: stubStore("write"), agentDir: join(dir, "agent"), openSession: stubSessions("write", { pace: 1 }).open })
-    live = attachLive(server, { writer, host, token: TOKEN, bootId: BOOT })
+    live = attachLive(server, { writer, host, appearance, token: TOKEN, bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
   })
@@ -285,7 +344,7 @@ describe("a write Claude asks to make, over the live channel", () => {
   test("the write is put to every page with what it would do; a page's answer makes it, and the book's change is said", async () => {
     const first = await page()
     first.tell({ type: "start", convId: "conv-w" } satisfies ClientMessage)
-    first.tell({ type: "send", convId: "conv-w", text: "¶3을 옮겨서 넣어 줘." } satisfies ClientMessage)
+    first.tell({ type: "send", uuid: randomUUID(), convId: "conv-w", text: "¶3을 옮겨서 넣어 줘." } satisfies ClientMessage)
     await until(() => first.heard.some((m) => m.type === "ask"), "the write is asked about")
     const asked = first.heard.find((m) => m.type === "ask")
     assert.ok(asked?.type === "ask" && asked.convId === "conv-w")

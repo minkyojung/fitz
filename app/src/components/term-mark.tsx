@@ -52,6 +52,7 @@ export function TermMark({ entries, missing, handles, children }: {
               tabIndex={undefined}
               role={undefined}
               data-term={named.term}
+              data-term-trigger={named.term}
               data-missing={gone.length ? gone.join("|") : undefined}
               data-undecided={undecided || undefined}
               className={cn(

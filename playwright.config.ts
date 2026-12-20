@@ -11,5 +11,8 @@ export default defineConfig({
   forbidOnly: true,
   reporter: "list",
   timeout: 30_000,
+  // a test that fails leaves its trace (test-results/…/trace.zip: npx playwright show-trace): a failure seldom seen can be
+  // looked at as it was, not guessed at or tried again
+  use: { trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 })

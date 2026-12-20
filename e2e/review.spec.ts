@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite"
 
 import type { Page } from "@playwright/test"
 
+import { expectItemsInset } from "./select-list.ts"
 import { expect, test } from "./server.ts"
 
 type Row = { id: number; chapterId: number; pageStart: number; pageEnd: number }
@@ -192,6 +193,7 @@ test("the chosen paragraph's kind is changed from its menu", async ({ page, door
   await row.locator("[data-kind]").click()
   await expect(row).toHaveAttribute("data-selected", "true")
   await row.getByRole("combobox", { name: "Kind" }).click()
+  await expectItemsInset(page)
   await page.getByRole("option", { name: "Quote" }).click()
   await expect.poll(() => rowOf(sql, id).kind).toBe("blockquote")
   await expect(row.getByRole("combobox", { name: "Kind" })).toHaveText("Quote")

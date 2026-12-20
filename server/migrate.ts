@@ -81,6 +81,18 @@ export const MIGRATIONS: Migration[] = [
       )`)
     },
   },
+  {
+    // Translation memos (docs/understanding.md §2.2): what the translator notes of some words of the source or the
+    // translation, for themselves or for the editor. They are the prototype's comments, kept in its table (merging,
+    // splitting and another edition's source move its rows already): two columns more. A comment from before has no
+    // kind until it is given one, and is the translator's own (external 0); `resolved` is its status, done.
+    to: 5,
+    name: "translation memos",
+    up(db) {
+      db.exec(`ALTER TABLE comment ADD COLUMN kind TEXT CHECK (kind IN ('meaning', 'fact', 'wording'));
+      ALTER TABLE comment ADD COLUMN external INTEGER NOT NULL DEFAULT 0 CHECK (external IN (0, 1))`)
+    },
+  },
 ]
 export const LATEST = MIGRATIONS.length
 

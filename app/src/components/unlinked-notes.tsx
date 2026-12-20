@@ -35,7 +35,7 @@ export function UnlinkedNotes({ notes, chosen, onChanged }: { notes: Note[]; cho
                 Tie to chosen paragraph
               </Button>
             </div>
-            <p data-body lang="en" className="reading text-[13px] text-muted-foreground">{note.bodySource}</p>
+            <p data-note-body lang="en" className="reading text-[13px] text-muted-foreground">{note.bodySource}</p>
           </li>
         ))}
       </ul>

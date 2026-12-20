@@ -151,6 +151,33 @@ describe("migrating a book", () => {
     }
   })
 
+  test("version 5 gives the prototype's comments a kind and whom they are for, and touches nothing else: they are memos of no kind, the translator's own", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 4) })
+    const before = new DatabaseSync(path, { readOnly: true })
+    const columns = before.prepare("PRAGMA table_info(comment)").all().map((c) => String(c.name))
+    const was = before.prepare("SELECT * FROM comment ORDER BY id").all().map((r) => ({ ...r }))
+    const others = (text: string) => (JSON.parse(text) as { rows: [string, unknown[]][] }).rows.filter(([name]) => name !== "comment")
+    const rest = others(dump(path))
+    before.close()
+    assert.ok(was.length > 0, "the book has comments from before")
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 5) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 4, to: 5 })
+    assert.deepEqual(others(dump(path)), rest)
+    const after = new DatabaseSync(path)
+    try {
+      assert.deepEqual(after.prepare("PRAGMA table_info(comment)").all().map((c) => c.name), [...columns, "kind", "external"])
+      assert.deepEqual(after.prepare("SELECT * FROM comment ORDER BY id").all().map((r) => ({ ...r })), was.map((r) => ({ ...r, kind: null, external: 0 })))
+      // a kind is one of the three or none; external is yes or no
+      const id = Number(was[0]!.id)
+      assert.throws(() => after.prepare("UPDATE comment SET kind = 'other' WHERE id = ?").run(id), /CHECK/)
+      assert.throws(() => after.prepare("UPDATE comment SET external = 2 WHERE id = ?").run(id), /CHECK/)
+      after.prepare("UPDATE comment SET kind = 'wording', external = 1 WHERE id = ?").run(id)
+    } finally {
+      after.close()
+    }
+  })
+
   test("a book already migrated is left alone, and no backup is made", async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir })

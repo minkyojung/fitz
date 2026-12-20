@@ -12,13 +12,18 @@
     "types": [
       "node"
     ],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // the page's pure parts, tested on Node: they take only types from the shared protocol, by the page's alias
+    "paths": {
+      "@shared/*": ["./shared/*"]
+    }
   },
   "include": [
     "server",
     "shared",
     "electron",
     "e2e",
+    "app/src/**/*.test.ts",
     "playwright.config.ts",
     "playwright.app.config.ts"
   ]

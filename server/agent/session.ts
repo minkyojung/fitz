@@ -6,26 +6,42 @@ import { existsSync, mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 
-import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
+import { query, type CanUseTool, type Options, type SDKMessage, type SDKUserMessage, type UserPromptSubmitHookInput } from "@anthropic-ai/claude-agent-sdk"
 
 import type { BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
+import type { ContextUsage, ModelChoice } from "../../shared/live-protocol.ts"
+import { DEFAULT_CHOICE } from "../../shared/protocol.ts"
+import { modelsFrom } from "./models.ts"
 import { READ_TOOLS, fitzServer } from "./tools.ts"
+import { WEB_TOOLS } from "./web.ts"
+import { contextFrom, planFrom, type Plan } from "./usage.ts"
 
-export const DEFAULTS = { model: "claude-opus-5-5", effort: "medium" } as const
+/** The model and effort a conversation is run at while nothing else is chosen (shared/protocol.ts). */
+export const DEFAULTS = DEFAULT_CHOICE
 export type Effort = NonNullable<Options["effort"]>
 
-const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters), read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version, and its notes), glossary (the agreed Korean forms of names and terms), search (where an exact text is, in the source or the translation) set_translation (write a paragraph's translation), edit_translation (change some words of one), set_glossary_term (set a term's agreed Korean form, or add a term), add_translator_note (a translator's note at some words of a translation) and set_note (translate an author's note, or rewrite a translator's). You cannot open files or pages; ask the translator for anything the tools do not give you.
+const THE_BOOK = `The book is reachable only through the fitz tools: book (title, author, chapters), read (paragraphs with the English source, the Korean translation so far, each paragraph's status and version, and its notes), glossary (the agreed Korean forms of names and terms), search (where an exact text is, in the source or the translation) set_translation (write a paragraph's translation), edit_translation (change some words of one), set_glossary_term (set a term's agreed Korean form, or add a term), add_translator_note (a translator's note at some words of a translation) and set_note (translate an author's note, or rewrite a translator's). You cannot open the book's files or its page images.
+
+Outside the book: for what the book assumes and does not say — a person, a place, an event, where a quotation comes from, how a name or a work is already known in Korean — you may search the web (WebSearch) and read a page (WebFetch). Search with a few words, not the book's sentences. Say where what you found comes from, and tell what you found apart from what you know. Ask the translator for anything else the tools do not give you.
 
 Writing: use set_translation or edit_translation only when the translator asks you to put something in — not when they ask what you would suggest. To change some words, use edit_translation: the translator then sees just that change. Each write is shown to the translator, who allows or declines it; if they decline, do not try it another way — ask, or carry on without it. Pass the version read gave you; if the paragraph changed since, read it again first.`
 
-/** Claude as a fellow translator. A string, so it replaces Claude Code's coding prompt. The working rules and the
- *  translator's principles are the prototype's, in the translator's own words. */
-export const SYSTEM_PROMPT = `You work inside fitz, the editor in which a professional translator is translating an English nonfiction book into Korean. You are a fellow translator at their side: you have read the book through your tools, you know Korean prose, and you care about getting the author's meaning right.
+/** The translator's principles for joining sentences, in their own words (the prototype's): what a new conversation is
+ *  begun with while the book keeps none of its own (docs/settings.md §2.3). */
+export const TRANSLATOR_PRINCIPLES = `1. 영어 절 하나를 한국어 한 문장으로 기계적으로 쪼개지 않는다. 쪼갤 때는 원문의 연결 관계(but, 대시, 관계절, 인과)가 살아 있는지 확인한다.
+2. 한 문단 안에서는 화제(주어)를 가능한 한 유지한다. 주어가 자주 바뀌거나 같은 이름이 반복되면 새 이야기로 넘어간 것처럼 읽힌다.
+3. 원문에서 곁가지(관계절·삽입구·대시 삽입)인 정보는 번역에서도 수식어로 둔다. 독립 문장으로 올리면 무게 중심이 바뀐다.
+4. 원문에 숨은 논리 고리(had been → again 같은 인과)는 연결어미(~니, ~지만)로 드러낸다. 이유·설명 문장이 엉뚱한 문장에 걸리지 않게 한다.
+5. 원문이 일부러 짧게 끊은 대비 문장은 그 리듬을 그대로 둔다.`
+
+/** How Claude works with the translator: the prototype's rules. */
+const RULES = `You work inside fitz, the editor in which a professional translator is translating an English nonfiction book into Korean. You are a fellow translator at their side: you have read the book through your tools, you know Korean prose, and you care about getting the author's meaning right.
 
 ${THE_BOOK}
 
 How to work:
+- Each message may come with a note of where the translator is in the book: the chapter, the paragraphs on screen, the paragraph they are at or the words they chose. That is what "this", "here", 이거 and 여기 mean; do not ask which paragraph — read it.
 - Read before you answer. When asked about a paragraph, read it with a few paragraphs around it; a sentence's meaning often depends on what came before. When read returns \`next\`, call it again with exactly that to continue.
 - Meaning first, then Korean. Get right what the author means — tone, irony, what is implied — before you work on the wording, and neither add nor drop meaning. Where the English can truly be read two ways, say so and say which reading you take.
 - Write Korean a reader would not know was translated. Rebuild a sentence when the English structure makes the Korean stiff: no needless pronouns (그는, 그것은), double passives or ~에 의해, ~를 가지다, overused ~들, idioms rendered word for word.
@@ -37,14 +53,15 @@ How to work:
 - Say what you are unsure of: a fact you could not confirm, a reading you are guessing at.
 - Refer to paragraphs by id, like ¶123, so the translator can find them.
 - Reply in the language the translator writes to you in (usually Korean). Quote the English when you discuss a phrase.
-- Be concrete and brief.
+- Be concrete and brief.`
 
-The translator's principles for joining sentences, in their words. Follow them in any Korean you write or propose, and judge translations by them:
-1. 영어 절 하나를 한국어 한 문장으로 기계적으로 쪼개지 않는다. 쪼갤 때는 원문의 연결 관계(but, 대시, 관계절, 인과)가 살아 있는지 확인한다.
-2. 한 문단 안에서는 화제(주어)를 가능한 한 유지한다. 주어가 자주 바뀌거나 같은 이름이 반복되면 새 이야기로 넘어간 것처럼 읽힌다.
-3. 원문에서 곁가지(관계절·삽입구·대시 삽입)인 정보는 번역에서도 수식어로 둔다. 독립 문장으로 올리면 무게 중심이 바뀐다.
-4. 원문에 숨은 논리 고리(had been → again 같은 인과)는 연결어미(~니, ~지만)로 드러낸다. 이유·설명 문장이 엉뚱한 문장에 걸리지 않게 한다.
-5. 원문이 일부러 짧게 끊은 대비 문장은 그 리듬을 그대로 둔다.`
+/** Claude as a fellow translator. A string, so it replaces Claude Code's coding prompt. The translator's principles, in
+ *  their own words, are the book's (or, it keeping none, the app's own), left out when there are none. A conversation
+ *  keeps the prompt it was begun with: Claude Code does not take another when it goes on with one (measured,
+ *  docs/settings.md §2.3). */
+export function systemPrompt(principles: string): string {
+  return principles.trim() ? `${RULES}\n\nThe translator's principles, in their words. Follow them in any Korean you write or propose, and judge translations by them:\n${principles.trim()}` : RULES
+}
 
 /** The Claude Code binary this app uses: the one in the SDK's platform package, at the SDK's own version. Named here
  *  so that which binary runs is the app's decision, not a search of the machine. */
@@ -105,6 +122,8 @@ export interface SessionConfig {
   writer: Writer
   model?: string
   effort?: Effort
+  /** The translator's principles a new conversation is begun with; by default the app's own. */
+  principles?: string
   /** A session id to go on with; none starts a new one. */
   resume?: string
   /** Asked before a tool that is not a read is used. Without it, such a tool is refused. */
@@ -117,41 +136,109 @@ export interface SessionConfig {
   /** Asked when Claude would end its turn: what to send back to it, the same turn going on, or null to let it end. The
    *  signal is aborted when the turn is stopped meanwhile. */
   stop?: (signal: AbortSignal) => string | null
+  /** Asked as each message goes to Claude, with the message as sent: a note to go with it (where the translator is in
+   *  the book, docs/assistant.md §13), or null for none. */
+  context?: (prompt: string) => string | null
 }
 
-export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, resume, ask, wrote, sent, stop }: SessionConfig): Options {
+/** What every Claude Code the app starts is kept from, whatever it is started for: the person's own settings, their
+ *  claude.ai connectors, skills and memory, and every tool of Claude Code's own. Its traffic is only what it needs. */
+function fenced(cwd: string): Options {
   return {
     pathToClaudeCodeExecutable: claudeBinary(),
     cwd,
-    resume,
-    model, // explicit: the CLI's default model is the terminal's choice
-    effort,
-    thinking: { type: "adaptive", display: "summarized" }, // the default display sends empty thinking blocks
-    systemPrompt: SYSTEM_PROMPT, // a string replaces Claude Code's coding prompt
     settingSources: [], // the person's ~/.claude (CLAUDE.md, hooks, MCP servers) stays out
     // what settingSources does not reach (measured by the prototype, 2.1.302): the person's claude.ai connectors,
     // their skills, and auto memory
     strictMcpConfig: true, // only the servers given here
     skills: [],
     settings: { disableClaudeAiConnectors: true, autoMemoryEnabled: false, disableBundledSkills: true },
-    tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened
+    tools: [], // none of Claude Code's own: no Read, Edit or Bash — the PDF and the page images cannot be opened. A
+    // conversation is given the web's (sessionOptions)
+    // env replaces the whole environment. Only the traffic the conversation needs: no telemetry, error reports or
+    // updates of Claude Code's own (its "essential-traffic" mode, read in SDK 0.3.332); the binary is the app's, and
+    // nothing else of it needs to leave
+    env: { ...ownEnv(process.env), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+    stderr: (data) => process.stderr.write(`[claude] ${data}`),
+  }
+}
+
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, principles = TRANSLATOR_PRINCIPLES, resume, ask, wrote, sent, stop, context }: SessionConfig): Options {
+  const fences = fenced(cwd)
+  return {
+    ...fences,
+    resume,
+    model, // explicit: the CLI's default model is the terminal's choice
+    effort,
+    thinking: { type: "adaptive", display: "summarized" }, // the default display sends empty thinking blocks
+    systemPrompt: systemPrompt(principles), // a string replaces Claude Code's coding prompt; one gone on with keeps its own
+    // of Claude Code's own tools, only the web's: still none of its files or shell (docs/assistant.md §14)
+    tools: WEB_TOOLS,
     mcpServers: { fitz: fitzServer({ book, writer, wrote, sent }) },
     allowedTools: READ_TOOLS, // reading never asks
-    permissionMode: "default", // not bypass: anything that is not a read is asked about
+    // not bypass: anything that is not a read is put to canUseTool — the web's tools too, left out of allowedTools so
+    // that each use is recorded before it goes (measured, 2.1.332: both reach canUseTool in this mode)
+    permissionMode: "default",
     canUseTool: async (toolName, input, options) => (ask ? ask(toolName, input, options) : { behavior: "deny", message: `${toolName} is not available in this conversation.` }),
-    // a hook of the SDK's, not of a settings file: nothing the model does turns it off. What it must not be relied on
-    // for: one that throws lets the turn end (the SDK ignores onFailure on Stop), so the app keeps the verdict itself
-    ...(stop && { hooks: { Stop: [{ hooks: [async (_input, _toolUseId, { signal }) => {
-      const reason = stop(signal)
-      return reason === null ? {} : { decision: "block" as const, reason }
-    }] }] } }),
+    // hooks of the SDK's, not of a settings file: nothing the model does turns them off. What they must not be relied
+    // on for: one that throws lets the turn end (the SDK ignores onFailure on Stop), so the app keeps the verdict itself
+    ...((stop || context) && { hooks: {
+      ...(stop && { Stop: [{ hooks: [async (_input, _toolUseId, { signal }) => {
+        const reason = stop(signal)
+        return reason === null ? {} : { decision: "block" as const, reason }
+      }] }] }),
+      // fires for every message sent, one sent mid-turn too, with `prompt` the message as sent; the note goes to Claude
+      // beside it, and stays out of what the page folds (measured, 2.1.332: docs/assistant.md §13)
+      ...(context && { UserPromptSubmit: [{ hooks: [async (input) => {
+        let note: string | null
+        try {
+          note = context((input as UserPromptSubmitHookInput).prompt)
+        } catch (e) {
+          // the message goes without it, as it went before there were notes
+          console.error("the note of where the translator is could not go with their message:", e)
+          return {}
+        }
+        return note === null ? {} : { hookSpecificOutput: { hookEventName: "UserPromptSubmit" as const, additionalContext: note } }
+      }] }] }),
+    } }),
     includePartialMessages: true, // text as it is written
     extraArgs: { "replay-user-messages": null }, // the echo of what was sent, with its uuid: off by default
-    // env replaces the whole environment; the state events say when the session is idle or running. Only the traffic
-    // the conversation needs: no telemetry, error reports or updates of Claude Code's own (its "essential-traffic"
-    // mode, read in SDK 0.3.332); the binary is the app's, and nothing else of it needs to leave
-    env: { ...ownEnv(process.env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
-    stderr: (data) => process.stderr.write(`[claude] ${data}`),
+    // the state events say when the session is idle or running
+    env: { ...fences.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
+  }
+}
+
+/** The models a Claude Code the app starts offers, asked of one started for that alone (models.ts): they come with its
+ *  first answer, before anything is sent, so nothing is spent and, kept from writing the conversation's file, it leaves
+ *  nothing behind (measured 2026-12-06: 351 ms). Null when the answer cannot be read. */
+export async function askModels(cwd: string, sdk: { query: typeof query } = { query }): Promise<ModelChoice[] | null> {
+  mkdirSync(cwd, { recursive: true })
+  const input = inbox()
+  const q = sdk.query({ prompt: input, options: { ...fenced(cwd), persistSession: false } })
+  try {
+    return modelsFrom(await q.supportedModels())
+  } finally {
+    input.close()
+    await q.return(undefined)
+  }
+}
+
+/** How long a Claude Code being ended is given to exit of itself. */
+const CLOSING_MS = 2000
+
+/** How much of the plan's limits is used, asked of a Claude Code started for that alone, as askModels is (nothing is
+ *  sent, nothing is kept): it asks the plan's own answer, each model's week with it, where one in the middle of a
+ *  conversation answers from what it has kept, without them (usage.ts; measured 2026-12-06: Fable's week said each
+ *  time, four times over). Null when the answer cannot be read. */
+export async function askPlan(cwd: string, sdk: { query: typeof query } = { query }): Promise<Plan | null> {
+  mkdirSync(cwd, { recursive: true })
+  const input = inbox()
+  const q = sdk.query({ prompt: input, options: { ...fenced(cwd), persistSession: false } })
+  try {
+    return planFrom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }))
+  } finally {
+    input.close()
+    await q.return(undefined)
   }
 }
 
@@ -163,21 +250,51 @@ export function openSession(config: SessionConfig, sdk: { query: typeof query } 
   mkdirSync(config.cwd, { recursive: true })
   const input = inbox()
   const q = sdk.query({ prompt: input, options: sessionOptions(config) })
+  // when everything it says has been read: Claude Code has exited
+  let drained!: () => void
+  const read = new Promise<void>((resolve) => { drained = resolve })
+  async function* messages(): AsyncGenerator<SDKMessage> {
+    try {
+      yield* q
+    } finally {
+      drained()
+    }
+  }
   return {
     /** Everything Claude Code says, as the SDK gives it. */
-    messages: q as AsyncIterable<SDKMessage>,
-    /** Send what the translator wrote. Returns the message's uuid: Claude Code echoes it back with the same one. */
-    send(text: string): string {
-      const uuid = randomUUID()
+    messages: messages(),
+    /** Send what the translator wrote, under its uuid — the page's, or a new one. Returns it: Claude Code echoes the
+     *  message back under the same one. */
+    send(text: string, uuid: string = randomUUID()): string {
       input.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, uuid } as SDKUserMessage)
       return uuid
     },
     /** Stop the turn. The session stays. */
     interrupt: () => q.interrupt(),
-    /** End the session. return(), not close(): it resolves once Claude Code has exited, and on its way out Claude Code
-     *  still writes to the conversation's file, so whatever follows must wait for this. */
+    /** How much of the context window the conversation uses, counted by category (measured 2026-12-05: 315 ms, adds
+     *  nothing to what is spent). Null when the answer cannot be read. */
+    contextUsage: async (): Promise<ContextUsage | null> => contextFrom(await q.getContextUsage({ detail: "full" })),
+    /** The models Claude Code offers, one a family (models.ts). Null when the answer cannot be read. */
+    models: async (): Promise<ModelChoice[] | null> => modelsFrom(await q.supportedModels()),
+    /** Run the turns from now on at this model and effort (measured 2026-12-05: 873 ms and 4–9 ms; the model reaches
+     *  the next turn's init, the effort is not said back). */
+    async choose(model: string, effort: Effort): Promise<void> {
+      await q.setModel(model)
+      await q.applyFlagSettings({ effortLevel: effort })
+    },
+    /** How much of the plan's limits is used, as /usage says it — an API the SDK marks experimental: read in usage.ts
+     *  alone, and none when it is not as it was. */
+    planUsage: async (): Promise<Plan | null> => planFrom(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })),
+    /** End the session: what it is sent ends, and Claude Code exits of itself, saying what it has left to say on the
+     *  way — what of the conversation it could not save comes only then (measured 2026-12-06: idle, it exits 35 ms
+     *  after). Then return(), not close(): it resolves once Claude Code has exited — at once if it has, or, if it is
+     *  still at work after CLOSING_MS (a turn under way as the app quits), by ending it. On its way out Claude Code still
+     *  writes to the conversation's file, so whatever follows must wait for this. */
     async close(): Promise<void> {
       input.close()
+      let waited: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([read, new Promise<void>((resolve) => { waited = setTimeout(resolve, CLOSING_MS) })])
+      clearTimeout(waited)
       await q.return(undefined)
     },
   }

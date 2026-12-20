@@ -7,11 +7,12 @@
 ```sh
 pnpm install          # 루트와 app/ 을 함께 설치한다
 scripts/dev-data.sh   # 개발용 사본을 dev-data/ 에 만든다 (원본은 읽기만 한다)
+scripts/test-book.sh  # 테스트 전용 고정본 dev-data/test/book.db 를 개발용 사본에서 한 번 떠 둔다 (다시 뜨려면 --refresh)
 pnpm exec playwright install chromium   # 브라우저 테스트용 Chromium (한 번만)
 pnpm check            # 타입 검사, 린트, 화면 빌드, 테스트 (일반 Node, Electron의 Node, 브라우저). 창은 뜨지 않는다
 pnpm test:app         # 진짜 Electron 앱 테스트. 창이 여러 번 뜨므로 PR 전에만 돌린다 (Octave의 browser 검사에 들어 있다). 화면이 빌드돼 있어야 한다
 pnpm dev              # 앱을 띄운다 (화면을 빌드하고 Electron 창을 연다). 처음 켜면 dev-data/ 의 사본을 마이그레이션한다
-                      # 사본을 프로토타입 상태로 되돌리려면: scripts/dev-data.sh --force
+                      # scripts/dev-data.sh --force 는 쓰지 않는다: 프로토타입의 책(가제본)에서 다시 떠 와서 출판사 PDF로 옮긴 것이 사라진다 (docs/resync.md)
 pnpm run server       # 서버만 띄운다. 출력된 주소를 브라우저로 연다 (화면은 app/ 에서 pnpm build 한 것)
                       # `run`을 빼면 안 된다: `pnpm server`는 이름이 같은 pnpm 자체 명령이라 아무것도 띄우지 않는다
 ```
@@ -36,6 +37,7 @@ pnpm run server       # 서버만 띄운다. 출력된 주소를 브라우저로
 - `docs/review.md` — 검수 화면
 - `docs/resync.md` — 책을 다른 판(출판사의 최종 PDF)으로 옮기기
 - `docs/assistant.md` — 번역 조수(Claude): 원칙, 구조, SDK 설정, 순서
+- `docs/agent-messages.md` — Claude가 보내는 메시지 전부와, 조수 패널에서 무엇을 어떤 컴포넌트로 보여주나
 - `docs/architecture.md` — 방향과 근거
 - `docs/structure-review.md` — 지금 구조의 점검: As-Is, To-Be, 근거, 순서
 - `docs/testing.md` — 테스트 원칙: 개발 중엔 관련된 것만, PR 전에 전체

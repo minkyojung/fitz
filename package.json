@@ -10,7 +10,7 @@
     "check": "pnpm typecheck && pnpm --dir app lint && pnpm --dir app build && pnpm test && pnpm test:electron && pnpm test:e2e",
     "server": "node server/main.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"server/**/*.test.ts\" \"electron/**/*.test.ts\"",
+    "test": "node --test \"server/**/*.test.ts\" \"electron/**/*.test.ts\" \"app/src/**/*.test.ts\"",
     "test:electron": "ELECTRON_RUN_AS_NODE=1 electron --test \"server/**/*.test.ts\" \"electron/**/*.test.ts\"",
     "test:e2e": "playwright test",
     "test:app": "playwright test --config playwright.app.config.ts"

@@ -2,8 +2,9 @@
 // recording's next turn — everything up to and including its `result`. For tests of what stands on a session; it
 // spends nothing and starts no process.
 //
-// A write in the recording is asked about as Claude Code asks (the session's `ask`), the replay waiting for the
-// answer; allowed, it is made — on the book the session was given, which must be the recording's (the fixture book).
+// A write or a use of the web in the recording is asked about as Claude Code asks (the session's `ask`), the replay
+// waiting for the answer; a write allowed is made — on the book the session was given, which must be the recording's
+// (the fixture book).
 // What the recording says next is what was recorded: a test answers as the recording's translator did. So with the end
 // of a turn: the session's `stop` is asked where Claude Code asked it, and an answer other than the recorded one is an
 // error — what comes next would not have happened.
@@ -12,10 +13,12 @@ import { join } from "node:path"
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
+import type { ContextUsage, Effort, ModelChoice, PlanUsage } from "../../shared/live-protocol.ts"
 import type { ClaudeAccount } from "./auth.ts"
 import type { SessionStore } from "./keep.ts"
 import type { Session, SessionConfig } from "./session.ts"
 import { READ_TOOLS, makeWrite } from "./tools.ts"
+import { WEB_TOOLS } from "./web.ts"
 
 /** The uses of tools in a message of Claude's. */
 const toolUses = (message: SDKMessage): { id: string; name: string; input: Record<string, unknown> }[] =>
@@ -30,17 +33,28 @@ const isSentBack = (message: SDKMessage): boolean =>
 /** A turn that ran to its end: one the translator stopped, or that failed, is not put to the app. */
 const ranToItsEnd = (message: SDKMessage): boolean => message.type === "result" && message.terminal_reason === "completed"
 
+/** How much is used, as a stand-in session says it. */
+export const STUB_CONTEXT: ContextUsage = { used: 35246, max: 1000000, percent: 3.5246, rows: [{ id: "messages", name: "Messages", tokens: 35246, kind: "used" }, { id: "free_space", name: "Free space", tokens: 964754, kind: "free" }] }
+export const STUB_MODELS: ModelChoice[] = [
+  { value: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "claude-haiku-5-5", name: "Haiku 5.5", efforts: ["low", "medium", "high"] },
+]
+export const STUB_PLAN: PlanUsage = { windows: [{ label: "Current week (all models)", percent: 28, resetsAt: "2026-12-06T23:00:00+00:00" }] }
+
 /** What a test may look at and do to the sessions it stood in for. */
 export interface StubSessions {
   open: (config: SessionConfig) => Session
+  /** The models, asked while no session runs, as a Claude Code started for that alone says them: as a session does. */
+  askModels: () => Promise<ModelChoice[] | null>
   /** Every session opened, with the config it was opened with. */
-  opened: { config: SessionConfig; sent: string[]; interrupted: number; closed: boolean; die: (error?: Error) => void }[]
+  opened: { config: SessionConfig; sent: string[]; notes: (string | null)[]; interrupted: number; closed: boolean; usageAsked: number; chosen: { model: string; effort: Effort }[]; die: (error?: Error) => void }[]
 }
 
 export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {}): StubSessions {
   const opened: StubSessions["opened"] = []
   return {
     opened,
+    askModels: async () => STUB_MODELS,
     open(config) {
       const turns: SDKMessage[][] = []
       for (const message of recording(name)) {
@@ -53,7 +67,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         queue.push(item)
         wake?.()
       }
-      const record = { config, sent: [] as string[], interrupted: 0, closed: false, die: (error?: Error) => push(error ?? null) }
+      const record = { config, sent: [] as string[], notes: [] as (string | null)[], interrupted: 0, closed: false, usageAsked: 0, chosen: [] as { model: string; effort: Effort }[], die: (error?: Error) => push(error ?? null) }
       opened.push(record)
       let turn = 0
       /** The turn being replayed was stopped. */
@@ -71,7 +85,8 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         asking = new AbortController()
         const answer = config.ask ? await config.ask(use.name, use.input, { signal: asking.signal, toolUseID: use.id, requestId: use.id }) : null
         asking = null
-        if (answer?.behavior !== "allow") return
+        // a use of the web, allowed, was Claude Code's own to make: the recording has what it found
+        if (answer?.behavior !== "allow" || WEB_TOOLS.includes(use.name)) return
         makeWrite({ book: config.book, writer: config.writer, wrote: config.wrote }, use.name.replace("mcp__fitz__", ""), answer.updatedInput ?? use.input, use.id)
       }
       return {
@@ -92,14 +107,26 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
             for (const use of toolUses(next)) await useTool(use)
           }
         })(),
-        send(text: string) {
+        send(text: string, uuid?: string) {
           record.sent.push(text)
+          // the app is asked for a note to go with it, as Claude Code's UserPromptSubmit hook asks (session.ts); one
+          // that cannot be given leaves the message to go without it, as there
+          if (config.context) {
+            try {
+              record.notes.push(config.context(text))
+            } catch {
+              record.notes.push(null)
+            }
+          }
           interrupted = false
-          const messages = turns[turn++ % turns.length]!
+          const recorded = turns[turn++ % turns.length]!
+          // the uuid Claude Code echoes for this message: the one it was sent under, as Claude Code does — in the
+          // recording, the one it was recorded under, said again wherever the turn names it
+          const echo = recorded.find((m) => m.type === "user" && typeof (m as { message: { content: unknown } }).message.content === "string") as { uuid?: string } | undefined
+          const was = echo?.uuid
+          const messages = uuid && was ? recorded.map((m) => JSON.parse(JSON.stringify(m).replaceAll(was, uuid)) as SDKMessage) : recorded
           for (const message of messages) push(message)
-          // the uuid Claude Code echoes for this message, as recorded
-          const echo = messages.find((m) => m.type === "user" && typeof (m as { message: { content: unknown } }).message.content === "string")
-          return (echo as { uuid?: string } | undefined)?.uuid ?? ""
+          return uuid ?? was ?? ""
         },
         async interrupt() {
           record.interrupted++
@@ -109,6 +136,22 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         async close() {
           record.closed = true
           push(null)
+        },
+        // what Claude Code answers of how much is used, as its answers go (usage.test.ts): made-up figures
+        async contextUsage() {
+          record.usageAsked++
+          return STUB_CONTEXT
+        },
+        async planUsage() {
+          record.usageAsked++
+          // as a Claude Code answers that says each model's week, and has none
+          return { windows: STUB_PLAN.windows, scoped: [] }
+        },
+        async models() {
+          return STUB_MODELS
+        },
+        async choose(model: string, effort: Effort) {
+          record.chosen.push({ model, effort })
         },
       }
     },

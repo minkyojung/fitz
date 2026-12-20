@@ -8,11 +8,14 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import { Hello, PROTOCOL_VERSION, type Note } from "../shared/protocol.ts"
+import { Hello, PRINCIPLES_MAX, PROTOCOL_VERSION, type Note } from "../shared/protocol.ts"
 import { openBook, type BookReader } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
 import { COOKIE, createBookServer } from "./http.ts"
-import { openSettings } from "./settings.ts"
+import { openAbout } from "./about.ts"
+import { openAppearance } from "./appearance.ts"
+import { NOTHING_SET, openSettings } from "./settings.ts"
+import { TRANSLATOR_PRINCIPLES } from "./agent/session.ts"
 import { stubAccount } from "./agent/stub-session.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
@@ -59,7 +62,7 @@ describe("the server over HTTP", () => {
     writeFileSync(join(dir, "secret.txt"), "outside the page folder")
     book = openBook(COPY)
     writer = openWriter(COPY)
-    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), pagesDir: PAGES, token: TOKEN, clientDir: join(dir, "client"), bootId: BOOT })
+    server = createBookServer({ book, writer, settings: openSettings(join(dir, "settings.json")), claude: stubAccount(), appearance: openAppearance(null), about: openAbout({ dbPath: "book.db", backupDir: "backups", logFile: null, shell: null }), pagesDir: PAGES, token: TOKEN, clientDir: join(dir, "client"), bootId: BOOT })
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
     port = (server.address() as AddressInfo).port
   })
@@ -335,12 +338,28 @@ describe("the server over HTTP", () => {
 
   test("the app's settings are kept over HTTP, in their file, and are no change of the book", async () => {
     const revision = writer.revision()
-    assert.deepEqual((await api("getSettings", {})).json(), { claudeWidth: null })
+    assert.deepEqual((await api("getSettings", {})).json(), NOTHING_SET)
     const saved = await api("saveSettings", { claudeWidth: 456 })
-    assert.deepEqual([saved.status, saved.json()], [200, { claudeWidth: 456 }])
-    assert.deepEqual((await api("getSettings", {})).json(), { claudeWidth: 456 })
+    assert.deepEqual([saved.status, saved.json()], [200, { ...NOTHING_SET, claudeWidth: 456 }])
+    assert.deepEqual((await api("getSettings", {})).json(), { ...NOTHING_SET, claudeWidth: 456 })
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")), { claudeWidth: 456 })
     assert.equal((await api("saveSettings", { claudeWidth: -5 })).status, 400)
+    // a view is saved whole or not at all
+    assert.equal((await api("saveSettings", { view: { stage: "review", chapterId: 1 } })).status, 400)
+    assert.equal(writer.revision(), revision)
+  })
+
+  test("the translator's principles are kept in the book over HTTP: none kept, the app's own stand; too long, refused; no change of the book's text", async () => {
+    const revision = writer.revision()
+    const { standard } = (await api("getPrinciples", {})).json() as { standard: string }
+    assert.equal(standard, TRANSLATOR_PRINCIPLES)
+    assert.deepEqual((await api("getPrinciples", {})).json(), { text: null, standard })
+    const set = await api("setPrinciples", { text: "1. 존댓말로 옮긴다." })
+    assert.deepEqual([set.status, set.json()], [200, { text: "1. 존댓말로 옮긴다.", standard }])
+    assert.deepEqual((await api("getPrinciples", {})).json(), { text: "1. 존댓말로 옮긴다.", standard })
+    assert.equal((await api("setPrinciples", { text: "가".repeat(PRINCIPLES_MAX + 1) })).status, 400)
+    assert.deepEqual((await api("getPrinciples", {})).json(), { text: "1. 존댓말로 옮긴다.", standard })
+    assert.deepEqual((await api("setPrinciples", { text: null })).json(), { text: null, standard })
     assert.equal(writer.revision(), revision)
   })
 

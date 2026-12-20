@@ -2,6 +2,7 @@
 // signal or by the shell going away. Run with the same binary as the tests (node, or Electron as node).
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -12,8 +13,9 @@ import { after, before, describe, test } from "node:test"
 import { WebSocket } from "ws"
 
 import { PROTOCOL_VERSION } from "../shared/protocol.ts"
-import { ToShell, type ServerConfig } from "../shared/shellChannel.ts"
+import { Ready, ToShell, type ServerConfig } from "../shared/shellChannel.ts"
 import { LATEST } from "./migrate.ts"
+import { NOTHING_SET } from "./settings.ts"
 import { PAGES, bookCopy } from "./testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
@@ -48,7 +50,7 @@ describe("the server as a process", () => {
   const within = <T>(ms: number, what: string, promise: Promise<T>) =>
     Promise.race([promise, new Promise<never>((_, fail) => setTimeout(() => fail(new Error(`${what}: nothing within ${ms} ms`)), ms).unref())])
   const ready = (child: ChildProcess) =>
-    within(10_000, "ready", new Promise<number>((done) => child.once("message", (m) => done(ToShell.parse(m).ready.port))))
+    within(10_000, "ready", new Promise<number>((done) => child.once("message", (m) => done(Ready.parse(m).ready.port))))
   const hello = (port: number, token = TOKEN) =>
     fetch(`http://127.0.0.1:${port}/api/hello`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ protocol: PROTOCOL_VERSION }) })
   const refusesConnections = (port: number) => assert.rejects(fetch(`http://127.0.0.1:${port}/`), "nothing listens once the server has stopped")
@@ -57,8 +59,8 @@ describe("the server as a process", () => {
     const { child, output, exited } = run()
     child.send({ start: config() })
     const message = await within(10_000, "ready", new Promise((done) => child.once("message", done)))
-    assert.deepEqual(Object.keys(ToShell.parse(message).ready).sort(), ["port", "protocol"])
-    const { port, protocol } = ToShell.parse(message).ready
+    assert.deepEqual(Object.keys(Ready.parse(message).ready).sort(), ["port", "protocol"])
+    const { port, protocol } = Ready.parse(message).ready
     assert.equal(protocol, PROTOCOL_VERSION)
     const reply = await hello(port)
     assert.equal(reply.status, 200)
@@ -108,7 +110,7 @@ describe("the server as a process", () => {
     ws.on("message", (data) => heard.push(JSON.parse(String(data))))
     await new Promise((done) => ws.once("open", done))
     ws.send(JSON.stringify({ type: "start", convId: "conv-main" }))
-    ws.send(JSON.stringify({ type: "send", convId: "conv-main", text: "첫 장을 읽어 줘." }))
+    ws.send(JSON.stringify({ type: "send", convId: "conv-main", text: "첫 장을 읽어 줘.", uuid: randomUUID() }))
     await within(10_000, "the turn's end", (async () => { while (!heard.some((m) => m.type === "message" && m.message?.type === "result")) await new Promise((r) => setTimeout(r, 20)) })())
     assert.equal(heard.find((m) => m.type === "snapshot")?.convId, "conv-main")
     child.kill("SIGTERM")
@@ -211,6 +213,99 @@ describe("the server as a process", () => {
     assert.equal(await within(5000, "exit", exited), 0)
   })
 
+  test("the window's theme is the shell's: given to the page as the shell has it, changed when the shell says so, and every page hears it", async () => {
+    const { child, exited } = run()
+    child.send({ start: config({ theme: "dark" }) })
+    const port = await ready(child)
+    const ask = async (name: string, params: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+      return [res.status, await res.json()]
+    }
+    assert.deepEqual(await ask("getTheme", {}), [200, "dark"])
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    const heard: { type: string; theme?: string }[] = []
+    ws.on("message", (data) => heard.push(JSON.parse(String(data))))
+    await new Promise((done) => ws.once("open", done))
+
+    // the page asks; the server asks the shell, and changes nothing on the page's word alone
+    const asked = new Promise((done) => child.once("message", done))
+    assert.deepEqual(await ask("setTheme", { theme: "light" }), [200, null])
+    assert.deepEqual(ToShell.parse(await within(3000, "the shell asked", asked)), { theme: "light" })
+    assert.deepEqual(await ask("getTheme", {}), [200, "dark"])
+    assert.equal(heard.filter((m) => m.type === "theme").length, 0)
+
+    // the shell says what it changed to: the server has it, and every page hears it
+    child.send({ theme: "light" })
+    await within(3000, "the theme heard", (async () => { while (!heard.some((m) => m.type === "theme")) await new Promise((r) => setTimeout(r, 20)) })())
+    assert.deepEqual(heard.filter((m) => m.type === "theme"), [{ type: "theme", theme: "light" }])
+    assert.deepEqual(await ask("getTheme", {}), [200, "light"])
+
+    // what the shell says that the server does not know is let be: it goes on
+    child.send({ theme: "sepia" })
+    assert.deepEqual(await ask("getTheme", {}), [200, "light"])
+    ws.close()
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
+  test("a theme the shell says while the book is still being opened is the one given once it is open", async () => {
+    const { child, exited } = run()
+    child.send({ start: config({ theme: "system" }) })
+    child.send({ theme: "dark" })
+    const port = await ready(child)
+    const res = await fetch(`http://127.0.0.1:${port}/api/getTheme`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: "{}" })
+    assert.deepEqual([res.status, await res.json()], [200, "dark"])
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
+  test("with no theme from the shell there is none to give, and none can be chosen", async () => {
+    const { child, exited } = run()
+    child.send({ start: config() })
+    const port = await ready(child)
+    const ask = (name: string, params: unknown) => fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+    const given = await ask("getTheme", {})
+    assert.deepEqual([given.status, await given.json()], [200, null])
+    assert.equal((await ask("setTheme", { theme: "dark" })).status, 409)
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
+  test("it says what this app is and where it keeps the book; asked to show a place in Finder, it asks the shell by name", async () => {
+    const { child, exited } = run()
+    const logFile = join(dir, "logs", "fitz.log")
+    child.send({ start: config({ theme: "system", logFile }) })
+    const port = await ready(child)
+    const ask = async (name: string, params: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+      return [res.status, await res.json()]
+    }
+    const [status, about] = await ask("about", {})
+    assert.equal(status, 200)
+    assert.deepEqual({ ...about, version: typeof about.version, claudeCode: typeof about.claudeCode }, { version: "string", claudeCode: "string", book: COPY, backups: backupDir, logs: logFile, reveal: true })
+    assert.match(about.claudeCode, /^\d+\.\d+\.\d+$/)
+
+    const asked = new Promise((done) => child.once("message", done))
+    assert.deepEqual(await ask("reveal", { what: "backups" }), [200, null])
+    assert.deepEqual(ToShell.parse(await within(3000, "the shell asked", asked)), { reveal: "backups" })
+    // a path is not a name: refused, and the shell is asked nothing
+    assert.equal((await ask("reveal", { what: "/etc" }))[0], 400)
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
+  test("with no shell, places cannot be shown in Finder, and no log is named", async () => {
+    const { child, exited } = run()
+    child.send({ start: config() })
+    const port = await ready(child)
+    const ask = (name: string, params: unknown) => fetch(`http://127.0.0.1:${port}/api/${name}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(params) })
+    const about = await (await ask("about", {})).json()
+    assert.deepEqual([about.logs, about.reveal], [null, false])
+    assert.equal((await ask("reveal", { what: "book" })).status, 409)
+    child.kill("SIGTERM")
+    assert.equal(await within(5000, "exit", exited), 0)
+  })
+
   test("the app's settings outlive the server: kept by one, they are there for the next", async () => {
     const settingsPath = join(dir, "kept", "settings.json")
     const ask = async (port: number, name: string, params: unknown) => {
@@ -220,14 +315,14 @@ describe("the server as a process", () => {
     const first = run()
     first.child.send({ start: config({ settingsPath }) })
     const port = await ready(first.child)
-    assert.deepEqual(await ask(port, "getSettings", {}), [200, { claudeWidth: null }])
-    assert.deepEqual(await ask(port, "saveSettings", { claudeWidth: 512 }), [200, { claudeWidth: 512 }])
+    assert.deepEqual(await ask(port, "getSettings", {}), [200, NOTHING_SET])
+    assert.deepEqual(await ask(port, "saveSettings", { claudeWidth: 512 }), [200, { ...NOTHING_SET, claudeWidth: 512 }])
     // killed outright: what was kept was already whole in its file
     first.child.kill("SIGKILL")
     await within(5000, "exit", first.exited)
     const second = run()
     second.child.send({ start: config({ settingsPath }) })
-    assert.deepEqual(await ask(await ready(second.child), "getSettings", {}), [200, { claudeWidth: 512 }])
+    assert.deepEqual(await ask(await ready(second.child), "getSettings", {}), [200, { ...NOTHING_SET, claudeWidth: 512 }])
     second.child.kill("SIGTERM")
     assert.equal(await within(5000, "exit", second.exited), 0)
   })

@@ -10,7 +10,7 @@ import { SegmentEditor, type EditorHandle } from "@/components/segment-editor"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import type { SideEdit } from "@/hooks/use-segment-edits"
 import { caretAt } from "@/lib/caret"
 import { cn } from "@/lib/utils"
@@ -61,9 +61,11 @@ export function ReviewRow({ segment, selected, source, hasNext, onSelect, onVeri
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {KINDS.map((k) => (
-                <SelectItem key={k.value} value={k.value}>{k.label}</SelectItem>
-              ))}
+              <SelectGroup>
+                {KINDS.map((k) => (
+                  <SelectItem key={k.value} value={k.value}>{k.label}</SelectItem>
+                ))}
+              </SelectGroup>
             </SelectContent>
           </Select>
         ) : (

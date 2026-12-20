@@ -1,0 +1,215 @@
+[
+ {
+  "type": "user",
+  "uuid": "cf6ecb40-15d7-4897-ac54-448a4e6a9413",
+  "session_id": "2e317aa6-ca33-421f-99ad-07124ee12978",
+  "message": {
+   "role": "user",
+   "content": "먼저 웹 검색으로 Arthur Conan Doyle의 영문 위키백과 문서 주소를 찾아. 그다음 그 문서를 열어 읽고, 그가 태어난 해와 도시를 한 줄로 말해 줘."
+  },
+  "parent_tool_use_id": null,
+  "parent_agent_id": null,
+  "timestamp": "2026-12-17T00:23:15.726Z"
+ },
+ {
+  "type": "assistant",
+  "uuid": "4afe38e6-23a9-42bf-90c8-c5ec10199921",
+  "session_id": "2e317aa6-ca33-421f-99ad-07124ee12978",
+  "message": {
+   "model": "claude-haiku-5-5",
+   "id": "msg_011Ci6LwYUrofZ4uVrcbmU6s",
+   "type": "message",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_01A1w6gmqyySsrYLZkMjsi1M",
+     "name": "WebSearch",
+     "input": {
+      "query": "Arthur Conan Doyle Wikipedia",
+      "allowed_domains": [
+       "en.wikipedia.org"
+      ]
+     },
+     "caller": {
+      "type": "direct"
+     }
+    }
+   ],
+   "container": null,
+   "stop_reason": "tool_use",
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 738,
+    "cache_read_input_tokens": 5834,
+    "output_tokens": 102,
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 738,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "input_transformations": [],
+   "diagnostics": null,
+   "context_management": null
+  },
+  "parent_tool_use_id": null,
+  "parent_agent_id": null,
+  "timestamp": "2026-12-17T00:23:18.383Z"
+ },
+ {
+  "type": "user",
+  "uuid": "021ad29a-a11f-4ba7-8499-383d09ccf62c",
+  "session_id": "2e317aa6-ca33-421f-99ad-07124ee12978",
+  "message": {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_01A1w6gmqyySsrYLZkMjsi1M",
+     "type": "tool_result",
+     "content": "Web search results for query: \"Arthur Conan Doyle Wikipedia\"\n\nLinks: [{\"title\":\"Arthur Conan Doyle\",\"url\":\"https://en.wikipedia.org/wiki/Arthur_Conan_Doyle\"},{\"title\":\"Arthur Conan Doyle\",\"url\":\"https://en.wikipedia.org/wiki/Arthur_Ignatius_Conan_Doyle\"},{\"title\":\"Arthur Conan Doyle bibliography\",\"url\":\"https://en.wikipedia.org/wiki/Arthur_Conan_Doyle_bibliography\"},{\"title\":\"A Study in Scarlet\",\"url\":\"https://en.wikipedia.org/wiki/A_Study_in_Scarlet\"},{\"title\":\"Sherlock Holmes\",\"url\":\"https://en.wikipedia.org/wiki/Sherlock_Holmes\"},{\"title\":\"The Adventures of Sherlock Holmes\",\"url\":\"https://en.wikipedia.org/wiki/The_Adventures_of_Sherlock_Holmes\"},{\"title\":\"The Lost World (Doyle novel)\",\"url\":\"https://en.wikipedia.org/wiki/The_Lost_World_(Doyle_novel)\"},{\"title\":\"The White Company\",\"url\":\"https://en.wikipedia.org/wiki/The_White_Company\"},{\"title\":\"The Hound of the Baskervilles\",\"url\":\"https://en.wikipedia.org/wiki/The_Hound_of_the_Baskervilles\"}]\n\nThe search returned Wikipedia pages on Arthur Conan Doyle and his works. The main article gives the core facts. Doyle (1859–1930) was a Scottish-born writer and physician, and he is best known for his four novels and fifty-six short stories about the fictional consulting detective Sherlock Holmes and his assistant Dr. Watson.\n\nOther points from the results:\n- **Career:** He wrote over 200 stories and articles, and he was knighted by King Edward VII in the 1902 Coronation Honours.\n- **Holmes:** Doyle killed Holmes off in 1893, but public outcry resulted in his return in The Hound of the Baskervilles (1901).\n- **Public life:** He was involved in political activism throughout his life and twice stood unsuccessfully for Parliament.\n- **Beliefs:** He became a spiritualist, and he publicly backed the Cottingley Fairies, later confirmed to be a hoax, which led to a public falling-out with his friend, the American magician Harry Houdini.\n- **Death:** He died of a heart attack in 1930 at Crowborough, Sussex.\n\nThe results also include related pages: A Study in Scarlet (1887), The Adventures of Sherlock Holmes (1892), The Lost World (1912), The White Company, and The Hound of the Baskervilles. Sources differ slightly on details. One article calls Doyle a \"British writer,\" while the bibliography page calls him a \"Scottish writer.\" The main article's section on his name also notes that \"Conan\" is technically a middle name, not part of a surname.\n\n\nREMINDER: You MUST include the sources above in your response to the user using markdown hyperlinks."
+    }
+   ]
+  },
+  "parent_tool_use_id": null,
+  "parent_agent_id": null,
+  "timestamp": "2026-12-17T00:23:26.703Z"
+ },
+ {
+  "type": "assistant",
+  "uuid": "723381d3-3524-4f6e-97e5-6400a5a2a46e",
+  "session_id": "2e317aa6-ca33-421f-99ad-07124ee12978",
+  "message": {
+   "model": "claude-haiku-5-5",
+   "id": "msg_011Ci6LxLmgUwYJ8kextgBW9",
+   "type": "message",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_01BjdW8ZQGHMufUBBBF6wsC5",
+     "name": "WebFetch",
+     "input": {
+      "url": "https://en.wikipedia.org/wiki/Arthur_Conan_Doyle",
+      "prompt": "When and in what city was Arthur Conan Doyle born? Give the year and city in one line."
+     },
+     "caller": {
+      "type": "direct"
+     }
+    }
+   ],
+   "container": null,
+   "stop_reason": "tool_use",
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 1183,
+    "cache_read_input_tokens": 6572,
+    "output_tokens": 128,
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 1183,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "input_transformations": [],
+   "diagnostics": null,
+   "context_management": null
+  },
+  "parent_tool_use_id": null,
+  "parent_agent_id": null,
+  "timestamp": "2026-12-17T00:23:29.280Z"
+ },
+ {
+  "type": "user",
+  "uuid": "f4b4fde9-7b12-4644-a3ba-512f93cdf3b9",
+  "session_id": "2e317aa6-ca33-421f-99ad-07124ee12978",
+  "message": {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_01BjdW8ZQGHMufUBBBF6wsC5",
+     "type": "tool_result",
+     "content": "1859, Edinburgh, Scotland.\n\n[WebFetch note: this page's text is 228478 characters long and the answer above covers only characters 0 to 100000; the final 128478 were not read — to read on, call WebFetch again with the same url and offset: 100000.]"
+    }
+   ]
+  },
+  "parent_tool_use_id": null,
+  "parent_agent_id": null,
+  "timestamp": "2026-12-17T00:23:31.716Z"
+ },
+ {
+  "type": "assistant",
+  "uuid": "0dd9d73b-331a-47a6-a1bd-041551562994",
+  "session_id": "2e317aa6-ca33-421f-99ad-07124ee12978",
+  "message": {
+   "model": "claude-haiku-5-5",
+   "id": "msg_011Ci6LxiBYAQuomtmZY9qej",
+   "type": "message",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "1859년, 스코틀랜드 에든버러 출생.\n\n영문 위키백과 문서 주소: [https://en.wikipedia.org/wiki/Arthur_Conan_Doyle](https://en.wikipedia.org/wiki/Arthur_Conan_Doyle)\n\n출처: 웹 검색 결과와 해당 문서 페이지 열람 결과에서 확인했습니다. 문서 본문은 길어서 앞부분(처음 10만 자)만 읽었고, 출생 정보는 그 안에서 나왔습니다.\n\nSources:\n- [Arthur Conan Doyle - Wikipedia](https://en.wikipedia.org/wiki/Arthur_Conan_Doyle)"
+    }
+   ],
+   "container": null,
+   "stop_reason": "end_turn",
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 245,
+    "cache_read_input_tokens": 7755,
+    "output_tokens": 249,
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    },
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 245,
+     "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "input_transformations": [],
+   "diagnostics": null,
+   "context_management": null
+  },
+  "parent_tool_use_id": null,
+  "parent_agent_id": null,
+  "timestamp": "2026-12-17T00:23:35.907Z"
+ }
+]

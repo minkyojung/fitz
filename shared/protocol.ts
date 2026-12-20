@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 17
+export const PROTOCOL_VERSION = 35
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -144,19 +144,128 @@ export const Note = z.strictObject({
   quote: z.string().nullable(),
 })
 export type Note = z.infer<typeof Note>
-/** Some words of a paragraph's translation, as the page sees it: offsets into its text at that version. The server
- *  makes the anchor; another version now is refused (409). */
+/** Some words of a paragraph's translation (or, for a memo, of the side it names), as the page sees it: offsets into
+ *  its text at that version. The server makes the anchor; another version now is refused (409). */
 const Place = z.strictObject({ start: z.int(), end: z.int(), expectVersion: z.int() })
 const NoteId = z.strictObject({ id: z.int() })
 
+/** What a translation memo is about, as the three things a translator does (docs/understanding.md §2.2): how the
+ *  source is read, whether what it says is so, how it is put in Korean. */
+export const MEMO_KINDS = ["meaning", "fact", "wording"] as const
+export const MemoKind = z.enum(MEMO_KINDS)
+export type MemoKind = z.infer<typeof MemoKind>
+/** A translation memo: what the translator notes of some words of the source or the translation. Not for the reader (a
+ *  note is): for the editor (`external`: it leaves the app, as a comment in the Word file) or for themselves. */
+export const Memo = z.strictObject({
+  id: z.int(),
+  segmentId: z.int(),
+  side: z.enum(["source", "target"]),
+  /** The words it is on, in its side's text; where they are now is looked for. null: on the paragraph alone. */
+  anchor: StoredAnchor.nullable(),
+  body: z.string(),
+  /** null: one from before this app, not yet said to be of a kind. */
+  kind: MemoKind.nullable(),
+  external: z.boolean(),
+  /** Decided, with the reason in its words: it stays, and leaves the app all the same if it is external. */
+  done: z.boolean(),
+  author: z.enum(["translator", "agent"]),
+  createdAt: z.string(),
+})
+export type Memo = z.infer<typeof Memo>
+
 /** How Claude Code is signed in: whether it is, and how — "claude.ai" (a subscription), "apiKey" (billed by use), "none". */
+/** How hard Claude thinks, as the SDK names the levels, lowest first. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
+export const Effort = z.enum(EFFORTS)
+export type Effort = z.infer<typeof Effort>
+
+/** The model and effort a conversation's Claude is run at, as chosen for it. */
+export const Choice = z.strictObject({ model: z.string().min(1).max(200), effort: Effort })
+export type Choice = z.infer<typeof Choice>
+/** What a new conversation starts at while nothing else is chosen: explicit, as Claude Code's own default is the
+ *  terminal's choice. */
+export const DEFAULT_CHOICE: Choice = { model: "claude-opus-5-5", effort: "medium" }
+
+/** The most the translator's principles may hold: they go to Claude with every request of a new conversation. */
+export const PRINCIPLES_MAX = 4000
+/** The translator's principles, which Claude follows in the Korean it writes (docs/settings.md §2.3): as the book keeps
+ *  them (null: none kept, and the app's own stand), and the app's own. A new conversation is begun with them; one
+ *  begun before keeps those it began with (Claude Code's own rule, measured). */
+export const Principles = z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable(), standard: z.string() })
+export type Principles = z.infer<typeof Principles>
+
+/** What the shell can show in Finder, by name: the page names one, and never says a path (docs/settings.md §1). */
+export const REVEALABLE = ["book", "backups", "logs"] as const
+export const Revealable = z.enum(REVEALABLE)
+export type Revealable = z.infer<typeof Revealable>
+/** This app and where it keeps the book, as the settings' About says: fitz's version, the Claude Code it runs (null when
+ *  that cannot be read), the book's file, its backups' folder, the shell's log (null with no shell), and whether there
+ *  is a shell to show them in Finder. */
+export const About = z.strictObject({ version: z.string(), claudeCode: z.string().nullable(), book: z.string(), backups: z.string(), logs: z.string().nullable(), reveal: z.boolean() })
+export type About = z.infer<typeof About>
+
+/** The window's theme, as chosen in View ▸ Appearance or in the settings: the Mac's own, or one of them always. The
+ *  shell's to keep and apply (electron/window-state.ts); the page asks for it to be changed (docs/settings.md §2.1). */
+export const THEMES = ["system", "light", "dark"] as const
+export const Theme = z.enum(THEMES)
+export type Theme = z.infer<typeof Theme>
+
 export const ClaudeAuth = z.strictObject({ loggedIn: z.boolean(), method: z.string() })
 export type ClaudeAuth = z.infer<typeof ClaudeAuth>
 
-/** How the window is laid out, as the app keeps it between launches: the app's own, not the book's (server/settings.ts). */
+/** The two stages of the work: checking the source against the scan, and translating it. */
+export const STAGES = ["review", "translate"] as const
+export type Stage = (typeof STAGES)[number]
+/** What the middle of the window shows: the chapter, or in its place the glossary or the conversation with Claude. */
+export const MIDDLES = ["chapter", "glossary", "chat"] as const
+export type Middle = (typeof MIDDLES)[number]
+
+/** What the book's side of the window shows, kept whole: the paragraph belongs to the chapter. */
+export const View = z.strictObject({
+  stage: z.enum(STAGES),
+  chapterId: z.int(),
+  middle: z.enum(MIDDLES),
+  /** The paragraph the translator was at: in review the one chosen, in translation the first on screen. */
+  segmentId: z.int().nullable(),
+})
+export type View = z.infer<typeof View>
+
+/** The most of what is being written and not yet sent or saved that is kept: five times what one message to Claude may be. */
+export const DRAFT_MAX = 100_000
+/** The most of the words a note is being written at that is kept, to say where it is. */
+export const DRAFT_WORDS_MAX = 1000
+/** Kept by a note's or a paragraph's id. */
+const ById = z.string().regex(/^[1-9]\d*$/)
+
+/** How the window is laid out and where the translator was, as the app keeps them between launches: the app's own,
+ *  not the book's (server/settings.ts, docs/view-state.md). Each is null while it was never set. */
 export const Settings = z.strictObject({
-  /** How wide Claude's panel was dragged, in pixels; null while it never was. */
+  /** How wide Claude's panel was dragged, in pixels. */
   claudeWidth: z.int().min(1).max(10_000).nullable(),
+  claudeOpen: z.boolean().nullable(),
+  sidebarOpen: z.boolean().nullable(),
+  /** How much of the review screen's width the scan takes, in percent; 0 when it was folded away. */
+  scanSize: z.number().min(0).max(100).nullable(),
+  view: View.nullable(),
+  /** The conversation with Claude opened last. */
+  conversationId: z.string().min(1).max(100).nullable(),
+  /** What was being written to Claude and not yet sent, in the conversation it was written in. */
+  claudeDraft: z.strictObject({ convId: z.string().min(1).max(100), text: z.string().min(1).max(DRAFT_MAX) }).nullable(),
+  /** A note's words being written and not yet saved, by the note: and what it said as the writing began, which the save
+   *  is made on top of. Empty is something written: an author's note's translation is taken away so. */
+  noteDrafts: z.record(ById, z.strictObject({ text: z.string().max(DRAFT_MAX), was: z.string().nullable() })).nullable(),
+  /** A translator's note being written at some words and not yet added, by the paragraph. */
+  newNoteDrafts: z.record(ById, z.strictObject({ at: Place, words: z.string().max(DRAFT_WORDS_MAX), text: z.string().min(1).max(DRAFT_MAX) })).nullable(),
+  /** A term's form filled in and not yet saved — one of the glossary's, or (null) a new one: one form is open at a
+   *  time — and what the glossary had of it, which the save is made on top of. */
+  termDraft: z.strictObject({ term: z.string().nullable(), values: GlossaryTerm, was: GlossarySeen.nullable() }).nullable(),
+  /** The model and effort the translator last chose for a conversation: what a new one starts at (docs/settings.md
+   *  §2.2). Kept by the server as they are chosen; one Claude Code moved to on its own is not chosen. */
+  lastChoice: Choice.nullable(),
+  /** What every new conversation starts at, chosen in the settings; null: the one chosen last. */
+  newConversationChoice: Choice.nullable(),
+  /** The translator's principles being written in the settings and not yet saved. */
+  principlesDraft: z.string().max(PRINCIPLES_MAX).nullable(),
 })
 export type Settings = z.infer<typeof Settings>
 
@@ -222,10 +331,34 @@ export const REQUESTS = {
   deleteNote: { params: z.strictObject({ id: z.int(), was: z.string() }), result: z.null() },
   /** Tie an author's note to its paragraph. Refused (409) when it is tied already. */
   linkNote: { params: z.strictObject({ id: z.int(), segmentId: z.int() }), result: NoteId },
+  /** A chapter's memos, in the order of the text. */
+  listMemos: { params: z.strictObject({ chapterId: z.int() }), result: z.array(Memo) },
+  /** A memo on some words of a paragraph's source or translation. */
+  addMemo: { params: z.strictObject({ segmentId: z.int(), side: z.enum(["source", "target"]), at: Place, body: z.string(), kind: MemoKind, external: z.boolean() }), result: NoteId },
+  /** Change a memo: its words (never blank), its kind, whether it is done, whether it leaves the app. What is not given
+   *  stays. `was` is what the page last saw of its words, when it changes them (409 if they are something else now). */
+  setMemo: { params: z.strictObject({ id: z.int(), body: z.string().optional(), kind: MemoKind.optional(), done: z.boolean().optional(), external: z.boolean().optional(), was: z.string().optional() }), result: NoteId },
+  /** Take a memo away. */
+  deleteMemo: { params: z.strictObject({ id: z.int(), was: z.string() }), result: z.null() },
   /** Whether Claude Code is signed in, as it says itself; null when it cannot be told (nothing is held back then). */
   claudeAuth: { params: none, result: ClaudeAuth.nullable() },
   /** Open Claude Code's own sign-in, in Terminal, for the translator to go through. The app sees no credential. */
   signInToClaude: { params: none, result: z.null() },
+  /** The translator's principles, as the book keeps them, and the app's own. */
+  getPrinciples: { params: none, result: Principles },
+  /** Keep the translator's principles in the book; null: none kept, the app's own stand again. Not a change of the
+   *  book's text: ⌘Z does not take it back. */
+  setPrinciples: { params: z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable() }), result: Principles },
+  /** This app, and where it keeps the book. */
+  about: { params: none, result: About },
+  /** Have the shell show one of the book's places in Finder. Answered once it is asked. Refused (409) when there is no
+   *  shell. */
+  reveal: { params: z.strictObject({ what: Revealable }), result: z.null() },
+  /** The window's theme; null when there is no shell to change it (the server run alone): the Mac's own is followed. */
+  getTheme: { params: none, result: Theme.nullable() },
+  /** Have the shell change the window's theme. Answered once it is asked: every page hears the theme it changed to over
+   *  the live channel. Refused (409) when there is no shell. */
+  setTheme: { params: z.strictObject({ theme: Theme }), result: z.null() },
   /** The app's settings. */
   getSettings: { params: none, result: Settings },
   /** Keep some of the settings: what is not named stays as it was. Not a change of the book: ⌘Z does not take it back. */

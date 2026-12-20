@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Checks } from "./checks.ts"
 import type { Conversation } from "./fold.ts"
+import { Choice, EFFORTS, Effort, SIDES, Theme } from "./protocol.ts"
 
 /** The book changed: a change was made, taken back or done again — by the translator or by Claude. Said to every page
  *  once it is committed; a page asks again for what it shows. */
@@ -21,17 +22,25 @@ export type BookChange = z.infer<typeof BookChange>
 /** A conversation with Claude as it stands (shared/fold.ts): what was said, and what is being written. */
 const Item = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("user"), uuid: z.string(), text: z.string() }),
-  z.strictObject({ type: z.literal("thinking"), text: z.string() }),
-  z.strictObject({ type: z.literal("text"), text: z.string() }),
-  z.strictObject({ type: z.literal("tool"), id: z.string(), name: z.string(), input: z.unknown(), status: z.enum(["running", "done", "error"]), result: z.unknown() }),
+  z.strictObject({ type: z.literal("thinking"), text: z.string(), ms: z.number().nullable(), uuid: z.string().optional() }),
+  z.strictObject({ type: z.literal("text"), text: z.string(), uuid: z.string().optional() }),
+  z.strictObject({ type: z.literal("tool"), id: z.string(), name: z.string(), input: z.unknown(), status: z.enum(["running", "done", "error"]), result: z.unknown(), uuid: z.string().optional() }),
+  z.strictObject({ type: z.literal("refusal"), model: z.string(), fallback: z.string().nullable(), explanation: z.string().nullable() }),
+  z.strictObject({ type: z.literal("notice"), level: z.enum(["notice", "suggestion", "warning"]), content: z.string(), toolUseId: z.string().nullable() }),
   z.strictObject({ type: z.literal("turn"), userUuid: z.string().nullable(), reason: z.string(), isError: z.boolean(), ms: z.number().nullable(), cost: z.number().nullable(), checks: Checks.nullable() }),
+  z.strictObject({ type: z.literal("compact"), trigger: z.enum(["auto", "manual"]).nullable(), before: z.number().nullable(), after: z.number().nullable(), ms: z.number().nullable(), summary: z.string().nullable(), error: z.string().nullable() }),
 ])
 export const ConversationState = z.strictObject({
   sessionId: z.string().nullable(),
   model: z.string().nullable(),
   status: z.enum(["idle", "running"]),
+  compacting: z.boolean(),
+  limit: z.strictObject({ status: z.enum(["allowed", "allowed_warning", "rejected"]), window: z.string().nullable(), resetsAt: z.number().nullable(), utilization: z.number().nullable() }).nullable(),
+  retry: z.strictObject({ attempt: z.number(), max: z.number(), delayMs: z.number(), error: z.string().nullable() }).nullable(),
   items: z.array(Item),
-  live: z.strictObject({ kind: z.enum(["text", "thinking"]), text: z.string() }).nullable(),
+  live: z.union([z.strictObject({ kind: z.literal("text"), text: z.string() }), z.strictObject({ kind: z.literal("thinking"), text: z.string(), tokens: z.number().nullable() }), z.strictObject({ kind: z.literal("tool"), id: z.string(), name: z.string(), text: z.string() })]).nullable(),
+  said: z.number().nullable(),
+  lost: z.strictObject({ code: z.string(), what: z.array(z.string()) }).nullable(),
   spent: z.number(),
   error: z.string().nullable(),
 })
@@ -48,6 +57,12 @@ export const WRITE_TOOL_NAMES = ["set_translation", "edit_translation", "set_glo
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number]
 /** The names as Claude Code knows them. */
 export const WRITE_TOOLS: string[] = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
+
+/** What Claude is told of a write it was not let make, as its tool's answer: the translator said no, or the turn was
+ *  stopped before they said anything. Kept in Claude Code's file with the rest, so the page knows such a write by it
+ *  in a conversation read back too. */
+export const DECLINED = "The translator declined this. Do not try it another way; ask, or carry on without it."
+export const UNANSWERED = "The turn was stopped before the translator answered."
 
 /** A glossary term's forms: the agreed one, the others accepted (separated by commas), and what it names. */
 const TermForms = z.strictObject({ translation: z.string(), aliases: z.string(), kind: z.string() })
@@ -95,6 +110,46 @@ export const Ask = z.strictObject({
 })
 export type Ask = z.infer<typeof Ask>
 
+/** The most of the words chosen that a place carries: the page cuts what is chosen to this. */
+export const PLACE_WORDS = 1000
+
+/** Where the translator is in the book as they send a message, told to Claude with it (docs/assistant.md §13): the
+ *  chapter open, the paragraphs on screen, and the paragraph they were last in — and the words they chose there, if
+ *  they chose some. Ids and the words only: the server reads the rest from the book, and trusts none of it. */
+export const Place = z.strictObject({
+  chapterId: z.int(),
+  /** The first and the last paragraph on screen; null when none is. */
+  onScreen: z.tuple([z.int(), z.int()]).nullable(),
+  at: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES), words: z.string().min(1).max(PLACE_WORDS).nullable() }).nullable(),
+})
+export type Place = z.infer<typeof Place>
+
+/** How much of the context window a conversation uses, as Claude Code counts it: in all, and by what fills it (its
+ *  system prompt, tools, the messages; the room kept for compacting; the space left). */
+export const ContextUsage = z.strictObject({
+  used: z.number(),
+  max: z.number(),
+  /** `used` of `max`, in percent, not rounded (past 100 once over the window). */
+  percent: z.number(),
+  rows: z.array(z.strictObject({ id: z.string(), name: z.string(), tokens: z.number(), kind: z.enum(["used", "free", "buffer", "deferred"]) })),
+})
+export type ContextUsage = z.infer<typeof ContextUsage>
+
+/** How much of the plan's limits is used, as claude.ai says it: each window (the current session, the week, a model's
+ *  week), its use 0 to 100, and when it resets (ISO 8601). */
+export const PlanUsage = z.strictObject({
+  windows: z.array(z.strictObject({ label: z.string(), percent: z.number(), resetsAt: z.string().nullable() })),
+})
+export type PlanUsage = z.infer<typeof PlanUsage>
+
+/** A model Claude Code offers (its supportedModels(), one row a family): the id it is run and kept under, what it is
+ *  called, and the efforts it can be run at, lowest first (none: it takes no effort). */
+export const ModelChoice = z.strictObject({ value: z.string().min(1).max(200), name: z.string(), efforts: z.array(Effort) })
+export type ModelChoice = z.infer<typeof ModelChoice>
+
+// the model and effort, named where the app's settings are too (protocol.ts), and said here as they were
+export { Choice, EFFORTS, Effort }
+
 /** The page's id for a conversation: a uuid it made. */
 const ConvId = z.string().min(1).max(100)
 
@@ -104,12 +159,19 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("start"), convId: ConvId }),
   /** Ask for a conversation as it stands: answered with its snapshot, or an error if there is none. */
   z.strictObject({ type: z.literal("open"), convId: ConvId }),
-  /** Say something to Claude. */
-  z.strictObject({ type: z.literal("send"), convId: ConvId, text: z.string().min(1).max(20_000) }),
+  /** Say something to Claude, and where in the book the translator is as they say it: told to Claude beside it. */
+  z.strictObject({ type: z.literal("send"), convId: ConvId, text: z.string().min(1).max(20_000), place: Place.nullable().optional(), uuid: z.uuid() }),
   /** Stop the turn under way. */
   z.strictObject({ type: z.literal("stop"), convId: ConvId }),
   /** Ask for the conversations there are: answered with `conversations`. */
   z.strictObject({ type: z.literal("list") }),
+  /** Ask which models Claude Code offers: answered with `models`. For a conversation, its running Claude Code is
+   *  asked; for none (the settings), what any last said. */
+  z.strictObject({ type: z.literal("models"), convId: ConvId.optional() }),
+  /** Choose the model and effort the conversation's Claude is run at: answered with its snapshot, to every page. */
+  z.strictObject({ type: z.literal("choose"), convId: ConvId, choice: Choice }),
+  /** Ask how much the conversation's context and the plan's limits are used: answered with `usage`. */
+  z.strictObject({ type: z.literal("usage"), convId: ConvId }),
   /** The translator's answer to a write Claude asked to make. "always": this one, and every later one by the same
    *  tool in this conversation, unasked. */
   z.strictObject({ type: z.literal("answer"), convId: ConvId, toolUseId: z.string().min(1).max(200), decision: z.enum(["allow", "always", "deny"]) }),
@@ -123,7 +185,12 @@ export const ServerMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("hello"), protocol: z.int(), bootId: z.string().min(1) }),
   z.strictObject({ type: z.literal("changed"), change: BookChange }),
   /** A conversation as it stands. What the page held of it is replaced; messages for it before this one are in it. */
-  z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean(), asks: z.array(Ask) }),
+  z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean(), asks: z.array(Ask), choice: Choice, title: z.string().nullable() }),
+  /** A conversation's name, given as something is first said in it: only that — what it is doing is the snapshot's and
+   *  the messages' to say. */
+  z.strictObject({ type: z.literal("titled"), convId: ConvId, title: z.string() }),
+  /** The models Claude Code offers, as last said by any (null when none has said yet). */
+  z.strictObject({ type: z.literal("models"), convId: ConvId.optional(), models: z.array(ModelChoice).nullable() }),
   /** One message from Claude Code, as it came, to be folded onto the conversation's snapshot. */
   z.strictObject({ type: z.literal("message"), convId: ConvId, message: z.unknown() }),
   /** The conversations something was said in, the one used last first. `usedAt` is UTC ("YYYY-MM-DD HH:MM:SS"). */
@@ -131,8 +198,13 @@ export const ServerMessage = z.discriminatedUnion("type", [
   /** Claude asks to make a write: it waits until the translator answers, or the turn is stopped. */
   z.strictObject({ type: z.literal("ask"), convId: ConvId, ask: Ask }),
   /** A write that was asked about no longer is: answered, or withdrawn ("cancelled") when the turn stopped. */
+  /** How much is used: the context while the conversation's Claude Code runs (null when it does not), and the plan's
+   *  limits as last said (null when they never were, or cannot be read). */
+  z.strictObject({ type: z.literal("usage"), convId: ConvId, context: ContextUsage.nullable(), plan: PlanUsage.nullable() }),
   z.strictObject({ type: z.literal("asked"), convId: ConvId, toolUseId: z.string(), decision: z.enum(["allow", "always", "deny", "cancelled"]) }),
   /** What the page sent could not be taken, or a conversation's Claude Code failed. */
   z.strictObject({ type: z.literal("error"), convId: ConvId.optional(), message: z.string() }),
+  /** The window's theme changed, in the menu or as a page asked. */
+  z.strictObject({ type: z.literal("theme"), theme: Theme }),
 ])
 export type ServerMessage = z.infer<typeof ServerMessage>

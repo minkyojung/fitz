@@ -292,6 +292,24 @@ describe("writing to a book", () => {
     assert.deepEqual(update({ id: 3, status: "draft" }).drafts, { source: null, target: null })
   })
 
+  test("the translator's principles are kept in the book's meta, outside its history; none kept, none there", async () => {
+    const { writer, sql, count } = await fixture()
+    const kept = () => sql.prepare("SELECT value FROM meta WHERE key = 'translator_principles'").get()?.value ?? null
+    assert.equal(kept(), null)
+    writer.setPrinciples("1. 존댓말로 옮긴다.")
+    writer.setPrinciples("1. 존댓말로 옮긴다.\n2. 숫자는 아라비아 숫자로.")
+    assert.equal(kept(), "1. 존댓말로 옮긴다.\n2. 숫자는 아라비아 숫자로.")
+    // none at all is something kept too: the translator wants no principles
+    writer.setPrinciples("")
+    assert.equal(kept(), "")
+    assert.equal(count("SELECT count(*) FROM ops"), 0)
+    assert.equal(count("SELECT count(*) FROM meta WHERE key = 'last_edit_at'"), 0, "not an edit of the book's text")
+    assert.equal(writer.revision(), 0)
+    assert.equal(writer.undo(), null)
+    writer.setPrinciples(null)
+    assert.equal(kept(), null)
+  })
+
   test("every change that was made is announced once it is committed: who, what, which paragraphs", async () => {
     const { update, writer, sql } = await fixture()
     const heard: unknown[] = []
