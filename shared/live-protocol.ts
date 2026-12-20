@@ -2,7 +2,7 @@
 // The book's requests stay on HTTP (protocol.ts); this channel carries what the server has to say unasked.
 import { z } from "zod"
 
-import { Checks } from "./checks.ts"
+import { Checks, Failure } from "./checks.ts"
 import type { Conversation } from "./fold.ts"
 import { Choice, EFFORTS, Effort, SIDES, Theme } from "./protocol.ts"
 
@@ -107,6 +107,8 @@ export const Ask = z.strictObject({
   /** The tool, by its own name. */
   tool: z.enum(WRITE_TOOL_NAMES),
   preview: WritePreview,
+  /** What the checks would find if it were made (shared/rules): there only when they find something. */
+  findings: z.array(Failure).min(1).optional(),
 })
 export type Ask = z.infer<typeof Ask>
 

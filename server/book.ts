@@ -202,6 +202,13 @@ export function openBook(path: string) {
         return found.sort((a, b) => (order.get(a.chapterId) ?? 0) - (order.get(b.chapterId) ?? 0) || a.idx - b.idx)
       },
 
+      /** The version each of these paragraphs is at, by id; one that is not there any more has none. */
+      segmentVersions(ids: number[]): Record<number, number> {
+        if (!ids.length) return {}
+        const rows = db.prepare(`SELECT id, version FROM segment WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids)
+        return Object.fromEntries(rows.map((r) => [Number(r.id), Number(r.version)]))
+      },
+
       /** The scanned pages in the order of the PDF. Only the file's name is kept of where the import put the picture:
        *  the server gives it from the book's pages folder (data contract §6). */
       listPages(): Page[] {

@@ -35,6 +35,8 @@ describe("the records of the conversations: the turns' verdicts", () => {
       u2: { checked: [3], rounds: [[]] },
       u3: { checked: [2, 5], rounds: [[{ segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }, { segmentId: 2, kind: "note", noteId: 7, noteKind: "author", quote: "부두" }], []] },
       u4: { checked: [5], rounds: [], error: "the turn ended before it could be checked" },
+      // since 2026-12-20, with the version each paragraph was checked at; those before (u2) have none
+      u5: { checked: [3, 5], rounds: [[]], versions: { 3: 6, 5: 9 } },
     }
     for (const [uuid, checks] of Object.entries(verdicts)) records.addTurn(turn(uuid, checks))
     assert.deepEqual(Object.fromEntries(records.turns("s1").map((t) => [t.userUuid, t.checks])), verdicts)

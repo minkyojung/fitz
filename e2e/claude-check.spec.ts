@@ -7,7 +7,7 @@ test.use({ recording: "check", inventedBook: true })
 const [first] = written("check")
 const [fix] = edited("check")
 
-test("what is wrong goes back to Claude, whose fix is asked about in the same turn; the verdict is kept with it", async ({ page, door, sql }) => {
+test("what is wrong goes back to Claude, whose fix is asked about in the same turn; the verdict is kept with it", async ({ page, door, sql, api }) => {
   const { panel, composer, ask } = await openPanel(page, door)
   await composer.fill("¶5를 옮겨서 넣어 줘.")
   await composer.press("Enter")
@@ -23,13 +23,20 @@ test("what is wrong goes back to Claude, whose fix is asked about in the same tu
   // what the app sent back is not shown as something the translator said
   await expect(panel.locator("[data-item=user]")).toHaveCount(1)
   await expect(panel).not.toContainText("fitz checked")
-  expect(JSON.parse(String(sql.prepare("SELECT checks FROM agent_turn").get()?.checks))).toEqual({ checked: [5], rounds: [[{ segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }], []] })
+  const version = () => Number(sql.prepare("SELECT version FROM segment WHERE id = 5").get()?.version)
+  expect(JSON.parse(String(sql.prepare("SELECT checks FROM agent_turn").get()?.checks))).toEqual({ checked: [5], rounds: [[{ segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }], []], versions: { 5: version() } })
   // the verdict under the turn: checked, and that it had been sent back — still there when the page is loaded again
   const verdict = panel.locator("[data-verdict]")
   await expect(verdict).toHaveText("Checked ¶5 · sent back once")
   await expect(verdict).toHaveAttribute("data-verdict", "passed")
   await page.reload()
   await expect(verdict).toHaveText("Checked ¶5 · sent back once")
+  // changed by the translator after it was checked, ¶5 is not what the verdict was on, and it says so
+  const changed = panel.locator("[data-verdict-changed]")
+  await expect(changed).toHaveCount(0)
+  expect((await api("updateSegment", { id: 5, patch: { targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "번역자가 고친 번역" }] }] } }, expectVersion: version() })).status).toBe(200)
+  await expect(changed).toHaveText("¶5 has changed since it was checked")
+  expect((await api("undo", {})).status).toBe(200)
   // both writes are of the one turn, and go back with it — and with them the verdict on what is no longer in the book
   await expect(panel.getByRole("button", { name: "Undo changes" })).toHaveCount(1)
   await panel.getByRole("button", { name: "Undo changes" }).click()

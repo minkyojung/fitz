@@ -909,6 +909,23 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
+  test("a translation is checked before the translator is asked: what the checks would find goes with the question, and nothing when they find nothing", async () => {
+    const { host, sessions, asks } = await make("write")
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    assert.equal(asks()[0]!.findings, undefined, "¶3 has no term of the glossary")
+    const ask = sessions.opened[0]!.config.ask!
+    const signal = new AbortController().signal
+    // ¶5 has “inspector”, agreed as 감찰관
+    void ask("mcp__fitz__set_translation", { id: 5, text: "검사관이 마침내 왔다.", expectVersion: 5 }, { signal, toolUseID: "toolu_w", requestId: "r1" })
+    void ask("mcp__fitz__set_translation", { id: 5, text: "감찰관이 마침내 왔다.", expectVersion: 5 }, { signal, toolUseID: "toolu_r", requestId: "r2" })
+    await settle()
+    assert.deepEqual(asks().find((a) => a.toolUseId === "toolu_w")!.findings, [{ segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }])
+    assert.equal(asks().find((a) => a.toolUseId === "toolu_r")!.findings, undefined)
+    await host.close()
+  })
+
   test("a glossary term Claude would set waits for the translator, shown as it is and as it would be; allowed, it is set as Claude's", async () => {
     const { host, ops, asks, glossary } = await make("term")
     await host.start("t")
@@ -1061,7 +1078,9 @@ describe("the checks of a turn, and its verdict", () => {
     const sql = new DatabaseSync(path, { readOnly: true })
     open.push(book, writer, records, sql)
     const kept = () => sql.prepare("SELECT checks FROM agent_turn ORDER BY rowid").all().map((r) => (r.checks === null ? null : JSON.parse(String(r.checks)) as Checks))
-    return { path, book, writer, records, kept }
+    /** The versions these paragraphs are at now, by id: a verdict's, when nothing has changed them since. */
+    const at = (...ids: number[]) => Object.fromEntries(ids.map((id) => [id, book.getSegments([id])[0]!.version]))
+    return { path, book, writer, records, kept, at }
   }
   /** A host on a recording; what Claude asks to write is answered by `answers`, then allowed. */
   const make = async (name: string, { answers = [], with: more = {} }: { answers?: ("allow" | "always" | "deny")[]; with?: Partial<BookReader> } = {}) => {
@@ -1080,11 +1099,11 @@ describe("the checks of a turn, and its verdict", () => {
   const missing = { segmentId: 5, kind: "term", term: "inspector", forms: ["감찰관"] }
 
   test("what is wrong goes back, the same turn going on; put right, the verdict is that nothing is wrong", async () => {
-    const { host, heard, kept, verdicts, book } = await make("check")
+    const { host, heard, kept, verdicts, book, at } = await make("check")
     await host.start("c")
     await host.send("c", "¶5를 옮겨서 넣어 줘.")
     await settle()
-    const verdict = { checked: [5], rounds: [[missing], []] }
+    const verdict = { checked: [5], rounds: [[missing], []], versions: at(5) }
     assert.deepEqual(await verdicts("c"), [verdict], "one turn, one verdict")
     assert.deepEqual(kept(), [verdict], "kept with the turn")
     assert.ok(book.getSegments([5])[0]!.targetText!.includes("감찰관"))
@@ -1099,21 +1118,21 @@ describe("the checks of a turn, and its verdict", () => {
   })
 
   test("left as it is by Claude, it is not sent back again: what is left is the verdict", async () => {
-    const { host, kept, verdicts } = await make("leave")
+    const { host, kept, verdicts, at } = await make("leave")
     await host.start("c")
     await host.send("c", "¶5를 옮겨 줘.")
     await settle()
-    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing]] }])
+    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing]], versions: at(5) }])
     assert.deepEqual(kept(), await verdicts("c"))
     await host.close()
   })
 
   test("the fix declined by the translator, it is not sent back again: what is left is the verdict", async () => {
-    const { host, verdicts, book } = await make("check", { answers: ["allow", "deny"] })
+    const { host, verdicts, book, at } = await make("check", { answers: ["allow", "deny"] })
     await host.start("c")
     await host.send("c", "¶5를 옮겨서 넣어 줘.")
     await settle()
-    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing]] }])
+    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing]], versions: at(5) }])
     assert.ok(!book.getSegments([5])[0]!.targetText!.includes("감찰관"), "declined, it is not written")
     await host.close()
   })
@@ -1125,7 +1144,7 @@ describe("the checks of a turn, and its verdict", () => {
     await settle()
     await wrote.host.send("c", "¶4도.")
     await settle()
-    assert.deepEqual(await wrote.verdicts("c"), [{ checked: [3], rounds: [[]] }, { checked: [4], rounds: [[]] }], "each turn its own")
+    assert.deepEqual(await wrote.verdicts("c"), [{ checked: [3], rounds: [[]], versions: wrote.at(3) }, { checked: [4], rounds: [[]], versions: wrote.at(4) }], "each turn its own")
     assert.deepEqual(wrote.kept(), await wrote.verdicts("c"))
     for (const [name, answers] of [["talk", []], ["refuse", ["deny"]]] as [string, "deny"[]][]) {
       const none = await make(name, { answers: [...answers] })
@@ -1211,7 +1230,7 @@ describe("the checks of a turn, and its verdict", () => {
   }
 
   test("sent back at most three times; then what is left is the verdict", async () => {
-    const { host, start, verdicts } = await byHand()
+    const { host, start, verdicts, at } = await byHand()
     const claude = await start("c")
     claude.write(5, "검사관이 왔다.")
     const said: boolean[] = []
@@ -1223,12 +1242,12 @@ describe("the checks of a turn, and its verdict", () => {
     assert.deepEqual(said, [true, true, true])
     assert.equal(claude.stop(), null, "a fourth time it is let end")
     await claude.end()
-    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing], [missing], [missing]] }])
+    assert.deepEqual(await verdicts("c"), [{ checked: [5], rounds: [[missing], [missing], [missing], [missing]], versions: at(5) }])
     // and the next turn begins anew: what was wrong when it began is not its doing
     claude.write(5, "심사관이 또 왔다.")
     assert.equal(claude.stop(), null)
     await claude.end()
-    assert.deepEqual((await verdicts("c")).at(-1), { checked: [5], rounds: [[]] })
+    assert.deepEqual((await verdicts("c")).at(-1), { checked: [5], rounds: [[]], versions: at(5) })
     await host.close()
   })
 
@@ -1243,7 +1262,7 @@ describe("the checks of a turn, and its verdict", () => {
   })
 
   test("a paragraph the translator changed after Claude wrote it is the translator's: not checked, not sent back", async () => {
-    const { host, writer, start, verdicts } = await byHand()
+    const { host, writer, start, verdicts, at } = await byHand()
     const mine = (id: number, text: string) => writer.execute("updateSegment", { id, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] } })
     const claude = await start("c")
     claude.write(5, "검사관이 왔다.")
@@ -1251,7 +1270,7 @@ describe("the checks of a turn, and its verdict", () => {
     mine(5, "조사원이 왔다.")
     assert.equal(claude.stop(), null)
     await claude.end()
-    assert.deepEqual(await verdicts("c"), [{ checked: [3], rounds: [[]] }], "only what is still Claude's")
+    assert.deepEqual(await verdicts("c"), [{ checked: [3], rounds: [[]], versions: at(3) }], "only what is still Claude's")
     // sent back, and then the translator puts it right themselves: nothing of Claude's is left to judge
     mine(5, "감찰관이 왔다.")
     const again = await start("d")
@@ -1297,7 +1316,7 @@ describe("the checks of a turn, and its verdict", () => {
   })
 
   test("two conversations at once: each is judged on its own writes", async () => {
-    const { host, start, verdicts } = await byHand()
+    const { host, start, verdicts, at } = await byHand()
     const [a, b] = [await start("a"), await start("b")]
     a.write(5, "검사관이 왔다.")
     b.write(3, "마라가 장부를 맡았다.")
@@ -1307,7 +1326,7 @@ describe("the checks of a turn, and its verdict", () => {
     a.write(5, "감찰관이 왔다.")
     assert.equal(a.stop(), null)
     await a.end()
-    assert.deepEqual([await verdicts("a"), await verdicts("b")], [[{ checked: [5], rounds: [[missing], []] }], [{ checked: [3], rounds: [[]] }]])
+    assert.deepEqual([await verdicts("a"), await verdicts("b")], [[{ checked: [5], rounds: [[missing], []], versions: at(5) }], [{ checked: [3], rounds: [[]], versions: at(3) }]])
     await host.close()
   })
 })

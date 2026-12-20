@@ -215,6 +215,17 @@ describe("blocksOf: what is said under Claude's message", () => {
     assert.equal(claudes(blocksOf({ items }))[0]!.end!.verdict, passed)
   })
 
+  test("a verdict says which paragraphs have changed since it was given; none while their versions are not known, nor for one from before versions were kept", () => {
+    const checks: Checks = { checked: [3, 5], rounds: [[]], versions: { 3: 6, 5: 9 } }
+    const items = [user("q"), tool("w1"), said("done"), ended({ checks })]
+    const end = (versions?: Record<string, number>) => claudes(blocksOf({ items, changes: { ...changes(["w1"]), ...(versions && { versions }) } }))[0]!.end!
+    assert.equal(end({ 3: 6, 5: 9 }).changed, undefined, "as they were checked")
+    assert.deepEqual(end({ 3: 6, 5: 10 }).changed, [5])
+    assert.deepEqual(end({ 3: 6 }).changed, [5], "one not there any more has changed too")
+    assert.equal(end().changed, undefined, "not known yet")
+    assert.equal(claudes(blocksOf({ items: [user("q"), tool("w1"), ended({ checks: passed })], changes: { ...changes(["w1"]), versions: { 3: 7 } } }))[0]!.end!.changed, undefined)
+  })
+
   test("each turn's verdict is judged by that turn's writes alone", () => {
     const items = [user("q1"), tool("w1"), ended({ checks: passed }), user("q2"), tool("w2"), ended({ checks: passed })]
     assert.deepEqual(
