@@ -178,6 +178,48 @@ describe("migrating a book", () => {
     }
   })
 
+  test("version 7 lays the records' ground: every row is as it was, with room for who wrote, what was declined and which version", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 6) })
+    const parsed = (text: string) => JSON.parse(text) as { tables: { name: string }[]; rows: [string, Record<string, unknown>[]][] }
+    const was = parsed(dump(path))
+    const rowsOf = (book: typeof was, table: string) => book.rows.find(([name]) => name === table)![1]
+    assert.ok(rowsOf(was, "segment_version").length > 100 && rowsOf(was, "ops").length > 100 && rowsOf(was, "comment").length > 0, "the book has a history")
+
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 7) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 6, to: 7 })
+    assert.deepEqual(state(path), { version: 7, journal: "wal", integrity: "ok" })
+    const is = parsed(dump(path))
+    assert.deepEqual(is.tables.map((t) => t.name).filter((name) => !was.tables.some((t) => t.name === name)).sort(), ["agent_decision"])
+    assert.deepEqual(rowsOf(is, "agent_decision"), [])
+    // nothing from before is filled in
+    const added: Record<string, Record<string, null>> = { ops: { conversation_id: null, model: null }, comment: { version: null }, segment_version: { version: null } }
+    for (const [name, rows] of was.rows) {
+      const more = added[name] ?? {}
+      const now = rowsOf(is, name)
+      if (name === "segment_version") assert.deepEqual(now.map(({ id, segment_id, target_doc, saved_at, version }) => ({ id, segment_id, target_doc, saved_at, version })), rows.map((r) => ({ ...r, ...more })), name)
+      else assert.deepEqual(now, rows.map((r) => ({ ...r, ...more })), name)
+    }
+    const after = new DatabaseSync(path)
+    try {
+      after.exec("PRAGMA foreign_keys = ON")
+      assert.deepEqual(after.prepare("PRAGMA foreign_key_check").all(), [])
+      assert.deepEqual(after.prepare("PRAGMA table_info(segment_version)").all().map((c) => [c.name, c.notnull]), [["id", 0], ["segment_id", 1], ["target_doc", 0], ["version", 0], ["saved_at", 1]])
+      assert.deepEqual(after.prepare("PRAGMA foreign_key_list(segment_version)").all().map((f) => f.table), ["segment"])
+      assert.equal(one(after, "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_version_segment' AND tbl_name = 'segment_version'"), 1)
+      assert.equal(one(after, "SELECT count(*) FROM sqlite_master WHERE name = 'segment_version_new'"), 0)
+      // a translation that was replaced may be none; a decision is one of the four, and one a tool call
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      after.prepare("INSERT INTO segment_version(segment_id, target_doc, version) VALUES (?, NULL, 3)").run(segment)
+      const decide = after.prepare("INSERT INTO agent_decision(tool_use_id, conversation_id, model, tool, decision, asked, input, preview) VALUES (?, 'c', 'm', 'set_translation', ?, 1, '{}', '{}')")
+      decide.run("toolu_1", "deny")
+      assert.throws(() => decide.run("toolu_1", "allow"), /UNIQUE/)
+      assert.throws(() => decide.run("toolu_2", "maybe"), /CHECK/)
+    } finally {
+      after.close()
+    }
+  })
+
   test("a book already migrated is left alone, and no backup is made", async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir })

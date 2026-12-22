@@ -162,8 +162,9 @@ describe("the book's wiki", () => {
   test("every table with rows of a paragraph is moved with it and holds it — or is named here as handled on its own", async () => {
     const { sql } = await library()
     // drafts are dropped with a paragraph merged away; boxes are set anew on a split and a join; the source of another
-    // edition goes with its paragraph
-    const ON_ITS_OWN = ["draft", "segment_box", "source_before"]
+    // edition goes with its paragraph; an answer to a write Claude asked to make is a record of what was, the paragraph
+    // as it was numbered then (docs/records.md §3.2)
+    const ON_ITS_OWN = ["draft", "segment_box", "source_before", "agent_decision"]
     const tables = sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name))
       .filter((t) => sql.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'segment_id'`).get())
     assert.deepEqual(tables.filter((t) => !ON_ITS_OWN.includes(t)).sort(), [...BELONGING].sort(), "moved on a split and a join")

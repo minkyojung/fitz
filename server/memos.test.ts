@@ -64,7 +64,7 @@ describe("the memos' commands", () => {
     const row = memo(6)!
     assert.deepEqual(
       { ...row, created_at: "" },
-      { id: 6, segment_id: 2, side: "target", mark_id: null, src_exact: "등불", src_prefix: "항구는 먼저 깨어났다.\n", src_suffix: "은 꺼져 있었다.", src_start: 13, src_end: 15, body: "가스등일 수도", resolved: 0, created_at: "", parent_id: null, author: "translator", kind: "meaning", external: 1 },
+      { id: 6, segment_id: 2, side: "target", mark_id: null, src_exact: "등불", src_prefix: "항구는 먼저 깨어났다.\n", src_suffix: "은 꺼져 있었다.", src_start: 13, src_end: 15, body: "가스등일 수도", resolved: 0, created_at: "", parent_id: null, author: "translator", kind: "meaning", external: 1, version: was },
     )
     assert.match(String(row.created_at), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
     assert.equal(version(2), was, "the paragraph did not change")
@@ -103,7 +103,7 @@ describe("the memos' commands", () => {
     assert.deepEqual([was.kind, was.external, was.resolved], [null, 0, 0])
     assert.deepEqual(run("setMemo", { id: 5, kind: "meaning" }), { id: 5 })
     run("setMemo", { id: 5, body: " 하나라는 뜻 ", done: true, external: true, was: "무슨 뜻일까" })
-    assert.deepEqual({ ...memo(5) }, { ...was, kind: "meaning", body: "하나라는 뜻", resolved: 1, external: 1 })
+    assert.deepEqual({ ...memo(5) }, { ...was, kind: "meaning", body: "하나라는 뜻", resolved: 1, external: 1, version: 1 })
     // as it is already: nothing is logged
     run("setMemo", { id: 5, done: true })
     assert.deepEqual(ops().map((o) => o.name), ["setMemo", "setMemo"])
@@ -112,6 +112,57 @@ describe("the memos' commands", () => {
     assert.deepEqual({ ...memo(5) }, { ...was, kind: "meaning" })
     writer.undo()
     assert.deepEqual(memo(5), was)
+  })
+
+  test("a memo keeps the version its paragraph had when its words or its being done were last settled, through undo and redo", async () => {
+    const { writer, memo, run, at, version } = await fixture()
+    const of = (id: number) => memo(id)!.version
+    // one from before has none, and a new one has its paragraph's as it is put
+    assert.equal(of(5), null)
+    run("addMemo", { segmentId: 2, side: "target", at: at(2, "target", "등불"), body: "가스등일 수도", kind: "meaning", external: true })
+    const put = version(2)
+    assert.equal(of(6), put)
+    // the paragraph moves on: the memo is about what it was
+    writer.execute("updateSegment", { id: 2, targetDoc: docOf("항구는 먼저 깨어났다.", "등불은 이미 꺼져 있었다.") })
+    const moved = version(2)
+    assert.ok(moved > put)
+    // what it is about and whom it is for settle nothing of what it says
+    run("setMemo", { id: 6, kind: "wording", external: false })
+    assert.equal(of(6), put)
+    // marked done: settled on the paragraph as it is now
+    run("setMemo", { id: 6, done: true })
+    assert.equal(of(6), moved)
+    writer.undo()
+    assert.deepEqual([memo(6)!.resolved, of(6)], [0, put])
+    // done again once Claude has moved the paragraph on: it is as the log has it, not as the paragraph is by then
+    writer.execute("updateSegment", { id: 2, status: "reviewed" }, { actor: "agent", toolUseId: "toolu_1" })
+    assert.ok(version(2) > moved)
+    writer.redo()
+    assert.deepEqual([memo(6)!.resolved, of(6)], [1, moved])
+    // its words changed: settled anew; taken away and brought back: as it was
+    run("setMemo", { id: 6, body: "가스등이다", was: "가스등일 수도" })
+    assert.equal(of(6), version(2))
+    const kept = memo(6)
+    run("deleteMemo", { id: 6, was: "가스등이다" })
+    writer.undo()
+    assert.deepEqual(memo(6), kept)
+    // a memo brought back by a change logged before versions were kept has none
+    writer.execute("addMemo", { id: 9, segmentId: 1, side: "source", anchor: null, body: "옛 메모", kind: null, external: false, done: false, author: "translator", createdAt: "2026-01-01 00:00:00" })
+    assert.equal(of(9), null)
+    // one from before, given words: about its paragraph as it is now
+    run("setMemo", { id: 5, body: "하나라는 뜻", was: "무슨 뜻일까" })
+    assert.equal(of(5), version(1))
+    writer.undo()
+    assert.equal(of(5), null)
+  })
+
+  test("a memo marked done still finds the translation it was about, once the paragraph has been written again", async () => {
+    const { writer, book, memo, run, at } = await fixture()
+    run("addMemo", { segmentId: 2, side: "target", at: at(2, "target", "등불"), body: "가스등이 아니라 등불로 둔다", kind: "wording", external: false })
+    run("setMemo", { id: 6, done: true })
+    writer.execute("updateSegment", { id: 2, targetDoc: docOf("항구가 먼저 깼다.", "가로등은 꺼져 있었다.") })
+    writer.execute("updateSegment", { id: 2, status: "reviewed" })
+    assert.deepEqual(book.translationAt(2, Number(memo(6)!.version)), docOf(...TWO.split("\n")))
   })
 
   test("a memo that is not there, that changed unseen, or given nothing or nonsense to set, is refused", async () => {

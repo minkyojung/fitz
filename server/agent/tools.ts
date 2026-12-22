@@ -183,10 +183,10 @@ function translation(current: Segment, targetDoc: Doc): Planned {
   if (docText(targetDoc) === (current.targetText ?? "")) throw new RequestError(400, `¶${current.id}'s translation is already this text`)
   return {
     preview: { kind: "translation", segmentId: current.id, before: current.targetText ?? "", after: docText(targetDoc), status: current.status, demoted: current.status === "reviewed" || current.status === "final" },
-    make({ writer, wrote }, toolUseId) {
+    make({ writer, wrote, by }, toolUseId) {
       let saved
       try {
-        saved = writer.execute("updateSegment", { id: current.id, targetDoc, status: "draft", expectVersion: current.version }, { actor: "agent", toolUseId }) as Segment
+        saved = writer.execute("updateSegment", { id: current.id, targetDoc, status: "draft", expectVersion: current.version }, { actor: "agent", toolUseId, ...by?.() }) as Segment
       } catch (e) {
         throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
       }
@@ -210,9 +210,9 @@ const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Plann
     if (text.indexOf(quote, at + 1) !== -1) throw new RequestError(400, `“${quote}” is in ¶${id}'s translation more than once; quote more of it`)
     return {
       preview: { kind: "note", segmentId: id, noteId: null, noteKind: "translator", quote, source: null, before: null, after: body },
-      make({ writer }, toolUseId) {
+      make({ writer, by }, toolUseId) {
         try {
-          return writer.execute("addNote", { segmentId: id, at: { start: at, end: at + quote.length, expectVersion }, body }, { actor: "agent", toolUseId }) as Record<string, unknown>
+          return writer.execute("addNote", { segmentId: id, at: { start: at, end: at + quote.length, expectVersion }, body }, { actor: "agent", toolUseId, ...by?.() }) as Record<string, unknown>
         } catch (e) {
           throw e instanceof RequestError && e.status === 409 ? changedSince(id) : e
         }
@@ -229,9 +229,9 @@ const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Plann
     if (body === note.body) throw new RequestError(400, `note ${noteId} is already this text`)
     return {
       preview: { kind: "note", segmentId: note.segmentId, noteId, noteKind: note.kind, quote: note.targetAnchor?.exact ?? null, source: note.kind === "author" ? note.bodySource : null, before: note.body, after: body },
-      make({ writer }, toolUseId) {
+      make({ writer, by }, toolUseId) {
         try {
-          return writer.execute("setNote", { id: noteId, body, was: { body: note.body } }, { actor: "agent", toolUseId }) as Record<string, unknown>
+          return writer.execute("setNote", { id: noteId, body, was: { body: note.body } }, { actor: "agent", toolUseId, ...by?.() }) as Record<string, unknown>
         } catch (e) {
           throw e instanceof RequestError && e.status === 409 ? read : e
         }
@@ -253,9 +253,9 @@ const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Plann
     if (before && before.translation === after.translation && before.aliases === after.aliases && before.kind === after.kind) throw new RequestError(400, `“${term}” is already so in the glossary`)
     return {
       preview: { kind: "term", term, before, after },
-      make({ writer }, toolUseId) {
+      make({ writer, by }, toolUseId) {
         try {
-          return writer.execute("setGlossaryTerm", { bookId: book.getBook().id, term, ...after, was: before }, { actor: "agent", toolUseId }) as Record<string, unknown>
+          return writer.execute("setGlossaryTerm", { bookId: book.getBook().id, term, ...after, was: before }, { actor: "agent", toolUseId, ...by?.() }) as Record<string, unknown>
         } catch (e) {
           throw e instanceof RequestError && e.status === 409 ? read : e
         }
@@ -303,6 +303,8 @@ export function previewWrite(book: BookReader, name: string, input: unknown): Wr
  *  waits on what Claude Code streams. */
 export interface AgentLibrary extends Library {
   wrote?: (segmentId: number, before: string, version: number) => void
+  /** The conversation these tools are Claude's in, and the model it runs at now: kept with each write (docs/records.md §3.1). */
+  by?: () => { conversationId: string; model: string }
   /** Hears each answer a tool gives Claude, exactly as it goes, before it goes; throws when it cannot keep it. */
   sent?: (tool: string, toolUseId: string, text: string) => void
 }

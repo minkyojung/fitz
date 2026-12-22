@@ -52,6 +52,14 @@ describe("the records of the conversations: the turns' verdicts", () => {
     for (const t of read) assert.deepEqual(t.checks, { checked: [], rounds: [], error: "the verdict kept for this turn could not be read" }, t.userUuid)
   })
 
+  test("a tool call's answer is kept once: the first stands", () => {
+    const answer = { toolUseId: "toolu_1", conversationId: "c", model: "claude-opus-5-5", tool: "set_translation" as const, asked: true, input: { id: 3, text: "하나" }, preview: { kind: "translation" as const, segmentId: 3, before: "", after: "하나", status: "untranslated", demoted: false }, segmentId: 3, baseVersion: 3 }
+    records.addDecision({ ...answer, decision: "deny" })
+    records.addDecision({ ...answer, decision: "allow" })
+    assert.deepEqual(sql.prepare("SELECT decision, asked, input, segment_id, base_version FROM agent_decision WHERE tool_use_id = 'toolu_1'").all().map((r) => ({ ...r })), [{ decision: "deny", asked: 1, input: '{"id":3,"text":"하나"}', segment_id: 3, base_version: 3 }])
+    assert.match(String(sql.prepare("SELECT decided_at FROM agent_decision").get()?.decided_at), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
+  })
+
   test("every verdict the prototype kept is of this shape", () => {
     const copy = new DatabaseSync(COPY, { readOnly: true })
     try {

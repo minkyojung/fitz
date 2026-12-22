@@ -25,6 +25,9 @@ export interface By {
   actor: "translator" | "agent"
   /** Claude's change carries the id of the tool call that made it. */
   toolUseId?: string
+  /** And the conversation it was made in, with the model that conversation ran at then (docs/records.md §3.1). */
+  conversationId?: string
+  model?: string
 }
 export const TRANSLATOR: By = Object.freeze({ actor: "translator" })
 
@@ -70,8 +73,9 @@ const COMMANDS: Record<string, Command> = {
     const unchanged = nextDoc === curDoc && nextTarget === curTarget && nextStatus === cur.status && nextKind === cur.kind && nextVerified === (cur.verified === 1)
     if (unchanged) return { result: segmentOut(db, p.id), unchanged: true }
 
-    // the translation that is replaced is kept
-    if (curTarget && nextTarget !== curTarget) db.prepare("INSERT INTO segment_version(segment_id, target_doc) VALUES (?, ?)").run(p.id, String(cur.target_doc))
+    // the translation that is replaced is kept, with the version the paragraph had with it — "none" too, where a first
+    // translation is written: a version then finds the translation of its time (docs/records.md §3.4)
+    if (nextTarget !== curTarget) db.prepare("INSERT INTO segment_version(segment_id, target_doc, version) VALUES (?, ?, ?)").run(p.id, cur.target_doc as string | null, Number(cur.version))
     // one UPDATE: the trigger gives the paragraph its new version (data contract §3)
     db.prepare(
       `UPDATE segment SET source_text = ?, source_doc = ?, kind = ?, verified = ?, target_doc = ?, target_text = ?, status = ?,
@@ -246,8 +250,8 @@ export function openWriter(path: string) {
           if ("unchanged" in done) return done.result
           // a new change ends only its own writer's redo — and never removes a row from before this app
           db.prepare("DELETE FROM ops WHERE undone = 1 AND actor = ? AND id > ?").run(by.actor, floor)
-          const logged = db.prepare("INSERT INTO ops(name, params, inverse_name, inverse_params, segment_ids, actor, tool_use_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
-            .run(name, JSON.stringify(done.forward), done.inverse.name, JSON.stringify(done.inverse.params), JSON.stringify(done.segmentIds), by.actor, by.toolUseId ?? null)
+          const logged = db.prepare("INSERT INTO ops(name, params, inverse_name, inverse_params, segment_ids, actor, tool_use_id, conversation_id, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .run(name, JSON.stringify(done.forward), done.inverse.name, JSON.stringify(done.inverse.params), JSON.stringify(done.segmentIds), by.actor, by.toolUseId ?? null, by.conversationId ?? null, by.model ?? null)
           touch()
           change = { opId: Number(logged.lastInsertRowid), name, segmentIds: done.segmentIds, kind: "do", actor: by.actor }
           return done.result
