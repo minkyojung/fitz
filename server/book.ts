@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
-import { Book, Chapter, GlossaryTerm, Memo, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { Book, Chapter, Doc, GlossaryTerm, Memo, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -229,6 +229,19 @@ export function openBook(path: string) {
             checked(WikiSource, `source ${String(r.id)}`, () => ({ id: r.id, tier: r.tier, title: r.title, publisher: r.publisher, url: r.url, citesThisBook: r.cites_this_book === 1 })),
           ),
         }
+      },
+
+      /** The translation a paragraph had when it was at `version` — one of its own versions, as a record of that time
+       *  kept it — or null for none yet (docs/records.md §3.4): the translation replaced next after it, or, where none
+       *  was replaced since, the one it has now. Only for versions since they are kept with what is replaced (book
+       *  version 7), and not across a split or a join, which bring two paragraphs' translations under one. */
+      translationAt(segmentId: number, version: number): Doc | null {
+        const [segment] = readSegments(db, "one", segmentId)
+        if (!segment) throw new RequestError(404, `paragraph ${segmentId} not found`)
+        if (version > segment.version) throw new RequestError(400, `paragraph ${segmentId} has not been at version ${version}`)
+        const replaced = db.prepare("SELECT target_doc FROM segment_version WHERE segment_id = ? AND version >= ? ORDER BY version, id LIMIT 1").get(segmentId, version)
+        if (!replaced) return segment.targetDoc
+        return replaced.target_doc === null ? null : checked(Doc, `a translation ¶${segmentId} had`, () => JSON.parse(String(replaced.target_doc)))
       },
 
       /** The version each of these paragraphs is at, by id; one that is not there any more has none. */

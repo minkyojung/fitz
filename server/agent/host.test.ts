@@ -817,7 +817,7 @@ describe("the writes Claude asks to make", () => {
     rmSync(dir, { recursive: true, force: true })
   })
   /** A host on a fixture book of its own, as the recording found it: ¶3 to ¶5 are not translated. */
-  const make = async (name: "write" | "refuse" | "edit" | "term" | "note", { idleMs }: { idleMs?: number } = {}) => {
+  const make = async (name: "write" | "refuse" | "edit" | "term" | "note", { idleMs, breakRecords }: { idleMs?: number; breakRecords?: (records: Records) => Records } = {}) => {
     const path = await fixtureBook(join(dir, `book-${n++}.db`))
     const book = openBook(path)
     const writer = openWriter(path)
@@ -826,17 +826,21 @@ describe("the writes Claude asks to make", () => {
     open.push(book, writer, records, sql)
     const sessions = stubSessions(name)
     const store = stubStore(name)
-    const host = createAgentHost({ book, writer, records, store, agentDir: join(dir, "agent"), openSession: sessions.open, ...(idleMs !== undefined && { idleMs }) })
+    const host = createAgentHost({ book, writer, records: breakRecords ? breakRecords(records) : records, store, agentDir: join(dir, "agent"), openSession: sessions.open, ...(idleMs !== undefined && { idleMs }) })
     const heard: HostEvent[] = []
     host.watch((event) => heard.push(event))
+    /** The answers kept, oldest first, what was sent and shown read back from their JSON. */
+    const decisions = () => sql.prepare("SELECT tool_use_id, conversation_id, model, tool, decision, asked, input, preview, segment_id, base_version FROM agent_decision ORDER BY id").all()
+      .map(({ tool_use_id, conversation_id, model, tool, decision, asked, input, preview, segment_id, base_version }) => ({ tool_use_id, conversation_id, model, tool, decision, asked, segment_id, base_version, input: JSON.parse(String(input)) as Record<string, unknown>, preview: JSON.parse(String(preview)) as Ask["preview"] }))
     const target = (id: number) => sql.prepare("SELECT target_text FROM segment WHERE id = ?").get(id)?.target_text
     const ops = () => sql.prepare("SELECT actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
+    const whose = () => sql.prepare("SELECT tool_use_id, conversation_id, model FROM ops ORDER BY id").all().map((r) => ({ ...r }))
     const asks = () => heard.flatMap((e) => (e.type === "ask" ? [e.ask] : []))
     const tools = async (convId: string) => (await host.open(convId))!.state.items.flatMap((i) => (i.type === "tool" && WRITE_TOOLS.includes(i.name) ? [i] : []))
     const glossary = (term: string) => ({ ...sql.prepare("SELECT translation, aliases, kind FROM glossary WHERE term = ?").get(term) })
     const note = (id: number) => ({ ...sql.prepare("SELECT segment_id, kind, tgt_exact, body_target FROM note WHERE id = ?").get(id) })
     const notesOf = (segmentId: number) => sql.prepare("SELECT id, kind, tgt_exact, body_target FROM note WHERE segment_id = ? ORDER BY id").all(segmentId).map((r) => ({ ...r }))
-    return { host, writer, sessions, heard, target, ops, asks, tools, glossary, note, notesOf }
+    return { host, writer, sessions, heard, target, ops, whose, decisions, asks, tools, glossary, note, notesOf }
   }
 
   test("a write waits for the translator: what it would do is shown, nothing is written, and Claude Code hears nothing until the answer", async () => {
@@ -866,6 +870,22 @@ describe("the writes Claude asks to make", () => {
     assert.deepEqual((await host.open("c"))!.asks, [])
     assert.equal((await host.open("c"))!.working, false)
     assert.equal(host.answer("c", ask.toolUseId, "allow"), false, "answered once")
+    await host.close()
+  })
+
+  test("a write is kept with its conversation and the model that ran then: a model chosen later is the later writes' alone", async () => {
+    const { host, sessions, asks, whose } = await make("write")
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    const first = asks()[0]!.toolUseId
+    host.answer("c", first, "allow")
+    await settle()
+    assert.deepEqual(whose(), [{ tool_use_id: first, conversation_id: "c", model: DEFAULTS.model }])
+    await host.choose("c", { model: "claude-haiku-5-5", effort: "low" })
+    const { config } = sessions.opened[0]!
+    makeWrite({ book: config.book, writer: config.writer, by: config.by }, "set_translation", { id: 4, text: "번역", expectVersion: 4 }, "toolu_later")
+    assert.deepEqual(whose(), [{ tool_use_id: first, conversation_id: "c", model: DEFAULTS.model }, { tool_use_id: "toolu_later", conversation_id: "c", model: "claude-haiku-5-5" }])
     await host.close()
   })
 
@@ -988,6 +1008,88 @@ describe("the writes Claude asks to make", () => {
     const [tool] = await tools("c")
     assert.deepEqual([tool!.status, tool!.result], ["error", "The translator declined this. Do not try it another way; ask, or carry on without it."])
     assert.equal((await host.open("c"))!.working, false)
+    await host.close()
+  })
+
+  test("a declined write stays in the book: what Claude proposed, on which version of the paragraph, in which conversation and by which model", async () => {
+    const { host, target, ops, asks, decisions } = await make("refuse")
+    await host.start("c")
+    await host.send("c", "¶5를 옮겨서 넣어 줘.")
+    await settle()
+    const ask = asks()[0]!
+    assert.deepEqual(decisions(), [], "nothing is kept until there is an answer")
+    host.answer("c", ask.toolUseId, "deny")
+    await settle()
+    assert.equal(target(5), null)
+    assert.deepEqual(ops(), [])
+    const [kept] = decisions()
+    assert.equal(decisions().length, 1)
+    assert.deepEqual({ ...kept, input: null, preview: null }, { tool_use_id: ask.toolUseId, conversation_id: "c", model: DEFAULTS.model, tool: "set_translation", decision: "deny", asked: 1, input: null, preview: null, segment_id: 5, base_version: 5 })
+    assert.deepEqual(kept!.preview, ask.preview, "as the card showed it")
+    assert.ok(translationOf(ask).after.length > 10 && kept!.input.text === translationOf(ask).after, "the words proposed, as Claude sent them")
+    assert.equal(kept!.input.id, 5)
+    await host.close()
+  })
+
+  test("an allowed write is kept with its answer too, under the tool call its change carries; a glossary term's is about no paragraph", async () => {
+    const written = await make("write")
+    await written.host.start("c")
+    await written.host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    written.host.answer("c", written.asks()[0]!.toolUseId, "allow")
+    await settle()
+    assert.deepEqual(written.decisions().map((d) => [d.tool_use_id, d.decision, d.asked, d.segment_id, d.base_version]), [[written.ops()[0]!.tool_use_id, "allow", 1, 3, 3]])
+    await written.host.close()
+
+    const term = await make("term")
+    await term.host.start("t")
+    await term.host.send("t", "용어집에서 inspector의 확정 표기를 '감독관'으로 바꿔 줘.")
+    await settle()
+    term.host.answer("t", term.asks()[0]!.toolUseId, "allow")
+    await settle()
+    assert.deepEqual(term.decisions().map((d) => [d.tool, d.decision, d.segment_id, d.base_version, d.preview]), [["set_glossary_term", "allow", null, null, term.asks()[0]!.preview]])
+    await term.host.close()
+  })
+
+  test("allowed for the conversation: the answer is kept as shown, and each later write as made unasked", async () => {
+    const { host, ops, asks, decisions } = await make("write")
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    host.answer("c", asks()[0]!.toolUseId, "always")
+    await settle()
+    await host.send("c", "¶4도.")
+    await settle()
+    assert.deepEqual(decisions().map((d) => [d.tool_use_id, d.decision, d.asked, d.segment_id]), [[ops()[0]!.tool_use_id, "always", 1, 3], [ops()[1]!.tool_use_id, "always", 0, 4]])
+    await host.close()
+  })
+
+  test("a question withdrawn is kept as cancelled; a write refused before anyone was asked is not kept", async () => {
+    const { host, sessions, asks, decisions } = await make("write")
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    const ask = asks()[0]!
+    await host.stop("c")
+    await settle()
+    assert.deepEqual(decisions().map((d) => [d.tool_use_id, d.decision, d.asked]), [[ask.toolUseId, "cancelled", 1]])
+    // a version Claude did not read: refused with the reason, nobody asked, nothing to keep
+    const refused = await sessions.opened[0]!.config.ask!("mcp__fitz__set_translation", { id: 4, text: "번역", expectVersion: 999 }, { signal: new AbortController().signal, toolUseID: "toolu_stale", requestId: "r1" })
+    assert.equal(refused?.behavior, "deny")
+    assert.equal(decisions().length, 1)
+    await host.close()
+  })
+
+  test("an answer that cannot be kept is told, and the write is made all the same", async () => {
+    const { host, heard, target, asks, decisions } = await make("write", { breakRecords: (records) => ({ ...records, addDecision: () => { throw new Error("the disk is full") } }) })
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    host.answer("c", asks()[0]!.toolUseId, "allow")
+    await settle()
+    assert.ok(String(target(3)).length > 10, "the translator's answer stands")
+    assert.deepEqual(heard.flatMap((e) => (e.type === "error" ? [e.message] : [])), ["The answer to a write Claude asked to make could not be kept: the disk is full"])
+    assert.deepEqual(decisions(), [])
     await host.close()
   })
 

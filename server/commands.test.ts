@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import type { Doc, Segment } from "../shared/protocol.ts"
-import { RequestError } from "./book.ts"
+import { RequestError, openBook } from "./book.ts"
 import { openWriter, type By, type Writer } from "./commands.ts"
 import { LATEST } from "./migrate.ts"
 import { bookCopy, newBook } from "./testing.ts"
@@ -56,9 +56,9 @@ describe("writing to a book", () => {
     assert.equal(r1.status, "draft")
     assert.equal(r1.targetText, "엡실론 제타")
     assert.deepEqual(r1.targetDoc, doc("엡실론 제타"))
-    assert.equal(count("SELECT count(*) FROM segment_version WHERE segment_id = 3"), 0, "nothing to keep yet")
+    assert.equal(count("SELECT count(*) FROM segment_version WHERE segment_id = 3 AND target_doc IS NOT NULL"), 0, "no translation to keep yet")
     update({ id: 3, targetDoc: doc("엡실론 제타 다시") })
-    assert.equal(count("SELECT count(*) FROM segment_version WHERE segment_id = 3"), 1)
+    assert.equal(count("SELECT count(*) FROM segment_version WHERE segment_id = 3 AND target_doc IS NOT NULL"), 1)
     assert.equal(update({ id: 3, status: "final" }).status, "final")
     const cleared = update({ id: 3, targetDoc: null })
     assert.equal(cleared.status, "untranslated")
@@ -69,6 +69,39 @@ describe("writing to a book", () => {
     assert.throws(() => update({ id: 3, status: "done" }), refused(400))
     writer.undo()
     assert.equal(count("SELECT status = 'untranslated' FROM segment WHERE id = 3"), 1)
+  })
+
+  test("a version finds the translation its paragraph had then: none yet, the first, one left as it was while the status moved, one put back", async () => {
+    const { path, update, row, writer, sql } = await fixture()
+    const book = openBook(path)
+    try {
+      const version = () => Number(row(3).version)
+      const at: [number, Doc | null][] = [[version(), null]]
+      const did = (params: Record<string, unknown>, now: Doc | null) => { update({ id: 3, ...params }); at.push([version(), now]) }
+      // the versions are the book's: another paragraph's changes come between this one's
+      did({ targetDoc: doc("문어") }, doc("문어"))
+      update({ id: 4, targetDoc: doc("에타 세타") })
+      did({ status: "reviewed" }, doc("문어"))
+      did({ targetDoc: doc("엘 풀포") }, doc("엘 풀포"))
+      did({ text: "epsilon, zeta" }, doc("엘 풀포"))
+      writer.undo()
+      at.push([version(), doc("엘 풀포")])
+      writer.undo()
+      at.push([version(), doc("문어")])
+      did({ targetDoc: null }, null)
+      did({ targetDoc: doc("엘 풀포") }, doc("엘 풀포"))
+      assert.equal(new Set(at.map(([v]) => v)).size, at.length, "each its own version")
+      for (const [v, translation] of at) assert.deepEqual(book.translationAt(3, v), translation, `at version ${v}`)
+      // what was replaced is kept with the version the paragraph had with it, a first translation's "none" too
+      assert.deepEqual(sql.prepare("SELECT target_doc, version FROM segment_version WHERE segment_id = 3 ORDER BY id").all().map((r) => [r.target_doc === null ? null : JSON.parse(String(r.target_doc)), r.version]),
+        [[null, at[0]![0]], [doc("문어"), at[2]![0]], [doc("엘 풀포"), at[5]![0]], [doc("문어"), at[6]![0]], [null, at[7]![0]]])
+      // ¶2 was translated before versions were kept with what is replaced: only what it has now is known
+      assert.deepEqual(book.translationAt(2, Number(row(2).version)), doc("알파 베타"))
+      assert.throws(() => book.translationAt(3, version() + 1), refused(400, /has not been at version/))
+      assert.throws(() => book.translationAt(99, 1), refused(404))
+    } finally {
+      book.close()
+    }
   })
 
   test("the translation's plain text is its paragraphs joined by a newline; the source is one paragraph", async () => {
@@ -184,11 +217,14 @@ describe("writing to a book", () => {
     assert.match(String(sql.prepare("SELECT value FROM meta WHERE key = 'last_edit_at'").get()?.value), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
   })
 
-  test("a change is the translator's unless it says otherwise; Claude's carries its tool call", async () => {
-    const { update, sql } = await fixture()
+  test("a change is the translator's unless it says otherwise; Claude's carries its tool call, its conversation and the model, through undo and redo", async () => {
+    const { update, sql, writer } = await fixture()
     update({ id: 3, status: "draft" })
-    update({ id: 4, status: "draft" }, { actor: "agent", toolUseId: "toolu_X" })
-    assert.deepEqual(sql.prepare("SELECT actor, tool_use_id FROM ops ORDER BY id").all().map((r) => [r.actor, r.tool_use_id]), [["translator", null], ["agent", "toolu_X"]])
+    update({ id: 4, status: "draft" }, { actor: "agent", toolUseId: "toolu_X", conversationId: "conv-1", model: "claude-opus-5-5" })
+    const whose = () => sql.prepare("SELECT actor, tool_use_id, conversation_id, model FROM ops ORDER BY id").all().map((r) => [r.actor, r.tool_use_id, r.conversation_id, r.model])
+    assert.deepEqual(whose(), [["translator", null, null, null], ["agent", "toolu_X", "conv-1", "claude-opus-5-5"]])
+    assert.ok(writer.undo(CLAUDE) && writer.redo(CLAUDE))
+    assert.deepEqual(whose(), [["translator", null, null, null], ["agent", "toolu_X", "conv-1", "claude-opus-5-5"]])
     assert.throws(() => update({ id: 3, status: "reviewed" }, { actor: "someone" } as unknown as By))
     assert.equal(sql.prepare("SELECT status FROM segment WHERE id = 3").get()?.status, "draft", "the refused change wrote nothing")
   })

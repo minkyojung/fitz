@@ -1,10 +1,13 @@
-// What the app keeps of the conversations with Claude, in the book's database: the list (`agent_conversation`) and
-// each turn's end (`agent_turn`). What was said is in Claude Code's own file, not here. A turn's end is kept here
-// because that file does not hold it (docs/assistant.md §5). These tables are the prototype's (db/schema.sql).
+// What the app keeps of the conversations with Claude, in the book's database: the list (`agent_conversation`),
+// each turn's end (`agent_turn`), and what the translator answered each write Claude asked to make (`agent_decision`,
+// docs/records.md §3.2). What was said is in Claude Code's own file, not here. A turn's end is kept here because that
+// file does not hold it (docs/assistant.md §5); an answer, because a write that was declined is nowhere else in the
+// book. The first two tables are the prototype's (db/schema.sql).
 import { DatabaseSync } from "node:sqlite"
 
 import { Checks } from "../../shared/checks.ts"
 import type { KeptTurn } from "../../shared/fold.ts"
+import type { WritePreview, WriteToolName } from "../../shared/live-protocol.ts"
 
 export interface ConversationRecord {
   id: string
@@ -13,6 +16,25 @@ export interface ConversationRecord {
   title: string | null
   model: string
   effort: string
+}
+
+/** What the translator answered a write Claude asked to make; `cancelled`, the turn stopped before they answered. */
+export interface DecisionRecord {
+  toolUseId: string
+  conversationId: string
+  /** The model the conversation ran at then. */
+  model: string
+  tool: WriteToolName
+  decision: "allow" | "always" | "deny" | "cancelled"
+  /** They were shown it. False for a write of a tool they had allowed for the conversation (`always`), made unasked. */
+  asked: boolean
+  /** The tool call's arguments, as Claude sent them. */
+  input: unknown
+  /** What the write would do, as the card showed it. */
+  preview: WritePreview
+  /** The paragraph it is about and the version that had then; null for a write that is about none (a glossary term). */
+  segmentId: number | null
+  baseVersion: number | null
 }
 
 export type Records = ReturnType<typeof openRecords>
@@ -42,6 +64,8 @@ export function openRecords(path: string) {
   // review, typos — were run with other settings and are not opened here.)
   const list = db.prepare("SELECT id, title, used_at FROM agent_conversation WHERE session_id IS NOT NULL AND task IS NULL ORDER BY used_at DESC, rowid DESC")
   const addTurn = db.prepare("INSERT OR REPLACE INTO agent_turn(session_id, user_uuid, reason, is_error, ms, cost, checks) VALUES (?, ?, ?, ?, ?, ?, ?)")
+  // a tool call is answered once: the first answer kept is the one that stands
+  const addDecision = db.prepare("INSERT OR IGNORE INTO agent_decision(tool_use_id, conversation_id, model, tool, decision, asked, input, preview, segment_id, base_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
   return {
     conversation(id: string): ConversationRecord | null {
       const r = get.get(id)
@@ -58,6 +82,11 @@ export function openRecords(path: string) {
     addTurn(turn: { sessionId: string; userUuid: string; reason: string; isError: boolean; ms: number | null; cost: number | null; checks: Checks | null }): void {
       addTurn.run(turn.sessionId, turn.userUuid, turn.reason, turn.isError ? 1 : 0, turn.ms, turn.cost, turn.checks && JSON.stringify(turn.checks))
       used.run(turn.sessionId)
+    },
+    /** The answer to a write Claude asked to make, with what was proposed: kept whatever the answer, a declined write
+     *  too. Never taken away, and no change to the book: it is not in `ops`. */
+    addDecision(d: DecisionRecord): void {
+      addDecision.run(d.toolUseId, d.conversationId, d.model, d.tool, d.decision, d.asked ? 1 : 0, JSON.stringify(d.input), JSON.stringify(d.preview), d.segmentId, d.baseVersion)
     },
     /** The turns' ends kept for a session. */
     turns(sessionId: string): KeptTurn[] {

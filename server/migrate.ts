@@ -144,6 +144,47 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX wiki_evidence_segment ON wiki_evidence(segment_id);`)
     },
   },
+  {
+    // What the records to come rest on (docs/records.md): which conversation and model made each of Claude's changes;
+    // what the translator answered each write Claude asked to make, declined ones too, with the words proposed; the
+    // version of its paragraph a memo was last settled at; and, on each translation that was replaced, the version its
+    // paragraph had then — with a row for "none yet" where a first translation is written — so that a version finds the
+    // translation of its time. SQLite cannot take NOT NULL off a column: the table is made anew, its rows as they were.
+    // Nothing from before is filled in: it would be a guess.
+    to: 7,
+    name: "the records' ground",
+    changes: { agent_decision: 0 },
+    up(db) {
+      db.exec(`ALTER TABLE ops ADD COLUMN conversation_id TEXT;  -- Claude's change: agent_conversation.id
+      ALTER TABLE ops ADD COLUMN model TEXT;                      -- Claude's change: the model the conversation ran at then
+      CREATE TABLE agent_decision (
+        id              INTEGER PRIMARY KEY,
+        tool_use_id     TEXT NOT NULL UNIQUE,   -- the tool call: ops.tool_use_id of the change, where one was made
+        conversation_id TEXT NOT NULL,
+        model           TEXT NOT NULL,
+        tool            TEXT NOT NULL,
+        decision        TEXT NOT NULL CHECK (decision IN ('allow', 'always', 'deny', 'cancelled')),
+        asked           INTEGER NOT NULL CHECK (asked IN (0, 1)),  -- 0 = made unasked, under an earlier "always" for the tool
+        input           TEXT NOT NULL,          -- the tool call's arguments, as Claude sent them (JSON)
+        preview         TEXT NOT NULL,          -- what the card showed (JSON, shared/live-protocol.ts WritePreview)
+        segment_id      INTEGER,                -- the paragraph, as it was numbered then: no key, a record of what was
+        base_version    INTEGER,                -- its version when the write was worked out
+        decided_at      TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      ALTER TABLE comment ADD COLUMN version INTEGER;             -- NULL = from before
+      CREATE TABLE segment_version_new (
+        id          INTEGER PRIMARY KEY,
+        segment_id  INTEGER NOT NULL REFERENCES segment(id),
+        target_doc  TEXT,                       -- the translation that was replaced; NULL = there was none yet
+        version     INTEGER,                    -- the paragraph's version when it was replaced; NULL = from before
+        saved_at    TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO segment_version_new(id, segment_id, target_doc, saved_at) SELECT id, segment_id, target_doc, saved_at FROM segment_version;
+      DROP TABLE segment_version;
+      ALTER TABLE segment_version_new RENAME TO segment_version;
+      CREATE INDEX idx_version_segment ON segment_version(segment_id, saved_at);`)
+    },
+  },
 ]
 export const LATEST = MIGRATIONS.length
 

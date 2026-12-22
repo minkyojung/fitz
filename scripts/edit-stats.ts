@@ -159,7 +159,7 @@ export function editStats(path: string) {
       ops,
       translationOrigin: orNull(() => translationOrigin(db)),
       segmentVersions: orNull(() => {
-        const r = one("SELECT count(*) AS n, count(DISTINCT segment_id) AS paragraphs FROM segment_version")
+        const r = one("SELECT count(*) AS n, count(DISTINCT segment_id) AS paragraphs FROM segment_version WHERE target_doc IS NOT NULL")
         return { rows: n(r.n), paragraphs: n(r.paragraphs) }
       }),
       notes: orNull(() =>

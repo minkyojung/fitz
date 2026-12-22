@@ -247,7 +247,16 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
       if (e instanceof RequestError) return { behavior: "deny", message: e.message }
       throw e
     }
-    if (held.always.has(tool)) return permission("always", input)
+    // the answer is kept with what was proposed, a declined write too (docs/records.md §3.2): the paragraph's version
+    // is read here, in the same breath as the preview
+    const segmentId = preview.kind === "term" ? null : preview.segmentId
+    const baseVersion = segmentId === null ? null : (book.segmentVersions([segmentId])[segmentId] ?? null)
+    const decided = (decision: Decision, asked: boolean) =>
+      record(convId, "The answer to a write Claude asked to make", () => records.addDecision({ toolUseId: toolUseID, conversationId: convId, model: held.choice.model, tool, decision, asked, input, preview, segmentId, baseVersion }))
+    if (held.always.has(tool)) {
+      decided("always", false)
+      return permission("always", input)
+    }
     // what the checks would find in it, from the paragraph as the turn found it: said on the card (docs/assistant.md §7).
     // Checks that break do not keep the write from the translator: the turn's end says they could not be made.
     let findings: Failure[] = []
@@ -260,6 +269,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
       const ask: Ask = { toolUseId: toolUseID, tool, preview, ...(findings.length > 0 && { findings }) }
       const settle = (decision: Decision) => {
         if (!held.asks.delete(toolUseID)) return
+        decided(decision, true)
         if (decision === "always") held.always.add(tool)
         say({ type: "asked", convId, toolUseId: toolUseID, decision })
         resolve(permission(decision, input))
@@ -544,6 +554,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
           cwd: agentDir, book, writer, model: conversation.choice.model, effort: conversation.choice.effort, principles: book.principles() ?? TRANSLATOR_PRINCIPLES, resume: conversation.state.sessionId ?? undefined,
           ask: asking(convId, conversation),
           wrote: (segmentId, before, version) => wrote(conversation, segmentId, before, version),
+          // the model as it is when the write is made: one chosen meanwhile, or one answering in a declined one's place
+          by: () => ({ conversationId: convId, model: conversation.choice.model }),
           sent: (tool, toolUseId, text) => egress({ convId, kind: "tool", tool, toolUseId, text }),
           stop: (signal) => checkTurn(conversation, signal),
           context: (prompt) => noteFor(convId, conversation, prompt),

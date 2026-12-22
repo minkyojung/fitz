@@ -87,7 +87,7 @@ export function stubSessions(name: string, { pace = 0 }: { pace?: number } = {})
         asking = null
         // a use of the web, allowed, was Claude Code's own to make: the recording has what it found
         if (answer?.behavior !== "allow" || WEB_TOOLS.includes(use.name)) return
-        makeWrite({ book: config.book, writer: config.writer, wrote: config.wrote }, use.name.replace("mcp__fitz__", ""), answer.updatedInput ?? use.input, use.id)
+        makeWrite({ book: config.book, writer: config.writer, wrote: config.wrote, by: config.by }, use.name.replace("mcp__fitz__", ""), answer.updatedInput ?? use.input, use.id)
       }
       return {
         messages: (async function* () {
