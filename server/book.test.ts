@@ -181,6 +181,9 @@ describe("the development copy of the book", () => {
     refused("addWorkItem", { kind: "draft", chapterId: first.id, startId: null, week: "2026-12-29" }, 400)
     refused("addWorkItem", { id: 1, kind: "draft", chapterId: first.id, startId: null, week: null }, 400)
     refused("unaddWorkItem", { id: 1 }, 404)
+    // the wiki's inbox: a change goes to its command; what Claude finds is not the page's to add
+    refused("dropInbox", { id: 999_999_999, resolution: "dropped" }, 404)
+    refused("addInboxFinding", {}, 404)
     // the app's settings: only the ones there are, each as it may be; saving them changes nothing of the book
     refused("getSettings", { claudeWidth: 1 }, 400)
     refused("saveSettings", { claudeWidth: 0 }, 400)

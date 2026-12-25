@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 40
+export const PROTOCOL_VERSION = 41
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -460,6 +460,13 @@ export const REQUESTS = {
   undo: { params: none, result: Change.nullable() },
   /** Do again the translator's change taken back last; null when there is none. */
   redo: { params: none, result: Change.nullable() },
+  /** Something to tell readers of some words of a paragraph's source, into the wiki's inbox (docs/wiki-inbox.md): to be
+   *  taken into the wiki or left out when the chapter is polished. Its line may be blank. */
+  addInboxNote: { params: z.strictObject({ segmentId: z.int(), at: Place, body: z.string() }), result: NoteId },
+  /** Leave something in the wiki's inbox out: dropped, or the same as what the wiki has already. It is kept, left out. */
+  dropInbox: { params: z.strictObject({ id: z.int(), resolution: z.enum(["dropped", "duplicate"]) }), result: NoteId },
+  /** Put something left out of the wiki's inbox back in. */
+  reopenInbox: { params: z.strictObject({ id: z.int() }), result: NoteId },
   /** The book's wiki as it is kept: entries, facts and sources (shared/wiki.ts). */
   getWiki: { params: none, result: KeptWiki },
   /** The version each of these paragraphs is at, by id; one that is not there any more has none. What a verdict on

@@ -20,6 +20,7 @@ import { MEMOS } from "./memos.ts"
 import { NOTES } from "./notes.ts"
 import { STRUCTURE } from "./structure.ts"
 import { WIKI } from "./wiki.ts"
+import { WIKI_INBOX } from "./wiki-inbox.ts"
 
 /** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
 export interface By {
@@ -102,6 +103,7 @@ const COMMANDS: Record<string, Command> = {
   ...MEMOS,
   ...WIKI,
   ...CYCLES,
+  ...WIKI_INBOX,
 }
 
 /** A field of a logged change's command. */
@@ -164,6 +166,17 @@ function touches(row: Row): string[] {
     case "reopenWorkItem":
       // a work item is changed on its own: what the others take in is read, never kept
       return [`work:${paramOf(row, "id")}`]
+    case "addInboxNote":
+    case "unaddInbox":
+    case "dropInbox":
+    case "reopenInbox":
+      // what is in the wiki's inbox is changed on its own, as a memo is
+      return [`inbox:${paramOf(row, "id")}`]
+    case "addInboxFinding": {
+      // and what Claude found from something there stands in the way of taking that back
+      const parentId = (JSON.parse(String(row.params)) as { parentId?: number | null }).parentId
+      return [`inbox:${paramOf(row, "id")}`, ...(parentId == null ? [] : [`inbox:${parentId}`])]
+    }
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)

@@ -200,12 +200,14 @@ export async function applyResync(
       const text = (id: unknown) => String(oldSegment.get(Number(id))?.source_text ?? "")
       for (const q of plan.quotes) {
         if (q.found !== "marks") continue
-        const row: Row = db.prepare(q.table === "comment" ? "SELECT segment_id, src_exact AS quote FROM comment WHERE id = ?" : `SELECT segment_id, quote FROM ${q.table} WHERE id = ?`).get(q.id)!
+        // a memo's words and those chosen for the wiki's inbox are anchored; the others are a quote alone
+        const anchored = q.table === "comment" || q.table === "wiki_inbox"
+        const row: Row = db.prepare(anchored ? `SELECT segment_id, src_exact AS quote FROM ${q.table} WHERE id = ?` : `SELECT segment_id, quote FROM ${q.table} WHERE id = ?`).get(q.id)!
         const source = text(row.segment_id)
         const at = requote(source, String(row.quote))
         if (!at) continue
         const exact = source.slice(at.start, at.end)
-        if (q.table === "comment") db.prepare("UPDATE comment SET src_exact = ?, src_prefix = ?, src_suffix = ?, src_start = ?, src_end = ? WHERE id = ?").run(exact, source.slice(Math.max(0, at.start - 32), at.start), source.slice(at.end, at.end + 32), at.start, at.end, q.id)
+        if (anchored) db.prepare(`UPDATE ${q.table} SET src_exact = ?, src_prefix = ?, src_suffix = ?, src_start = ?, src_end = ? WHERE id = ?`).run(exact, source.slice(Math.max(0, at.start - 32), at.start), source.slice(at.end, at.end + 32), at.start, at.end, q.id)
         else db.prepare(`UPDATE ${q.table} SET quote = ? WHERE id = ?`).run(exact, q.id)
         done.requoted++
       }

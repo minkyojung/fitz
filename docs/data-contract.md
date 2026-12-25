@@ -26,6 +26,7 @@
 - 버전 3은 임시본에 쪽(`side`: source / target)을 더한다. 단락마다, 쪽마다 하나다(열: `segment_id, side, doc, base_version, saved_at`). 버전 2의 번역문 임시본은 `target`으로 옮겨진다. SQLite는 표의 키를 바꿀 수 없어서 표를 새로 만들어 옮긴다.
 - 버전 6은 책 위키의 표 다섯을 더하고(§5 "책 위키"), 용어집에 `entry_id`(그 용어가 가리키는 위키 항목, 없으면 NULL) 열을 더한다. 기존 행은 그대로다.
 - 버전 8은 작업 묶음의 표 `work_item`을 더한다(`docs/cycles.md` §2). 기존 행은 그대로다.
+- 버전 9는 위키 바구니의 표 `wiki_inbox`를 더한다(`docs/wiki-inbox.md` §2). 기존 행은 그대로다.
 - 백업은 뜬 직후 파일 하나(`delete` 방식)로 만든다. WAL인 책의 백업은 내용 일부가 `-wal`에 있을 수 있는데, 되돌리기는 파일 하나를 복사하기 때문이다.
 
 ### 백업과 복원 (`server/backup.ts`, 2026-12-02)

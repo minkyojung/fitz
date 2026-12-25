@@ -170,4 +170,82 @@ describe("the book's wiki", () => {
     assert.deepEqual(tables.filter((t) => !ON_ITS_OWN.includes(t)).sort(), [...BELONGING].sort(), "moved on a split and a join")
     assert.deepEqual([...HOLDING].sort(), [...BELONGING].sort(), "kept through another edition")
   })
+
+  // the wiki's inbox (docs/wiki-inbox.md)
+  const inbox = (sql: DatabaseSync) => sql.prepare("SELECT * FROM wiki_inbox ORDER BY id").all().map((r) => ({ ...r }))
+  /** Words of a paragraph's source, as the page names them: where they are, at the version it sees. */
+  const wordsOf = (sql: DatabaseSync, id: number, words: string) => {
+    const row = sql.prepare("SELECT source_text, version FROM segment WHERE id = ?").get(id)!
+    const start = String(row.source_text).indexOf(words)
+    assert.ok(start >= 0, words)
+    return { start, end: start + words.length, expectVersion: Number(row.version) }
+  }
+
+  test("a note for readers is put on words of the source, left out and put back; all of it is taken back and done again exactly", async () => {
+    const { writer, sql, run, refused } = await library()
+    const at = wordsOf(sql, 3, "the ledger")
+    const note = run("addInboxNote", { segmentId: 3, at, body: "장부가 무엇이었나" })!.id
+    const { kind, chapter_id, segment_id, src_exact, src_start, version, body, state } = inbox(sql)[0]!
+    assert.deepEqual({ kind, chapter_id, segment_id, src_exact, src_start, version, body, state }, { kind: "note", chapter_id: null, segment_id: 3, src_exact: "the ledger", src_start: at.start, version: at.expectVersion, body: "장부가 무엇이었나", state: "open" })
+    refused("addInboxNote", { segmentId: 3, at: { ...at, expectVersion: at.expectVersion - 1 }, body: "" }, 409, /changed since/)
+    refused("addInboxNote", { segmentId: 3, at: { ...at, end: at.start }, body: "" }, 400, /placed at some words/)
+    // left out as the same as what the wiki has, and put back; what is no way between them is refused
+    run("dropInbox", { id: note, resolution: "duplicate" })
+    refused("dropInbox", { id: note, resolution: "dropped" }, 400, /left out already/)
+    run("reopenInbox", { id: note })
+    refused("reopenInbox", { id: note }, 400, /waiting/)
+    // its line may be blank
+    run("addInboxNote", { segmentId: 4, at: wordsOf(sql, 4, "small ways"), body: "" })
+
+    const kept = inbox(sql)
+    while (writer.undo() !== null);
+    assert.deepEqual(inbox(sql), [])
+    while (writer.redo() !== null);
+    assert.deepEqual(inbox(sql), kept)
+  })
+
+  test("what Claude finds is kept once, wherever it is found from, left out or not; a note it was found from is not taken back from under it", async () => {
+    const { writer, sql, run, refused } = await library()
+    const claude = { actor: "agent" as const, toolUseId: "toolu_found" }
+    const find = (params: Record<string, unknown>) => writer.execute("addInboxFinding", params, claude) as { id: number }
+    const note = run("addInboxNote", { segmentId: 3, at: wordsOf(sql, 3, "Mara"), body: "" })!.id
+    const fact = { text: "마라는 장부를 맡았다.", tags: [], entryIds: [], evidence: [quoted(3, "Mara kept the ledger.")] }
+    const found = find({ kind: "fact", segmentId: 3, chapterId: null, parentId: note, payload: fact })
+    // the same fact, its blanks aside, found of the chapter; then left out, and found again
+    assert.deepEqual(find({ kind: "fact", segmentId: null, chapterId: 1, parentId: null, payload: { ...fact, text: " 마라는  장부를 맡았다." } }), found)
+    run("dropInbox", { id: found.id, resolution: "dropped" })
+    assert.deepEqual(find({ kind: "fact", segmentId: 3, chapterId: null, parentId: note, payload: fact }), found)
+    find({ kind: "source", segmentId: null, chapterId: 1, parentId: null, payload: { factId: 1, sourceId: 1, quote: "kept the ledger", reading: "장부를 맡았다" } })
+    assert.deepEqual(inbox(sql).map((r) => [r.kind, r.state, r.parent_id]), [["note", "open", null], ["fact", "canceled", note], ["source", "open", null]])
+    refused("addInboxFinding", { kind: "fact", segmentId: 3, chapterId: 1, parentId: null, payload: fact }, 400, /one of them/)
+    refused("addInboxFinding", { kind: "fact", segmentId: null, chapterId: null, parentId: null, payload: fact }, 400, /one of them/)
+    refused("addInboxFinding", { kind: "fact", segmentId: null, chapterId: 9, parentId: null, payload: fact }, 404, /chapter 9/)
+    refused("addInboxFinding", { kind: "fact", segmentId: 3, chapterId: null, parentId: 99, payload: fact }, 404, /99/)
+    refused("addInboxFinding", { kind: "fact", segmentId: 3, chapterId: null, parentId: null, payload: { ...fact, evidence: [] } }, 400, /evidence/)
+
+    // the translator's drop is taken back; the note, not while what Claude found from it stands
+    assert.ok(writer.undo())
+    assert.throws(() => writer.undo(), (e) => e instanceof RequestError && e.status === 409)
+    writer.undoAgent(["toolu_found"])
+    assert.ok(writer.undo(), "the note")
+    assert.deepEqual(inbox(sql), [])
+  })
+
+  test("the words chosen for readers go with their paragraph when it is split or joined, and come back with it", async () => {
+    const { writer, sql, run } = await library()
+    run("addInboxNote", { segmentId: 4, at: wordsOf(sql, 4, "small ways"), body: "" })
+    const where = () => {
+      const r = inbox(sql)[0]!
+      const text = String(sql.prepare("SELECT source_text FROM segment WHERE id = ?").get(Number(r.segment_id))!.source_text)
+      return [r.segment_id, text.slice(Number(r.src_start), Number(r.src_end))]
+    }
+    const [, tail] = writer.execute("splitSegment", { id: 4, offset: "The ledger was wrong in".length }) as { id: number }[]
+    assert.deepEqual(where(), [tail!.id, "small ways"])
+    writer.undo()
+    assert.deepEqual(where(), [4, "small ways"])
+    writer.execute("mergeWithNext", { id: 3 })
+    assert.deepEqual(where(), [3, "small ways"])
+    writer.undo()
+    assert.deepEqual(where(), [4, "small ways"])
+  })
 })

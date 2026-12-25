@@ -163,6 +163,12 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return writer.undo()
     case "redo":
       return writer.redo()
+    case "addInboxNote":
+      return writer.execute("addInboxNote", sent(name))
+    case "dropInbox":
+      return writer.execute("dropInbox", sent(name))
+    case "reopenInbox":
+      return writer.execute("reopenInbox", sent(name))
     case "getWiki":
       return book.getWiki()
     case "segmentVersions":

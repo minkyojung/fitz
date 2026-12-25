@@ -41,7 +41,7 @@ export interface Plan {
   /** Words quoted from a paragraph's source, and whether the text that replaces it still has them.
    *  `found`: as they are; "marks" — the same words with other marks (the quote will not be found as it is written);
    *  or not, which is also the answer where the paragraph is not simply replaced. */
-  quotes: { table: "comment" | "drill_card" | "relation" | "wiki_evidence"; id: number; segmentId: number; found: "yes" | "marks" | "no" }[]
+  quotes: { table: "comment" | "drill_card" | "relation" | "wiki_evidence" | "wiki_inbox"; id: number; segmentId: number; found: "yes" | "marks" | "no" }[]
 }
 
 /** Below this two paragraphs are not the same paragraph. */
@@ -49,7 +49,7 @@ const PAIR = 0.6
 /** A paragraph left over joins a pair beside it only if the pair is then at least this alike. */
 const GROUP = 0.85
 /** Tables whose rows belong to one paragraph, and keep it from being taken out. */
-export const HOLDING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence", "work_item"] as const
+export const HOLDING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence", "work_item", "wiki_inbox"] as const
 
 /** The words of a text, as they are compared: no accents, no case, nothing but letters and digits. */
 export const words = (text: string): string[] => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[a-z0-9]+/g) ?? []
@@ -278,6 +278,7 @@ export function planResync(old: DatabaseSync, next: DatabaseSync): Plan {
     ...old.prepare("SELECT 'drill_card' AS t, id, segment_id, quote FROM drill_card WHERE kind <> 'challenge' ORDER BY id").all(),
     ...old.prepare("SELECT 'relation' AS t, id, segment_id, quote FROM relation WHERE quote IS NOT NULL ORDER BY id").all(),
     ...old.prepare("SELECT 'wiki_evidence' AS t, id, segment_id, quote FROM wiki_evidence WHERE kind = 'book' ORDER BY id").all(),
+    ...old.prepare("SELECT 'wiki_inbox' AS t, id, segment_id, src_exact AS quote FROM wiki_inbox WHERE src_exact IS NOT NULL ORDER BY id").all(),
   ]
   const quotes = quoted.map((r) => {
     const text = replacement.get(Number(r.segment_id)) ?? ""

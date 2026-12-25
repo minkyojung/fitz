@@ -215,6 +215,47 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX work_item_segment ON work_item(segment_id);`)
     },
   },
+  {
+    // The wiki's inbox (docs/wiki-inbox.md): what is to tell readers, gathered while translating, before it is in the
+    // wiki — the translator's notes on words of the source, and the facts and sources Claude found. Kept apart from the
+    // memos, which are how to put the words. A note is on words chosen, anchored as a memo is; what Claude found is kept
+    // once, by its key. Never deleted: one left out is dropped (docs/states.md §4).
+    to: 9,
+    name: "the wiki's inbox",
+    changes: { wiki_inbox: 0 },
+    up(db) {
+      db.exec(`CREATE TABLE wiki_inbox (
+        id          INTEGER PRIMARY KEY,
+        kind        TEXT NOT NULL CHECK (kind IN ('note', 'fact', 'source')),
+        chapter_id  INTEGER REFERENCES chapter(id),   -- where it is of a chapter and of no paragraph
+        segment_id  INTEGER REFERENCES segment(id),   -- otherwise its paragraph
+        src_exact   TEXT,                             -- the words chosen in the source, anchored as a memo is
+        src_prefix  TEXT,
+        src_suffix  TEXT,
+        src_start   INTEGER,
+        src_end     INTEGER,
+        version     INTEGER,                          -- its paragraph's version then
+        body        TEXT NOT NULL DEFAULT '',         -- the translator's line
+        payload     TEXT,                             -- fact, source: what Claude found (JSON, shared/wiki.ts)
+        parent_id   INTEGER REFERENCES wiki_inbox(id),  -- what Claude's finding was looked for from
+        finding_key TEXT UNIQUE,                      -- fact, source: what it is, so that it is kept once
+        state       TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'canceled')),
+        resolution  TEXT,
+        closed_at   TEXT,
+        fact_id     INTEGER REFERENCES wiki_fact(id),   -- taken: the fact it became or was merged into
+        entry_id    INTEGER REFERENCES wiki_entry(id),  -- taken: who or what it is about
+        created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((chapter_id IS NULL) <> (segment_id IS NULL)),
+        CHECK ((src_exact IS NULL) = (src_start IS NULL) AND (src_start IS NULL) = (src_end IS NULL)),
+        CHECK (kind <> 'note' OR src_exact IS NOT NULL),  -- a note is on words chosen
+        CHECK ((kind = 'note') = (payload IS NULL) AND (kind = 'note') = (finding_key IS NULL)),
+        CHECK ((state = 'open' AND resolution IS NULL AND closed_at IS NULL)
+            OR (state = 'done' AND resolution IN ('taken', 'merged') AND closed_at IS NOT NULL)
+            OR (state = 'canceled' AND resolution IN ('dropped', 'duplicate') AND closed_at IS NOT NULL))
+      );
+      CREATE INDEX wiki_inbox_segment ON wiki_inbox(segment_id);`)
+    },
+  },
 ]
 export const LATEST = MIGRATIONS.length
 

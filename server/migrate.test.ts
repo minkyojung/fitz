@@ -256,6 +256,41 @@ describe("migrating a book", () => {
     }
   })
 
+  test("version 9 adds a table for the wiki's inbox and touches nothing else; what is in it can only be as the inbox allows", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 8) })
+    const rowsOf = (path: string) => (JSON.parse(dump(path)) as { rows: [string, unknown[]][] }).rows
+    const was = rowsOf(path)
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 9) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 8, to: 9 })
+    const is = rowsOf(path)
+    assert.deepEqual(is.filter(([name]) => name !== "wiki_inbox"), was)
+    assert.deepEqual(is.find(([name]) => name === "wiki_inbox"), ["wiki_inbox", []])
+    const after = new DatabaseSync(path)
+    try {
+      after.exec("PRAGMA foreign_keys = ON")
+      const chapter = Number(one(after, "SELECT min(id) FROM chapter"))
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      const add = after.prepare("INSERT INTO wiki_inbox(kind, chapter_id, segment_id, src_exact, src_start, src_end, payload, finding_key, state, resolution, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      const at = "2026-12-28 09:00:00"
+      add.run("note", null, segment, "words", 0, 5, null, null, "canceled", "duplicate", at)
+      add.run("fact", chapter, null, null, null, null, "{}", "k1", "open", null, null)
+      assert.throws(() => add.run("fact", chapter, null, null, null, null, "{}", "k1", "open", null, null), /UNIQUE/, "what Claude found is kept once")
+      const wrong: [string, (string | number | null)[]][] = [
+        ["of a paragraph or of a chapter, not both", ["fact", chapter, segment, null, null, null, "{}", "k2", "open", null, null]],
+        ["a note is on words chosen", ["note", null, segment, null, null, null, null, null, "open", null, null]],
+        ["words chosen are where they are", ["note", null, segment, "words", null, null, null, null, "open", null, null]],
+        ["a note has nothing Claude found", ["note", null, segment, "words", 0, 5, "{}", null, "open", null, null]],
+        ["what Claude found has its key", ["source", chapter, null, null, null, null, "{}", null, "open", null, null]],
+        ["one taken is taken or merged", ["note", null, segment, "words", 0, 5, null, null, "done", "dropped", at]],
+        ["one left out says when", ["note", null, segment, "words", 0, 5, null, null, "canceled", "dropped", null]],
+      ]
+      for (const [why, row] of wrong) assert.throws(() => add.run(...row), /CHECK/, why)
+    } finally {
+      after.close()
+    }
+  })
+
   test("a book already migrated is left alone, and no backup is made", async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir })
