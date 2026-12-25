@@ -156,6 +156,14 @@ function touches(row: Row): string[] {
     case "setSchedule":
       // the schedule is one thing: a later change to any of it stands in the way
       return ["schedule"]
+    case "addWorkItem":
+    case "unaddWorkItem":
+    case "setWorkItem":
+    case "dropWorkItem":
+    case "finishWorkItem":
+    case "reopenWorkItem":
+      // a work item is changed on its own: what the others take in is read, never kept
+      return [`work:${paramOf(row, "id")}`]
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)

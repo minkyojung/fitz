@@ -11,7 +11,7 @@ import { docText } from "../shared/doc.ts"
 import { type Command, type Row, checkVersion, getSegment, segmentOut, sent, textDoc } from "./command-kit.ts"
 
 /** Tables whose rows belong to one paragraph (each has `segment_id`). The source-side ones carry offsets into its text. */
-export const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence"] as const
+export const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence", "work_item"] as const
 type Moved = Partial<Record<(typeof BELONGING)[number], number[]>>
 
 type TextNode = { type: "text"; text: string; marks?: { type: string }[] }
@@ -90,6 +90,8 @@ const MOVE: Record<(typeof BELONGING)[number], string> = {
   drill_card: "UPDATE drill_card SET segment_id = ? WHERE id = ?",
   drill_pick: "UPDATE drill_pick SET segment_id = ? WHERE id = ?",
   wiki_evidence: "UPDATE wiki_evidence SET segment_id = ? WHERE id = ?",
+  // a cut point: on a merge it moves to the merged paragraph; a split leaves it on the head, and the tail stays in its item
+  work_item: "UPDATE work_item SET segment_id = ? WHERE id = ?",
 }
 
 /** Move what belongs to paragraph `from` — or only the rows named in `only` — to `to`, offsets into the source by

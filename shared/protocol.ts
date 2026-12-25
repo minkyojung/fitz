@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 38
+export const PROTOCOL_VERSION = 39
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -202,6 +202,32 @@ const Day = z.iso.date()
  *  as ISO 8601 numbers them (1 Monday … 7 Sunday), and the days off. The lists are kept in order, without repeats. */
 export const Schedule = z.strictObject({ deadline: Day.nullable(), workdays: z.array(z.int().min(1).max(7)).min(1), daysOff: z.array(Day) })
 export type Schedule = z.infer<typeof Schedule>
+/** A week, named by its Monday (docs/states.md §6). */
+export const Week = Day.refine((day) => new Date(`${day}T00:00:00Z`).getUTCDay() === 1, "a week is named by its Monday")
+
+/** What a work item is for (docs/cycles.md §2): a first translation, a polish of it, or the chapter's guide for readers. */
+export const WORK_KINDS = ["draft", "polish", "guide"] as const
+/** Where a work item is (docs/states.md §1): waiting, finished (a guide), or dropped from the plan. A draft or a polish
+ *  is never finished here: that it is done is read from its paragraphs. */
+export const WorkItem = z.strictObject({
+  id: z.int(),
+  kind: z.enum(WORK_KINDS),
+  chapterId: z.int(),
+  /** The paragraph it starts at, its cut point; null: the chapter's beginning. Its end is not kept: it runs up to the next
+   *  item of its chapter and kind that is not dropped, or to the chapter's end. */
+  startId: z.int().nullable(),
+  /** The paragraphs it takes in now, the first and the last; null: none — dropped, or another item starts where it does. */
+  covers: z.strictObject({ first: z.int(), last: z.int() }).nullable(),
+  /** null: not in a week yet (Linear's backlog). */
+  week: Week.nullable(),
+  /** Its place in its week. */
+  ord: z.number(),
+  state: z.enum(["open", "done", "canceled"]),
+  resolution: z.enum(["finished", "dropped"]).nullable(),
+  closedAt: z.string().nullable(),
+  createdAt: z.string(),
+})
+export type WorkItem = z.infer<typeof WorkItem>
 
 /** What the shell can show in Finder, by name: the page names one, and never says a path (docs/settings.md §1). */
 export const REVEALABLE = ["book", "backups", "logs"] as const
@@ -363,6 +389,20 @@ export const REQUESTS = {
   /** Change the book's schedule: what is not given stays; a deadline of null takes it away. A change of the book: ⌘Z
    *  takes it back. The schedule as it now is. */
   setSchedule: { params: Schedule.partial(), result: Schedule },
+  /** The book's work items: by week, the weeks in order and then those in none, each week by its order. */
+  listWorkItems: { params: none, result: z.array(WorkItem) },
+  /** A work item for a chapter, from a paragraph on (null: from its beginning), in a week or in none; last in it unless
+   *  an order is given. Refused (409) where another of its chapter and kind, not dropped, starts there already. */
+  addWorkItem: { params: z.strictObject({ kind: z.enum(WORK_KINDS), chapterId: z.int(), startId: z.int().nullable(), week: Week.nullable(), ord: z.number().optional() }), result: WorkItem },
+  /** Move a work item's cut point, week or order; what is not given stays. Into another week, last in it unless an order
+   *  is given. */
+  setWorkItem: { params: z.strictObject({ id: z.int(), startId: z.int().nullable().optional(), week: Week.nullable().optional(), ord: z.number().optional() }), result: WorkItem },
+  /** Take an open work item out of the plan. It is kept, dropped. */
+  dropWorkItem: { params: z.strictObject({ id: z.int() }), result: WorkItem },
+  /** Say a chapter's guide is finished. Only a guide: a draft or a polish is done when its paragraphs are. */
+  finishWorkItem: { params: z.strictObject({ id: z.int() }), result: WorkItem },
+  /** Open a finished or dropped work item again. */
+  reopenWorkItem: { params: z.strictObject({ id: z.int() }), result: WorkItem },
   /** This app, and where it keeps the book. */
   about: { params: none, result: About },
   /** Have the shell show one of the book's places in Finder. Answered once it is asked. Refused (409) when there is no

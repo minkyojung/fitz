@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
-import { Book, Chapter, Doc, GlossaryTerm, Memo, Note, Page, Schedule, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { Book, Chapter, Doc, GlossaryTerm, Memo, Note, Page, Schedule, Segment, WorkItem, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -122,6 +122,45 @@ export function readSchedule(db: DatabaseSync): Schedule {
   })
 }
 
+/** The book's work items (docs/cycles.md §2), by week — the weeks in order, then those in none — and each week by its
+ *  order. What each takes in is read here, never kept: the items of a chapter and kind that are not dropped cut it at
+ *  their starts, in the order of its paragraphs, one from the beginning first. Two that start at the same paragraph (a
+ *  merge brought them together) give it to the one made first; the other takes in nothing. */
+export function readWorkItems(db: DatabaseSync): WorkItem[] {
+  const rows = db.prepare(
+    `SELECT w.*, coalesce(w.chapter_id, s.chapter_id) AS chapter, s.idx AS start_idx
+     FROM work_item w LEFT JOIN segment s ON s.id = w.segment_id
+     ORDER BY w.week IS NULL, w.week, w.ord, w.id`,
+  ).all()
+  const paragraphs = db.prepare("SELECT id FROM segment WHERE chapter_id = ? ORDER BY idx")
+  const covers = new Map<number, { first: number; last: number }>()
+  const cuts = new Map<string, Record<string, unknown>[]>()
+  for (const r of rows) {
+    if (r.state === "canceled") continue
+    const key = `${String(r.chapter)} ${String(r.kind)}`
+    cuts.set(key, [...(cuts.get(key) ?? []), r])
+  }
+  // where a cut is: its paragraph's place in the chapter, the beginning before all
+  const at = (r: Record<string, unknown>) => (r.start_idx === null ? -1 : Number(r.start_idx))
+  for (const items of cuts.values()) {
+    items.sort((a, b) => at(a) - at(b) || Number(a.id) - Number(b.id))
+    const ids = paragraphs.all(Number(items[0]!.chapter)).map((p) => Number(p.id))
+    items.forEach((r, i) => {
+      if (i > 0 && at(items[i - 1]!) === at(r)) return
+      const from = Math.max(at(r), 0)
+      const next = items.slice(i + 1).find((later) => at(later) > at(r))
+      const to = (next ? at(next) : ids.length) - 1
+      if (from <= to) covers.set(Number(r.id), { first: ids[from]!, last: ids[to]! })
+    })
+  }
+  return rows.map((r) =>
+    checked(WorkItem, `work item ${String(r.id)}`, () => ({
+      id: r.id, kind: r.kind, chapterId: r.chapter, startId: r.segment_id, covers: covers.get(Number(r.id)) ?? null,
+      week: r.week, ord: r.ord, state: r.state, resolution: r.resolution, closedAt: r.closed_at, createdAt: r.created_at,
+    })),
+  )
+}
+
 /** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
 export type PlacedNote = z.infer<typeof PlacedNote>
@@ -217,6 +256,9 @@ export function openBook(path: string) {
 
       /** The book's schedule: its deadline, the days of the week worked and the days off. */
       schedule: (): Schedule => readSchedule(db),
+
+      /** The book's work items, each with what it takes in now. */
+      workItems: (): WorkItem[] => readWorkItems(db),
 
       /** Chapters in book order with their counts. */
       listChapters(): Chapter[] {

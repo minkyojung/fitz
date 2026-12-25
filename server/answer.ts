@@ -127,6 +127,18 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return book.schedule()
     case "setSchedule":
       return writer.execute("setSchedule", sent(name))
+    case "listWorkItems":
+      return book.workItems()
+    case "addWorkItem":
+      return writer.execute("addWorkItem", sent(name))
+    case "setWorkItem":
+      return writer.execute("setWorkItem", sent(name))
+    case "dropWorkItem":
+      return writer.execute("dropWorkItem", sent(name))
+    case "finishWorkItem":
+      return writer.execute("finishWorkItem", sent(name))
+    case "reopenWorkItem":
+      return writer.execute("reopenWorkItem", sent(name))
     case "about":
       return about.get()
     case "reveal":

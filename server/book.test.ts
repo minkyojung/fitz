@@ -174,6 +174,11 @@ describe("the development copy of the book", () => {
     assert.deepEqual(answer(library, "getSchedule", {}), book.schedule())
     refused("setSchedule", { deadline: "soon" }, 400)
     refused("setSchedule", {}, 400)
+    // the work items are read; one is added only as the page may say it, and only the way back takes one away
+    assert.deepEqual(answer(library, "listWorkItems", {}), book.workItems())
+    refused("addWorkItem", { kind: "draft", chapterId: first.id, startId: null, week: "2026-12-29" }, 400)
+    refused("addWorkItem", { id: 1, kind: "draft", chapterId: first.id, startId: null, week: null }, 400)
+    refused("unaddWorkItem", { id: 1 }, 404)
     // the app's settings: only the ones there are, each as it may be; saving them changes nothing of the book
     refused("getSettings", { claudeWidth: 1 }, 400)
     refused("saveSettings", { claudeWidth: 0 }, 400)
