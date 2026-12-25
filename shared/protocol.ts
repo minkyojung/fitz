@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 37
+export const PROTOCOL_VERSION = 38
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -196,6 +196,13 @@ export const PRINCIPLES_MAX = 4000
 export const Principles = z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable(), standard: z.string() })
 export type Principles = z.infer<typeof Principles>
 
+/** A day of the calendar, `YYYY-MM-DD`, as it is in Korea (docs/states.md §6). One the calendar does not have is not one. */
+const Day = z.iso.date()
+/** The book's schedule (docs/cycles.md §2): the day it is handed over (null: none set yet), the days of the week worked,
+ *  as ISO 8601 numbers them (1 Monday … 7 Sunday), and the days off. The lists are kept in order, without repeats. */
+export const Schedule = z.strictObject({ deadline: Day.nullable(), workdays: z.array(z.int().min(1).max(7)).min(1), daysOff: z.array(Day) })
+export type Schedule = z.infer<typeof Schedule>
+
 /** What the shell can show in Finder, by name: the page names one, and never says a path (docs/settings.md §1). */
 export const REVEALABLE = ["book", "backups", "logs"] as const
 export const Revealable = z.enum(REVEALABLE)
@@ -351,6 +358,11 @@ export const REQUESTS = {
   /** Keep the translator's principles in the book; null: none kept, the app's own stand again. Not a change of the
    *  book's text: ⌘Z does not take it back. */
   setPrinciples: { params: z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable() }), result: Principles },
+  /** The book's schedule. A value the book holds that is not as it may be is read as not set. */
+  getSchedule: { params: none, result: Schedule },
+  /** Change the book's schedule: what is not given stays; a deadline of null takes it away. A change of the book: ⌘Z
+   *  takes it back. The schedule as it now is. */
+  setSchedule: { params: Schedule.partial(), result: Schedule },
   /** This app, and where it keeps the book. */
   about: { params: none, result: About },
   /** Have the shell show one of the book's places in Finder. Answered once it is asked. Refused (409) when there is no

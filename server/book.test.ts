@@ -170,6 +170,10 @@ describe("the development copy of the book", () => {
     refused("updateSegment", { id: 1, patch: { status: "draft" } }, 400)
     refused("updateSegment", { id: 1, patch: { nonsense: 1 }, expectVersion: 0 }, 400)
     refused("undo", { extra: 1 }, 400)
+    // the schedule is read; a change of it goes to its command, which refuses one that sets nothing
+    assert.deepEqual(answer(library, "getSchedule", {}), book.schedule())
+    refused("setSchedule", { deadline: "soon" }, 400)
+    refused("setSchedule", {}, 400)
     // the app's settings: only the ones there are, each as it may be; saving them changes nothing of the book
     refused("getSettings", { claudeWidth: 1 }, 400)
     refused("saveSettings", { claudeWidth: 0 }, 400)

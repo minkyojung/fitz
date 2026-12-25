@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
-import { Book, Chapter, Doc, GlossaryTerm, Memo, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { Book, Chapter, Doc, GlossaryTerm, Memo, Note, Page, Schedule, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -88,6 +88,39 @@ export const evidenceOf = (r: Record<string, unknown>): Evidence =>
   r.kind === "book" ? { kind: "book", segmentId: Number(r.segment_id), quote: String(r.quote) }
   : r.kind === "source" ? { kind: "source", sourceId: Number(r.source_id), quote: String(r.quote) }
   : { kind: "calc", text: String(r.text) }
+
+/** The schedule of a book that has none set: no deadline, Monday to Friday, no days off. A value that is this is not kept. */
+export const NO_SCHEDULE: Schedule = { deadline: null, workdays: [1, 2, 3, 4, 5], daysOff: [] }
+/** Where in `meta` the book keeps each part of its schedule. */
+export const SCHEDULE_KEYS = { deadline: "deadline", workdays: "workdays", daysOff: "days_off" } as const
+
+/** A schedule's lists as they are kept: in order, without repeats. */
+export const tidySchedule = (s: Schedule): Schedule =>
+  ({ deadline: s.deadline, workdays: [...new Set(s.workdays)].sort((a, b) => a - b), daysOff: [...new Set(s.daysOff)].sort() })
+
+/** The book's schedule, from `meta` (docs/cycles.md §2). Each part as setSchedule wrote it, or as if never set when it is
+ *  not there — or is not as it may be (a book changed by hand): one part read so does not take the others with it. */
+export function readSchedule(db: DatabaseSync): Schedule {
+  const kept = <S extends z.ZodType>(key: string, schema: S, json: boolean): z.infer<S> | undefined => {
+    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key)
+    if (!row) return undefined
+    let value: unknown = row.value
+    if (json) {
+      try {
+        value = JSON.parse(String(value))
+      } catch {
+        return undefined
+      }
+    }
+    const parsed = schema.safeParse(value)
+    return parsed.success ? parsed.data : undefined
+  }
+  return tidySchedule({
+    deadline: kept(SCHEDULE_KEYS.deadline, Schedule.shape.deadline, false) ?? NO_SCHEDULE.deadline,
+    workdays: kept(SCHEDULE_KEYS.workdays, Schedule.shape.workdays, true) ?? NO_SCHEDULE.workdays,
+    daysOff: kept(SCHEDULE_KEYS.daysOff, Schedule.shape.daysOff, true) ?? NO_SCHEDULE.daysOff,
+  })
+}
 
 /** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
@@ -181,6 +214,9 @@ export function openBook(path: string) {
         const r = principlesRow.get()
         return r ? String(r.value) : null
       },
+
+      /** The book's schedule: its deadline, the days of the week worked and the days off. */
+      schedule: (): Schedule => readSchedule(db),
 
       /** Chapters in book order with their counts. */
       listChapters(): Chapter[] {

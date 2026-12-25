@@ -13,6 +13,7 @@ import { Doc, SEGMENT_KINDS, SEGMENT_STATUSES, type Change, type Side } from "..
 import { RequestError } from "./book.ts"
 import { docText } from "../shared/doc.ts"
 import { type Command, type Done, type Row, segmentOut, sent, textDoc } from "./command-kit.ts"
+import { CYCLES } from "./cycles.ts"
 import { GLOSSARY } from "./glossary.ts"
 import { LATEST } from "./migrate.ts"
 import { MEMOS } from "./memos.ts"
@@ -100,6 +101,7 @@ const COMMANDS: Record<string, Command> = {
   ...NOTES,
   ...MEMOS,
   ...WIKI,
+  ...CYCLES,
 }
 
 /** A field of a logged change's command. */
@@ -151,6 +153,9 @@ function touches(row: Row): string[] {
     case "deleteFact":
       // not the paragraphs it quotes, whose words may change without it: only what paragraphs there are
       return [`fact:${paramOf(row, "id")}`, ...segmentIds.map((id) => `struct:${id}`)]
+    case "setSchedule":
+      // the schedule is one thing: a later change to any of it stands in the way
+      return ["schedule"]
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)
