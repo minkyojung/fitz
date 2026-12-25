@@ -169,6 +169,10 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return writer.execute("dropInbox", sent(name))
     case "reopenInbox":
       return writer.execute("reopenInbox", sent(name))
+    case "matchInbox":
+      return book.matchInbox(sent(name).id)
+    case "takeInbox":
+      return writer.execute("takeInbox", sent(name))
     case "getWiki":
       return book.getWiki()
     case "segmentVersions":

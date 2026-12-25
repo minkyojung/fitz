@@ -3,10 +3,10 @@
 // database (docs/data-contract.md) and keep the prototype's field names.
 import { z } from "zod"
 
-import { KeptWiki } from "./wiki.ts"
+import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 41
+export const PROTOCOL_VERSION = 42
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -467,6 +467,12 @@ export const REQUESTS = {
   dropInbox: { params: z.strictObject({ id: z.int(), resolution: z.enum(["dropped", "duplicate"]) }), result: NoteId },
   /** Put something left out of the wiki's inbox back in. */
   reopenInbox: { params: z.strictObject({ id: z.int() }), result: NoteId },
+  /** Where something waiting in the wiki's inbox may be taken: the entries it is of — whose glossary terms are in the
+   *  words chosen, that Claude's fact is about, of a source's fact — and their facts, a source's own fact first. */
+  matchInbox: { params: z.strictObject({ id: z.int() }), result: z.strictObject({ entryIds: z.array(z.int()), factIds: z.array(z.int()) }) },
+  /** Take something waiting in the wiki's inbox into the wiki, as one change (docs/wiki-inbox.md §3): into a fact there,
+   *  its evidence added; as a new fact about an entry there; or as a new entry and a new fact. The fact it went into. */
+  takeInbox: { params: z.strictObject({ id: z.int(), into: TakeInto }), result: z.strictObject({ id: z.int(), factId: z.int() }) },
   /** The book's wiki as it is kept: entries, facts and sources (shared/wiki.ts). */
   getWiki: { params: none, result: KeptWiki },
   /** The version each of these paragraphs is at, by id; one that is not there any more has none. What a verdict on

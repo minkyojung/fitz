@@ -47,7 +47,8 @@ describe("the book's wiki", () => {
     const fact = run("addFact", { text: "마라는 장부를 맡았다.", entryIds: [mara], evidence: [quoted(3, "Mara kept the ledger.")] })!.id
     assert.deepEqual(book.getWiki(), {
       entries: [{ id: mara, kind: "person", name: "마라", names: ["Mara"], summary: "항구의 장부를 맡은 사람." }],
-      facts: [{ id: fact, text: "마라는 장부를 맡았다.", tags: [], entryIds: [mara], evidence: [quoted(3, "Mara kept the ledger.")] }],
+      // said in chapter 1: the paragraph it quotes is there
+      facts: [{ id: fact, text: "마라는 장부를 맡았다.", tags: [], chapter: 1, entryIds: [mara], evidence: [quoted(3, "Mara kept the ledger.")] }],
       sources: [],
     })
   })
@@ -247,5 +248,67 @@ describe("the book's wiki", () => {
     assert.deepEqual(where(), [3, "small ways"])
     writer.undo()
     assert.deepEqual(where(), [4, "small ways"])
+  })
+
+  test("a note is taken into the wiki as one change — a new entry and fact, a new fact about an entry there, or into a fact there — or, refused, not at all; ⌘Z takes it back whole", async () => {
+    const { writer, book, sql, run, refused } = await library()
+    const note = (id: number, words: string) => run("addInboxNote", { segmentId: id, at: wordsOf(sql, id, words), body: "" })!.id
+    const take = (id: number, into: unknown) => writer.execute("takeInbox", { id, into }) as { id: number; factId: number }
+    const [kept, wrong, handed, knew, twice] = [note(3, "Mara kept the ledger."), note(4, "The ledger was wrong"), note(5, "the ledger"), note(4, "she knew it"), note(3, "what")]
+    const state = () => ({ wiki: book.getWiki(), inbox: inbox(sql) })
+    const before = state()
+
+    // refused, nothing is taken: a note's fact is the translator's sentence; words more than once in their paragraph are no evidence
+    refused("takeInbox", { id: kept, into: { to: "new", entry: { kind: "person", name: "마라", terms: ["Mara"] } } }, 400, /sentence/)
+    refused("takeInbox", { id: twice, into: { to: "new", entry: { kind: "other", name: "무엇" }, fact: { text: "무엇인가가 있었다." } } }, 400, /2 times in ¶3/)
+    assert.deepEqual(state(), before)
+
+    const mara = take(kept, { to: "new", entry: { kind: "person", name: "마라", terms: ["Mara"] }, fact: { text: "마라는 장부를 맡았다." } })
+    const ledger = take(wrong, { to: "new", entry: { kind: "other", name: "장부", terms: ["ledger"] }, fact: { text: "장부에는 작은 틀림이 있었다." } })
+    const entry = (name: string) => book.getWiki().entries.find((e) => e.name === name)!.id
+    // the words name the ledger: where they may go is its entry, and its fact
+    assert.deepEqual(book.matchInbox(handed), { entryIds: [entry("장부")], factIds: [ledger.factId] })
+    take(handed, { to: "fact", factId: ledger.factId })
+    const knewIt = take(knew, { to: "entry", entryId: entry("마라"), fact: { text: "마라는 장부가 틀린 줄 알았다." } })
+    assert.deepEqual(book.getWiki().facts.map((f) => [f.text, f.chapter, f.entryIds, f.evidence]), [
+      ["마라는 장부를 맡았다.", 1, [entry("마라")], [quoted(3, "Mara kept the ledger.")]],
+      ["장부에는 작은 틀림이 있었다.", 1, [entry("장부")], [quoted(4, "The ledger was wrong"), quoted(5, "the ledger")]],
+      ["마라는 장부가 틀린 줄 알았다.", 1, [entry("마라")], [quoted(4, "she knew it")]],
+    ])
+    assert.deepEqual(inbox(sql).map((r) => [r.id, r.state, r.resolution, r.fact_id]), [
+      [kept, "done", "taken", mara.factId], [wrong, "done", "taken", ledger.factId], [handed, "done", "merged", ledger.factId], [knew, "done", "taken", knewIt.factId], [twice, "open", null, null],
+    ])
+    refused("takeInbox", { id: handed, into: { to: "fact", factId: ledger.factId } }, 400, /taken into the wiki already/)
+    refused("reopenInbox", { id: handed }, 400, /taken into the wiki/)
+
+    const after = state()
+    for (let i = 0; i < 4; i++) writer.undo()
+    assert.deepEqual(state(), before)
+    for (let i = 0; i < 4; i++) writer.redo()
+    assert.deepEqual(state(), after)
+  })
+
+  test("what Claude found is taken as it was found, a source into its own fact; a fact taken out leaves what was taken into it taken, tied again when it comes back", async () => {
+    const { writer, book, sql, run, refused } = await library()
+    const claude = { actor: "agent" as const, toolUseId: "toolu_taken" }
+    const find = (params: Record<string, unknown>) => writer.execute("addInboxFinding", params, claude) as { id: number }
+    const take = (id: number, into: unknown) => writer.execute("takeInbox", { id, into }) as { id: number; factId: number }
+    const mara = run("addEntry", { kind: "person", name: "마라", terms: ["Mara"] })!.id
+    const fact = find({ kind: "fact", segmentId: 3, chapterId: null, parentId: null, payload: { text: "마라는 장부를 맡았다.", tags: [], entryIds: [mara], evidence: [quoted(3, "Mara kept the ledger.")] } })
+    const { factId } = take(fact.id, { to: "entry", entryId: mara })
+    const sourceId = run("addSource", { tier: 2, title: "Harbor records", publisher: "Port office", url: "https://example.org/harbor" })!.id
+    const source = find({ kind: "source", segmentId: null, chapterId: 1, parentId: null, payload: { factId, sourceId, quote: "kept the books", reading: "장부를 맡았다", tag: "differs" } })
+    assert.deepEqual(book.matchInbox(source.id), { entryIds: [mara], factIds: [factId] })
+    refused("takeInbox", { id: source.id, into: { to: "entry", entryId: mara } }, 400, /its own fact/)
+    take(source.id, { to: "fact", factId })
+    assert.deepEqual(book.getWiki().facts.map((f) => [f.text, f.tags, f.entryIds, f.evidence]), [
+      ["마라는 장부를 맡았다.", ["differs"], [mara], [quoted(3, "Mara kept the ledger."), { kind: "source", sourceId, quote: "kept the books" }]],
+    ])
+
+    const tied = () => inbox(sql).map((r) => [r.state, r.fact_id])
+    run("deleteFact", { id: factId })
+    assert.deepEqual(tied(), [["done", null], ["done", null]])
+    writer.undo()
+    assert.deepEqual(tied(), [["done", factId], ["done", factId]])
   })
 })

@@ -109,6 +109,9 @@ const COMMANDS: Record<string, Command> = {
 /** A field of a logged change's command. */
 const paramOf = (row: Row, name: string) => String((JSON.parse(String(row.params)) as Record<string, unknown>)[name])
 
+/** A change to the wiki a taking from the wiki's inbox made (wiki-inbox.ts). */
+type TakeStep = { name: string; params: unknown; segmentIds: number[] }
+
 /** What a logged change touched, as keys two changes can share. A later change to the same key stands in the way of undo. */
 function touches(row: Row): string[] {
   const segmentIds = JSON.parse(String(row.segment_ids)) as number[]
@@ -172,6 +175,13 @@ function touches(row: Row): string[] {
     case "reopenInbox":
       // what is in the wiki's inbox is changed on its own, as a memo is
       return [`inbox:${paramOf(row, "id")}`]
+    case "takeInbox":
+    case "untakeInbox": {
+      // a taking is the changes it made to the wiki, and the inbox's: whatever those touch
+      const p = JSON.parse(String(row.params)) as { id: number; steps?: TakeStep[]; take?: { steps: TakeStep[] } }
+      const steps = p.steps ?? p.take?.steps ?? []
+      return [`inbox:${p.id}`, ...steps.flatMap((step) => touches({ name: step.name, params: JSON.stringify(step.params), segment_ids: JSON.stringify(step.segmentIds) }))]
+    }
     case "addInboxFinding": {
       // and what Claude found from something there stands in the way of taking that back
       const parentId = (JSON.parse(String(row.params)) as { parentId?: number | null }).parentId

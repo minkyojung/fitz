@@ -242,8 +242,8 @@ export const MIGRATIONS: Migration[] = [
         state       TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'canceled')),
         resolution  TEXT,
         closed_at   TEXT,
-        fact_id     INTEGER REFERENCES wiki_fact(id),   -- taken: the fact it became or was merged into
-        entry_id    INTEGER REFERENCES wiki_entry(id),  -- taken: who or what it is about
+        fact_id     INTEGER REFERENCES wiki_fact(id),   -- taken: the fact it became or was merged into (who or what it is
+                                                        -- about is that fact's)
         created_at  TEXT NOT NULL DEFAULT (datetime('now')),
         CHECK ((chapter_id IS NULL) <> (segment_id IS NULL)),
         CHECK ((src_exact IS NULL) = (src_start IS NULL) AND (src_start IS NULL) = (src_end IS NULL)),

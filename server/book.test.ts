@@ -184,6 +184,8 @@ describe("the development copy of the book", () => {
     // the wiki's inbox: a change goes to its command; what Claude finds is not the page's to add
     refused("dropInbox", { id: 999_999_999, resolution: "dropped" }, 404)
     refused("addInboxFinding", {}, 404)
+    refused("matchInbox", { id: 999_999_999 }, 404)
+    refused("takeInbox", { id: 999_999_999, into: { to: "fact", factId: 1 } }, 404)
     // the app's settings: only the ones there are, each as it may be; saving them changes nothing of the book
     refused("getSettings", { claudeWidth: 1 }, 400)
     refused("saveSettings", { claudeWidth: 0 }, 400)

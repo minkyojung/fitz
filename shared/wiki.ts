@@ -39,7 +39,7 @@ export const WikiFact = z.strictObject({
   text: z.string(),
   date: FactDate.optional(),
   tags: z.array(z.enum(FACT_TAGS)),
-  /** The chapter it is said in (its first paragraph's). */
+  /** The chapter it is said in (`chapter.id`): that of the first paragraph it quotes, in the order of the book. */
   chapter: z.int().optional(),
   entryIds: z.array(z.int()),
   evidence: z.array(Evidence),
@@ -68,6 +68,22 @@ export type FoundFact = z.infer<typeof FoundFact>
 /** A source Claude found for a fact already in the wiki: the words of it that say so, and how Claude reads them. */
 export const FoundSource = z.strictObject({ factId: z.int(), sourceId: z.int(), quote: z.string().trim().min(1).max(2000), reading: z.string().trim().min(1).max(2000), tag: z.enum(FACT_TAGS).optional() })
 export type FoundSource = z.infer<typeof FoundSource>
+
+/** A fact as the translator writes it on taking something from the wiki's inbox. */
+const TakenFact = z.strictObject({ text: z.string().trim().min(1).max(2000), date: FactDate.nullable().default(null), tags: z.array(z.enum(FACT_TAGS)).max(FACT_TAGS.length).default([]) })
+/** Where something waiting in the wiki's inbox is taken (docs/wiki-inbox.md §3): into a fact the wiki has — its evidence
+ *  added to it —, as a new fact about an entry it has, or as a new entry and a new fact. A note's new fact is the
+ *  translator's sentence; one Claude found is as it was found, unless the translator gives one. */
+export const TakeInto = z.discriminatedUnion("to", [
+  z.strictObject({ to: z.literal("fact"), factId: z.int() }),
+  z.strictObject({ to: z.literal("entry"), entryId: z.int(), fact: TakenFact.optional() }),
+  z.strictObject({
+    to: z.literal("new"),
+    entry: z.strictObject({ kind: z.enum(ENTRY_KINDS), name: z.string().trim().min(1).max(200), terms: z.array(z.string().min(1).max(200)).max(50).default([]) }),
+    fact: TakenFact.optional(),
+  }),
+])
+export type TakeInto = z.infer<typeof TakeInto>
 
 /** What Claude found, waiting for the translator: a fact to add, or a source for a fact already there. Not kept in the
  *  book yet. */

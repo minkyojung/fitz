@@ -235,6 +235,24 @@ export function readCycle(db: DatabaseSync, today: string): Cycle {
   }))
 }
 
+/** Where something waiting in the wiki's inbox may be taken (docs/wiki-inbox.md §3): the entries it is of — whose
+ *  glossary terms are in the words chosen, that Claude's fact is about, of a source's fact — and their facts, a source's
+ *  own fact first. */
+export function matchInbox(db: DatabaseSync, id: number): { entryIds: number[]; factIds: number[] } {
+  const item = db.prepare("SELECT kind, src_exact, payload FROM wiki_inbox WHERE id = ?").get(id)
+  if (!item) throw new RequestError(404, `${id} is not in the wiki's inbox`)
+  const payload = (item.payload === null ? {} : JSON.parse(String(item.payload))) as { entryIds?: number[]; factId?: number }
+  const isFact = (factId: number | undefined) => factId !== undefined && db.prepare("SELECT 1 FROM wiki_fact WHERE id = ?").get(factId) !== undefined
+  const first = item.kind === "source" && isFact(payload.factId) ? [payload.factId!] : []
+  const entryIds =
+    item.kind === "note" ? db.prepare("SELECT term, entry_id FROM glossary WHERE entry_id IS NOT NULL ORDER BY term").all().filter((r) => termPattern(String(r.term)).test(String(item.src_exact))).map((r) => Number(r.entry_id))
+    : item.kind === "fact" ? (payload.entryIds ?? []).filter((entryId) => db.prepare("SELECT 1 FROM wiki_entry WHERE id = ?").get(entryId))
+    : first.flatMap((factId) => db.prepare("SELECT entry_id FROM wiki_fact_entry WHERE fact_id = ? ORDER BY rowid").all(factId).map((r) => Number(r.entry_id)))
+  const factsOf = db.prepare("SELECT fact_id FROM wiki_fact_entry WHERE entry_id = ? ORDER BY fact_id")
+  const unique = [...new Set(entryIds)]
+  return { entryIds: unique, factIds: [...new Set([...first, ...unique.flatMap((entryId) => factsOf.all(entryId).map((r) => Number(r.fact_id)))])] }
+}
+
 /** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
 export type PlacedNote = z.infer<typeof PlacedNote>
@@ -337,6 +355,9 @@ export function openBook(path: string) {
       /** What the Cycle shows on `today`, a day in Korea. */
       cycle: (today: string): Cycle => readCycle(db, today),
 
+      /** Where something waiting in the wiki's inbox may be taken. */
+      matchInbox: (id: number) => matchInbox(db, id),
+
       /** Chapters in book order with their counts. */
       listChapters(): Chapter[] {
         return chapterRows.all(bookId).map((r) =>
@@ -373,12 +394,19 @@ export function openBook(path: string) {
         for (const r of db.prepare("SELECT fact_id, entry_id FROM wiki_fact_entry ORDER BY rowid").all()) about.set(Number(r.fact_id), [...(about.get(Number(r.fact_id)) ?? []), Number(r.entry_id)])
         const evidence = new Map<number, Evidence[]>()
         for (const r of db.prepare("SELECT * FROM wiki_evidence ORDER BY fact_id, ord").all()) evidence.set(Number(r.fact_id), [...(evidence.get(Number(r.fact_id)) ?? []), evidenceOf(r)])
+        // the chapter a fact is said in: that of the first paragraph it quotes, in the order of the book — read, never kept
+        const chapters = new Map<number, number>()
+        for (const r of db.prepare("SELECT e.fact_id, s.chapter_id FROM wiki_evidence e JOIN segment s ON s.id = e.segment_id JOIN chapter c ON c.id = s.chapter_id ORDER BY c.idx, s.idx").all())
+          if (!chapters.has(Number(r.fact_id))) chapters.set(Number(r.fact_id), Number(r.chapter_id))
         return {
           entries: db.prepare("SELECT * FROM wiki_entry ORDER BY id").all().map((r) =>
             checked(WikiEntry, `entry ${String(r.id)}`, () => ({ id: r.id, kind: r.kind, name: r.name, names: names.get(Number(r.id)) ?? [], ...(r.summary !== null && { summary: r.summary }) })),
           ),
           facts: db.prepare("SELECT * FROM wiki_fact ORDER BY date IS NULL, replace(date, '~', ''), id").all().map((r) =>
-            checked(WikiFact, `fact ${String(r.id)}`, () => ({ id: r.id, text: r.text, ...(r.date !== null && { date: r.date }), tags: JSON.parse(String(r.tags)), entryIds: about.get(Number(r.id)) ?? [], evidence: evidence.get(Number(r.id)) ?? [] })),
+            checked(WikiFact, `fact ${String(r.id)}`, () => ({
+              id: r.id, text: r.text, ...(r.date !== null && { date: r.date }), tags: JSON.parse(String(r.tags)),
+              ...(chapters.has(Number(r.id)) && { chapter: chapters.get(Number(r.id)) }), entryIds: about.get(Number(r.id)) ?? [], evidence: evidence.get(Number(r.id)) ?? [],
+            })),
           ),
           sources: db.prepare("SELECT * FROM wiki_source ORDER BY id").all().map((r) =>
             checked(WikiSource, `source ${String(r.id)}`, () => ({ id: r.id, tier: r.tier, title: r.title, publisher: r.publisher, url: r.url, citesThisBook: r.cites_this_book === 1 })),
