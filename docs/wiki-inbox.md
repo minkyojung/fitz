@@ -50,6 +50,7 @@ Linear의 Triage와 같은 모양이다: 들어온 것이 쌓이고, 보고 받�
 - 만들기의 되돌림은 행을 지우는 `unaddInbox`다(⌘Z로만). Claude가 어떤 낱장에서 찾은 것이 남아 있으면 그 낱장의 만들기는 되돌리지 않는다(409).
 - 다시 열기는 버린 것만 된다. 받은 것을 되돌리는 길은 §3.
 - 페이지의 요청: `addInboxNote`, `dropInbox`(버림 또는 중복), `reopenInbox`. `addInboxFinding`은 Claude의 도구만 부른다(WIL-407).
+- 읽기: `getWiki`의 `inbox`(규약 43, `shared/wiki.ts`의 `KeptInboxItem`)가 열린 것과 닫힌 것을 모두 장별로 돌려준다. 책 순서의 장, 장 안에서는 장 전체의 것 먼저, 그다음 문단 순서와 고른 말의 자리 순서. 번역가의 낱장은 고른 말(앵커)과 그때의 문단 버전과 한 줄, Claude의 것은 찾은 그대로(`fact` 또는 `source`). 갤러리 화면의 `InboxItem` 타입은 바구니 화면(WIL-409)을 만들 때 이 모양에 맞춘다.
 
 ## 3. 받으면
 

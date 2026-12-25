@@ -50,6 +50,7 @@ describe("the book's wiki", () => {
       // said in chapter 1: the paragraph it quotes is there
       facts: [{ id: fact, text: "마라는 장부를 맡았다.", tags: [], chapter: 1, entryIds: [mara], evidence: [quoted(3, "Mara kept the ledger.")] }],
       sources: [],
+      inbox: [],
     })
   })
 
@@ -310,5 +311,38 @@ describe("the book's wiki", () => {
     assert.deepEqual(tied(), [["done", null], ["done", null]])
     writer.undo()
     assert.deepEqual(tied(), [["done", factId], ["done", factId]])
+  })
+
+  test("the wiki is read with its inbox, open and closed, chapter by chapter in the order of the book", async () => {
+    const { path, writer, book, sql, run } = await library()
+    // a second chapter, of one paragraph
+    const db = new DatabaseSync(path)
+    const text = "The scales were older than the harbor."
+    db.exec("INSERT INTO chapter(id, book_id, idx, title, start_page) VALUES (2, 1, 1, '2: The Scales', 2)")
+    db.prepare("INSERT INTO segment(id, chapter_id, idx, kind, page_start, page_end, source_doc, source_text, status) VALUES (6, 2, 0, 'paragraph', 2, 2, ?, ?, 'untranslated')")
+      .run(JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }), text)
+    db.close()
+    const note = (id: number, words: string, body = "") => run("addInboxNote", { segmentId: id, at: wordsOf(sql, id, words), body })!.id
+    const later = note(4, "small ways")
+    const first = note(3, "the ledger", "장부")
+    const earlier = note(4, "The ledger")
+    const scales = note(6, "scales")
+    const found = writer.execute("addInboxFinding", { kind: "fact", segmentId: null, chapterId: 2, parentId: null, payload: { text: "저울은 항구보다 오래됐다.", tags: [], entryIds: [], evidence: [quoted(6, text)] } }, { actor: "agent", toolUseId: "toolu_read" }) as { id: number }
+    run("dropInbox", { id: later, resolution: "dropped" })
+    const { factId } = writer.execute("takeInbox", { id: first, into: { to: "new", entry: { kind: "other", name: "장부" }, fact: { text: "장부는 마라가 썼다." } } }) as { factId: number }
+
+    // in a chapter, what is of the chapter as a whole first, then by paragraph and by where the words are
+    const inbox = book.getWiki().inbox
+    assert.deepEqual(inbox.map((i) => [i.id, i.kind, i.chapterId, i.segmentId, i.state, i.resolution, i.factId]), [
+      [first, "note", 1, 3, "done", "taken", factId],
+      [earlier, "note", 1, 4, "open", null, null],
+      [later, "note", 1, 4, "canceled", "dropped", null],
+      [found.id, "fact", 2, null, "open", null, null],
+      [scales, "note", 2, 6, "open", null, null],
+    ])
+    // a note with its words where they are, and its line; what Claude found, as it was found
+    const [taken, , , fact] = inbox
+    assert.ok(taken?.kind === "note" && taken.anchor.exact === "the ledger" && taken.body === "장부")
+    assert.ok(fact?.kind === "fact" && fact.fact.text === "저울은 항구보다 오래됐다.")
   })
 })

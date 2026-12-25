@@ -115,6 +115,37 @@ export interface Wiki {
   articles?: Article[]
 }
 
-/** The wiki as the book keeps it now: its entries, facts and sources. */
-export const KeptWiki = z.strictObject({ entries: z.array(WikiEntry), facts: z.array(WikiFact), sources: z.array(WikiSource) })
+const InboxCommon = {
+  id: z.int(),
+  /** Its chapter: its own, or its paragraph's. */
+  chapterId: z.int(),
+  /** Its paragraph; none for what Claude found of a chapter as a whole. */
+  segmentId: z.int().nullable(),
+  /** What Claude's finding was looked for from. */
+  parentId: z.int().nullable(),
+  state: z.enum(["open", "done", "canceled"]),
+  resolution: z.enum(["taken", "merged", "dropped", "duplicate"]).nullable(),
+  closedAt: z.string().nullable(),
+  /** Taken: the fact it became or went into — none once that fact was taken out of the wiki. */
+  factId: z.int().nullable(),
+  createdAt: z.string(),
+}
+/** What is in the wiki's inbox, as the book keeps it (docs/wiki-inbox.md §2), left out and taken too: the translator's
+ *  note on words of the source — where they are, as a memo's are (shared/anchor.ts), at its paragraph's version then —,
+ *  or a fact or a source Claude found. */
+export const KeptInboxItem = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("note"), ...InboxCommon,
+    anchor: z.strictObject({ exact: z.string(), prefix: z.string(), suffix: z.string(), start: z.int(), end: z.int() }),
+    version: z.int(),
+    body: z.string(),
+  }),
+  z.strictObject({ kind: z.literal("fact"), ...InboxCommon, fact: FoundFact }),
+  z.strictObject({ kind: z.literal("source"), ...InboxCommon, source: FoundSource }),
+])
+export type KeptInboxItem = z.infer<typeof KeptInboxItem>
+
+/** The wiki as the book keeps it now: its entries, facts and sources, and its inbox by chapter, in the order of the book
+ *  — in a chapter, what is of the chapter as a whole first, then by paragraph and by where the words are. */
+export const KeptWiki = z.strictObject({ entries: z.array(WikiEntry), facts: z.array(WikiFact), sources: z.array(WikiSource), inbox: z.array(KeptInboxItem) })
 export type KeptWiki = z.infer<typeof KeptWiki>

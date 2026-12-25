@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 42
+export const PROTOCOL_VERSION = 43
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -473,7 +473,7 @@ export const REQUESTS = {
   /** Take something waiting in the wiki's inbox into the wiki, as one change (docs/wiki-inbox.md §3): into a fact there,
    *  its evidence added; as a new fact about an entry there; or as a new entry and a new fact. The fact it went into. */
   takeInbox: { params: z.strictObject({ id: z.int(), into: TakeInto }), result: z.strictObject({ id: z.int(), factId: z.int() }) },
-  /** The book's wiki as it is kept: entries, facts and sources (shared/wiki.ts). */
+  /** The book's wiki as it is kept: entries, facts and sources, and its inbox, open and closed, by chapter (shared/wiki.ts). */
   getWiki: { params: none, result: KeptWiki },
   /** The version each of these paragraphs is at, by id; one that is not there any more has none. What a verdict on
    *  Claude's writes is held against: it says when it checked another version (shared/checks.ts). */

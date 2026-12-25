@@ -8,7 +8,7 @@ import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
 import { Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, Page, Schedule, Segment, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
-import { WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
+import { KeptInboxItem, WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
 /** A request that cannot be answered as asked: 400 for what was sent, 404 for what is not there. */
@@ -410,6 +410,17 @@ export function openBook(path: string) {
           ),
           sources: db.prepare("SELECT * FROM wiki_source ORDER BY id").all().map((r) =>
             checked(WikiSource, `source ${String(r.id)}`, () => ({ id: r.id, tier: r.tier, title: r.title, publisher: r.publisher, url: r.url, citesThisBook: r.cites_this_book === 1 })),
+          ),
+          inbox: db.prepare(
+            `SELECT w.*, coalesce(w.chapter_id, s.chapter_id) AS chapter FROM wiki_inbox w
+             LEFT JOIN segment s ON s.id = w.segment_id JOIN chapter c ON c.id = coalesce(w.chapter_id, s.chapter_id)
+             ORDER BY c.idx, s.idx IS NOT NULL, s.idx, w.src_start, w.id`,
+          ).all().map((r) =>
+            checked(KeptInboxItem, `inbox ${String(r.id)}`, () => {
+              const common = { id: r.id, chapterId: r.chapter, segmentId: r.segment_id, parentId: r.parent_id, state: r.state, resolution: r.resolution, closedAt: r.closed_at, factId: r.fact_id, createdAt: r.created_at }
+              if (r.kind === "note") return { kind: "note", ...common, anchor: { exact: r.src_exact, prefix: r.src_prefix ?? "", suffix: r.src_suffix ?? "", start: r.src_start, end: r.src_end }, version: r.version, body: r.body }
+              return r.kind === "fact" ? { kind: "fact", ...common, fact: JSON.parse(String(r.payload)) } : { kind: "source", ...common, source: JSON.parse(String(r.payload)) }
+            }),
           ),
         }
       },
