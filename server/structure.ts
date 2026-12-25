@@ -11,7 +11,7 @@ import { docText } from "../shared/doc.ts"
 import { type Command, type Row, checkVersion, getSegment, segmentOut, sent, textDoc } from "./command-kit.ts"
 
 /** Tables whose rows belong to one paragraph (each has `segment_id`). The source-side ones carry offsets into its text. */
-export const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence"] as const
+export const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence", "work_item", "wiki_inbox"] as const
 type Moved = Partial<Record<(typeof BELONGING)[number], number[]>>
 
 type TextNode = { type: "text"; text: string; marks?: { type: string }[] }
@@ -78,8 +78,9 @@ function shiftIdx(db: DatabaseSync, chapterId: number, afterIdx: number, delta: 
   db.prepare("UPDATE segment SET idx = -idx WHERE chapter_id = ? AND idx < 0").run(chapterId)
 }
 
-/** How a row is moved to another paragraph. Offsets into the source move by the shift: notes' source anchors, and the
- *  anchors of comments on the source (a comment on the translation points into the translation, which is not cut). */
+/** How a row is moved to another paragraph. Offsets into the source move by the shift: notes' source anchors, the
+ *  anchors of comments on the source (a comment on the translation points into the translation, which is not cut), and
+ *  the words chosen for the wiki's inbox. */
 const MOVE: Record<(typeof BELONGING)[number], string> = {
   note: "UPDATE note SET segment_id = ?, src_start = src_start + ?, src_end = src_end + ? WHERE id = ?",
   comment: `UPDATE comment SET segment_id = ?, src_start = CASE side WHEN 'source' THEN src_start + ? ELSE src_start END,
@@ -90,6 +91,9 @@ const MOVE: Record<(typeof BELONGING)[number], string> = {
   drill_card: "UPDATE drill_card SET segment_id = ? WHERE id = ?",
   drill_pick: "UPDATE drill_pick SET segment_id = ? WHERE id = ?",
   wiki_evidence: "UPDATE wiki_evidence SET segment_id = ? WHERE id = ?",
+  // a cut point: on a merge it moves to the merged paragraph; a split leaves it on the head, and the tail stays in its item
+  work_item: "UPDATE work_item SET segment_id = ? WHERE id = ?",
+  wiki_inbox: "UPDATE wiki_inbox SET segment_id = ?, src_start = src_start + ?, src_end = src_end + ? WHERE id = ?",
 }
 
 /** Move what belongs to paragraph `from` — or only the rows named in `only` — to `to`, offsets into the source by
@@ -102,7 +106,7 @@ function moveBelonging(db: DatabaseSync, from: number, to: number, shift: number
     moved[table] = rows
     const update = db.prepare(MOVE[table])
     for (const id of rows) {
-      if (table === "note" || table === "comment") update.run(to, shift, shift, id)
+      if (table === "note" || table === "comment" || table === "wiki_inbox") update.run(to, shift, shift, id)
       else update.run(to, id)
     }
   }
@@ -162,7 +166,12 @@ export const STRUCTURE: Record<string, Command> = {
     ).run(p.tailId ?? null, Number(cur.chapter_id), Number(cur.idx) + 1, String(cur.kind), Number(cur.page_end), Number(cur.page_end), JSON.stringify(tailDoc), tail).lastInsertRowid)
     // a fact's quote goes with the part that has it; one the cut goes through stays, and the wiki's rules say it is gone
     const quotedInTail = db.prepare("SELECT id, quote FROM wiki_evidence WHERE segment_id = ?").all(p.id).filter((r) => !head.includes(String(r.quote)) && tail.includes(String(r.quote))).map((r) => Number(r.id))
-    const inTail = { note: ids(db, "SELECT id FROM note WHERE segment_id = ? AND src_start >= ?", p.id, p.offset), comment: ids(db, "SELECT id FROM comment WHERE segment_id = ? AND side = 'source' AND src_start >= ?", p.id, p.offset), wiki_evidence: quotedInTail }
+    const inTail = {
+      note: ids(db, "SELECT id FROM note WHERE segment_id = ? AND src_start >= ?", p.id, p.offset),
+      comment: ids(db, "SELECT id FROM comment WHERE segment_id = ? AND side = 'source' AND src_start >= ?", p.id, p.offset),
+      wiki_evidence: quotedInTail,
+      wiki_inbox: ids(db, "SELECT id FROM wiki_inbox WHERE segment_id = ? AND src_start >= ?", p.id, p.offset),
+    }
     moveBelonging(db, p.id, tailId, -shift, inTail)
     setBoxes(db, tailId, boxesOf(db, p.id))
     return {

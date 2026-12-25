@@ -183,10 +183,15 @@ describe("moving a book to another edition", () => {
         db.prepare("INSERT INTO comment(id, segment_id, side, src_exact, src_prefix, src_suffix, src_start, src_end, body) VALUES (1, 1, 'source', 'twenty-five', 'He said \"', ' men\" and no more.', 9, 20, 'sure?')").run()
       },
     })
+    // words chosen for the wiki's inbox, anchored as the comment's are (a table of a later version than the prototype's)
+    const kept = new DatabaseSync(old)
+    kept.prepare("INSERT INTO wiki_inbox(id, kind, segment_id, src_exact, src_prefix, src_suffix, src_start, src_end) VALUES (1, 'note', 1, 'twenty-five', 'He said \"', ' men\" and no more.', 9, 20)").run()
+    kept.close()
     const done = await move(old, await book([["Prologue", ["He said “twenty- five men” and no more.", B]]], { edition: "new" }))
-    assert.equal(done.requoted, 2)
+    assert.equal(done.requoted, 3)
     assert.equal(rows(old, "SELECT quote FROM relation")[0]!.quote, "twenty- five men")
     assert.deepEqual(rows(old, "SELECT src_exact, src_prefix, src_suffix, src_start, src_end FROM comment")[0], { src_exact: "twenty- five", src_prefix: "He said “", src_suffix: " men” and no more.", src_start: 9, src_end: 21 })
+    assert.deepEqual(rows(old, "SELECT src_exact, src_prefix, src_suffix, src_start, src_end FROM wiki_inbox")[0], rows(old, "SELECT src_exact, src_prefix, src_suffix, src_start, src_end FROM comment")[0])
   })
 
   test("a plan made from other books is refused, and one for a book already moved", async () => {

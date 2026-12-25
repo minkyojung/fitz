@@ -33,12 +33,13 @@ test("a write is shown before it is made, appears in the book when allowed, and 
   // nothing was wrong with it: checked, and said in a word
   await expect(panel.locator("[data-verdict]")).toHaveText(["Checked ¶3"])
 
-  // a second turn, allowed for the rest of the conversation
+  // a second turn, allowed too; there is no allowing for the rest of the conversation (docs/proposals.md §3)
   await composer.fill("¶4도 넣어 줘.")
   await composer.press("Enter")
   await expect(ask).toHaveCount(1)
   await expect(ask).toContainText("¶4")
-  await ask.getByRole("button", { name: "Always allow" }).click()
+  await expect(ask.getByRole("button", { name: "Always allow" })).toHaveCount(0)
+  await ask.getByRole("button", { name: "Allow", exact: true }).click()
   await expect(target(page, 4)).toContainText(fourth!.text)
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
 

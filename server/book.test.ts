@@ -9,7 +9,7 @@ import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import type { Doc } from "../shared/protocol.ts"
+import type { Cycle, Doc } from "../shared/protocol.ts"
 import { termPattern } from "../shared/glossary-rule.ts"
 import { answer } from "./answer.ts"
 import { RequestError, openBook, openReadOnly } from "./book.ts"
@@ -170,6 +170,26 @@ describe("the development copy of the book", () => {
     refused("updateSegment", { id: 1, patch: { status: "draft" } }, 400)
     refused("updateSegment", { id: 1, patch: { nonsense: 1 }, expectVersion: 0 }, 400)
     refused("undo", { extra: 1 }, 400)
+    // the AI rules are read; a change of them goes to their command; what readers will read is never let unasked
+    assert.deepEqual(answer(library, "getAiRules", {}), book.aiRules())
+    refused("setAiRules", { draft: "auto" }, 400)
+    refused("setAiRules", {}, 400)
+    // the schedule is read; a change of it goes to its command, which refuses one that sets nothing
+    assert.deepEqual(answer(library, "getSchedule", {}), book.schedule())
+    refused("setSchedule", { deadline: "soon" }, 400)
+    refused("setSchedule", {}, 400)
+    // the work items are read; one is added only as the page may say it, and only the way back takes one away
+    assert.deepEqual(answer(library, "listWorkItems", {}), book.workItems())
+    const cycle = answer(library, "getCycle", {}) as Cycle
+    assert.deepEqual(cycle, book.cycle(cycle.today))
+    refused("addWorkItem", { kind: "draft", chapterId: first.id, startId: null, week: "2026-12-29" }, 400)
+    refused("addWorkItem", { id: 1, kind: "draft", chapterId: first.id, startId: null, week: null }, 400)
+    refused("unaddWorkItem", { id: 1 }, 404)
+    // the wiki's inbox: a change goes to its command; what Claude finds is not the page's to add
+    refused("dropInbox", { id: 999_999_999, resolution: "dropped" }, 404)
+    refused("addInboxFinding", {}, 404)
+    refused("matchInbox", { id: 999_999_999 }, 404)
+    refused("takeInbox", { id: 999_999_999, into: { to: "fact", factId: 1 } }, 404)
     // the app's settings: only the ones there are, each as it may be; saving them changes nothing of the book
     refused("getSettings", { claudeWidth: 1 }, 400)
     refused("saveSettings", { claudeWidth: 0 }, 400)

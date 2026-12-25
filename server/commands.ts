@@ -13,12 +13,15 @@ import { Doc, SEGMENT_KINDS, SEGMENT_STATUSES, type Change, type Side } from "..
 import { RequestError } from "./book.ts"
 import { docText } from "../shared/doc.ts"
 import { type Command, type Done, type Row, segmentOut, sent, textDoc } from "./command-kit.ts"
+import { CYCLES } from "./cycles.ts"
 import { GLOSSARY } from "./glossary.ts"
 import { LATEST } from "./migrate.ts"
 import { MEMOS } from "./memos.ts"
 import { NOTES } from "./notes.ts"
 import { STRUCTURE } from "./structure.ts"
 import { WIKI } from "./wiki.ts"
+import { WIKI_INBOX } from "./wiki-inbox.ts"
+import { POLICY } from "./policy.ts"
 
 /** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
 export interface By {
@@ -100,10 +103,16 @@ const COMMANDS: Record<string, Command> = {
   ...NOTES,
   ...MEMOS,
   ...WIKI,
+  ...CYCLES,
+  ...WIKI_INBOX,
+  ...POLICY,
 }
 
 /** A field of a logged change's command. */
 const paramOf = (row: Row, name: string) => String((JSON.parse(String(row.params)) as Record<string, unknown>)[name])
+
+/** A change to the wiki a taking from the wiki's inbox made (wiki-inbox.ts). */
+type TakeStep = { name: string; params: unknown; segmentIds: number[] }
 
 /** What a logged change touched, as keys two changes can share. A later change to the same key stands in the way of undo. */
 function touches(row: Row): string[] {
@@ -151,6 +160,38 @@ function touches(row: Row): string[] {
     case "deleteFact":
       // not the paragraphs it quotes, whose words may change without it: only what paragraphs there are
       return [`fact:${paramOf(row, "id")}`, ...segmentIds.map((id) => `struct:${id}`)]
+    case "setSchedule":
+      // the schedule is one thing: a later change to any of it stands in the way
+      return ["schedule"]
+    case "setAiRules":
+      // and so are the AI rules
+      return ["ai_rules"]
+    case "addWorkItem":
+    case "unaddWorkItem":
+    case "setWorkItem":
+    case "dropWorkItem":
+    case "finishWorkItem":
+    case "reopenWorkItem":
+      // a work item is changed on its own: what the others take in is read, never kept
+      return [`work:${paramOf(row, "id")}`]
+    case "addInboxNote":
+    case "unaddInbox":
+    case "dropInbox":
+    case "reopenInbox":
+      // what is in the wiki's inbox is changed on its own, as a memo is
+      return [`inbox:${paramOf(row, "id")}`]
+    case "takeInbox":
+    case "untakeInbox": {
+      // a taking is the changes it made to the wiki, and the inbox's: whatever those touch
+      const p = JSON.parse(String(row.params)) as { id: number; steps?: TakeStep[]; take?: { steps: TakeStep[] } }
+      const steps = p.steps ?? p.take?.steps ?? []
+      return [`inbox:${p.id}`, ...steps.flatMap((step) => touches({ name: step.name, params: JSON.stringify(step.params), segment_ids: JSON.stringify(step.segmentIds) }))]
+    }
+    case "addInboxFinding": {
+      // and what Claude found from something there stands in the way of taking that back
+      const parentId = (JSON.parse(String(row.params)) as { parentId?: number | null }).parentId
+      return [`inbox:${paramOf(row, "id")}`, ...(parentId == null ? [] : [`inbox:${parentId}`])]
+    }
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)

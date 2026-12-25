@@ -25,6 +25,8 @@
 - 버전 2는 표 하나를 더한다: `draft`(단락마다 한 행, 치고 있는 번역문과 편집을 시작할 때의 단락 버전). 임시본은 책의 변경이 아니다. `ops`에 남지 않고, 단락 버전을 올리지 않고, ⌘Z 대상이 아니다. 번역자가 그 번역문을 저장하거나 버리면 지워진다. 다른 쪽(Claude)이 단락을 고쳐도 임시본은 남고, 저장된 버전이 지금 버전과 다르면 "그 뒤에 단락이 바뀌었다"는 뜻이다. `db/schema.sql`은 프로토타입의 스키마(버전 0) 그대로 두고, 새 표는 마이그레이션에만 적는다.
 - 버전 3은 임시본에 쪽(`side`: source / target)을 더한다. 단락마다, 쪽마다 하나다(열: `segment_id, side, doc, base_version, saved_at`). 버전 2의 번역문 임시본은 `target`으로 옮겨진다. SQLite는 표의 키를 바꿀 수 없어서 표를 새로 만들어 옮긴다.
 - 버전 6은 책 위키의 표 다섯을 더하고(§5 "책 위키"), 용어집에 `entry_id`(그 용어가 가리키는 위키 항목, 없으면 NULL) 열을 더한다. 기존 행은 그대로다.
+- 버전 8은 작업 묶음의 표 `work_item`을 더한다(`docs/cycles.md` §2). 기존 행은 그대로다.
+- 버전 9는 위키 바구니의 표 `wiki_inbox`를 더한다(`docs/wiki-inbox.md` §2). 기존 행은 그대로다.
 - 백업은 뜬 직후 파일 하나(`delete` 방식)로 만든다. WAL인 책의 백업은 내용 일부가 `-wal`에 있을 수 있는데, 되돌리기는 파일 하나를 복사하기 때문이다.
 
 ### 백업과 복원 (`server/backup.ts`, 2026-12-02)
@@ -100,11 +102,11 @@
 - **책 위키**(책 버전 6, `server/wiki.ts`, 2026-12-20): 표는 `wiki_entry`(항목), `wiki_source`(바깥 출처), `wiki_fact`(사실 한 문장, 날짜, 꼬리표), `wiki_fact_entry`(사실이 다루는 항목), `wiki_evidence`(사실의 근거를 순서대로: 단락과 인용, 출처와 인용, 또는 계산)이다. 항목의 이름은 따로 두지 않는다. 용어집의 용어가 `glossary.entry_id`로 항목을 가리킨다. 명령은 `addEntry`·`setEntry`·`deleteEntry`, `addSource`·`deleteSource`, `addFact`·`setFact`·`deleteFact`이다. 사실은 문장, 날짜, 꼬리표, 항목, 근거를 한꺼번에 쓴다. 위키 규칙의 invalid 등급(`shared/rules/wiki.ts`: 단락에 정확히 한 번 있지 않은 인용, 없는 항목이나 출처)은 쓰기 전에 거절한다(400). 사실이 다루는 항목, 근거로 쓰인 출처, 항목을 가리키는 용어는 지우지 않는다(409). 근거가 있는 단락도 지우지 않는다. 되돌리기를 막는 키는 `entry:id`(와 그 항목의 용어), `source:id`, `fact:id`다. 사실은 인용한 단락에 `struct:단락`도 건다. 이 키는 나누기·합치기·넣기·지우기만 함께 건다. 그래서 사실과 단락 구조의 변경은 서로를 앞질러 되돌리지 못하고, 번역 편집은 막지 않는다. 읽기는 `getWiki`다(항목, 날짜순 사실, 출처).
 
 ## 6. 그 밖의 표
-- ✅ `meta`에는 `built_at`, `last_edit_at` 두 키가 있다. 이 앱은 `undo_floor`(§5)와 `translator_principles`(번역가의 원칙, 설정 창에서 고친다. 없으면 앱의 기본 원칙. `docs/settings.md` §2.3)를 더한다. `translator_principles`는 책의 글이 아니라 ⌘Z 기록에 남지 않고 `last_edit_at`도 바꾸지 않는다. 판본 옮기기(`server/resync`)는 `meta`에서 `undo_floor`만 고치므로 그대로 남는다. 쓰기마다 `last_edit_at`을 갱신한다(새 앱도 그대로). `schema.sql` 주석에는 "`last_edit_at`이 있으면 빌드가 DB를 덮어쓰지 않는다"고 되어 있다. 파이프라인 쪽 동작은 ❓(코드를 읽지 않았다).
+- ✅ `meta`에는 `built_at`, `last_edit_at` 두 키가 있다. 이 앱은 `undo_floor`(§5)와 `translator_principles`(번역가의 원칙, 설정 창에서 고친다. 없으면 앱의 기본 원칙. `docs/settings.md` §2.3)를 더한다. 책의 일정 `deadline`, `workdays`, `days_off`도 더하는데, 이것들은 명령 `setSchedule`로만 쓰여 ⌘Z 기록에 남는다(`docs/cycles.md` §2). `translator_principles`는 책의 글이 아니라 ⌘Z 기록에 남지 않고 `last_edit_at`도 바꾸지 않는다. 판본 옮기기(`server/resync`)는 `meta`에서 `undo_floor`만 고치므로 그대로 남는다. 쓰기마다 `last_edit_at`을 갱신한다(새 앱도 그대로). `schema.sql` 주석에는 "`last_edit_at`이 있으면 빌드가 DB를 덮어쓰지 않는다"고 되어 있다. 파이프라인 쪽 동작은 ❓(코드를 읽지 않았다).
 - ✅ 책은 1권이다. `book.source_pdf`는 절대 경로(`/Users/williamjung/Developer/fitz/…pdf`)이고 그 파일이 있다.
 - ✅ `page.image_path` 294행은 모두 `out/pages/page-NNN.png`이다. 프로토타입 서버는 이 경로에서 **파일 이름만**(`basename`) 쓰고, 폴더는 서버 옵션 `--pages`로 정한다. 개발 사본은 riga와 같은 배치(`dev-data/out/pages/`)다.
 - ✅ 퀴즈 기록(`drill_*`)은 `ops`에 넣지 않는다(⌘Z에 섞이지 않게). 근거: `schema.sql` 주석.
-- `agent_decision`(책 버전 7): Claude가 청한 쓰기마다 번역자의 답(allow, always, deny, cancelled)과 제안된 글을 남긴다. `ops`에 넣지 않고 지우지 않는다. `segment_id` 열이 있지만 외래 키가 아니라 그때의 번호이고, 합치기·나누기·판본 옮기기가 건드리지 않는다(`docs/records.md` §3.2).
+- `agent_decision`(책 버전 7): Claude가 청한 쓰기마다 번역자의 답(allow, deny, cancelled. 12-26 전의 행에는 always도)과 제안된 글을 남긴다. `ops`에 넣지 않고 지우지 않는다. `segment_id` 열이 있지만 외래 키가 아니라 그때의 번호이고, 합치기·나누기·판본 옮기기가 건드리지 않는다(`docs/records.md` §3.2).
 
 ## 7. Claude 대화 파일
 - ✅ Claude의 작업 폴더는 `~/.fitz/agent`다(`server/agent/session.mjs` `AGENT_CWD`). Claude Code는 대화 파일을 `<설정 폴더>/projects/<작업 폴더 경로에서 영숫자가 아닌 글자를 모두 '-'로 바꾼 이름>/<session_id>.jsonl`에 쓴다. 이 맥에서는 `CLAUDE_CONFIG_DIR`이 없어서 `~/.claude/projects/-Users-williamjung--fitz-agent/`다. **`~/.fitz/agent` 경로가 바뀌면 이 폴더 이름이 바뀌어 옛 대화를 찾지 못한다.**

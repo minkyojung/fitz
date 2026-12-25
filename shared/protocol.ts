@@ -3,10 +3,10 @@
 // database (docs/data-contract.md) and keep the prototype's field names.
 import { z } from "zod"
 
-import { KeptWiki } from "./wiki.ts"
+import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 37
+export const PROTOCOL_VERSION = 45
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -196,6 +196,94 @@ export const PRINCIPLES_MAX = 4000
 export const Principles = z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable(), standard: z.string() })
 export type Principles = z.infer<typeof Principles>
 
+/** A day of the calendar, `YYYY-MM-DD`, as it is in Korea (docs/states.md §6). One the calendar does not have is not one. */
+const Day = z.iso.date()
+/** The book's schedule (docs/cycles.md §2): the day it is handed over (null: none set yet), the days of the week worked,
+ *  as ISO 8601 numbers them (1 Monday … 7 Sunday), and the days off. The lists are kept in order, without repeats. */
+export const Schedule = z.strictObject({ deadline: Day.nullable(), workdays: z.array(z.int().min(1).max(7)).min(1), daysOff: z.array(Day) })
+export type Schedule = z.infer<typeof Schedule>
+/** A week, named by its Monday (docs/states.md §6). */
+export const Week = Day.refine((day) => new Date(`${day}T00:00:00Z`).getUTCDay() === 1, "a week is named by its Monday")
+
+/** What the book lets Claude do at all (docs/proposals.md §3), by what it touches: look on the web; write a translation
+ *  where a paragraph has none (draft); change the words of one there is (phrase); a note; the wiki's inbox; the glossary.
+ *  How the translator has a say in what is let — asked then and there, or later from a list — is the conversation's
+ *  mode, not the book's. What readers will read is never written unasked: only the glossary may be `auto`, written in
+ *  any mode but read-only without asking, and recorded. */
+export const AiRules = z.strictObject({
+  web: z.enum(["on", "off"]),
+  draft: z.enum(["on", "off"]),
+  phrase: z.enum(["on", "off"]),
+  note: z.enum(["on", "off"]),
+  wiki: z.enum(["on", "off"]),
+  glossary: z.enum(["on", "off", "auto"]),
+})
+export type AiRules = z.infer<typeof AiRules>
+/** The rules of a book that sets none: all on, where fitz has been. Never changed under a book: the record of what was
+ *  let when (docs/proposals.md §6) is read from the rules' changes, and a book that set none is at these. */
+export const NO_RULES: AiRules = { web: "on", draft: "on", phrase: "on", note: "on", wiki: "on", glossary: "on" }
+
+/** What a work item is for (docs/cycles.md §2): a first translation, a polish of it, or the chapter's guide for readers. */
+export const WORK_KINDS = ["draft", "polish", "guide"] as const
+/** Where a work item is (docs/states.md §1): waiting, finished (a guide), or dropped from the plan. A draft or a polish
+ *  is never finished here: that it is done is read from its paragraphs. */
+export const WorkItem = z.strictObject({
+  id: z.int(),
+  kind: z.enum(WORK_KINDS),
+  chapterId: z.int(),
+  /** The paragraph it starts at, its cut point; null: the chapter's beginning. Its end is not kept: it runs up to the next
+   *  item of its chapter and kind that is not dropped, or to the chapter's end. */
+  startId: z.int().nullable(),
+  /** The paragraphs it takes in now, the first and the last; null: none — dropped, or another item starts where it does. */
+  covers: z.strictObject({ first: z.int(), last: z.int() }).nullable(),
+  /** null: not in a week yet (Linear's backlog). */
+  week: Week.nullable(),
+  /** Its place in its week. */
+  ord: z.number(),
+  state: z.enum(["open", "done", "canceled"]),
+  resolution: z.enum(["finished", "dropped"]).nullable(),
+  closedAt: z.string().nullable(),
+  createdAt: z.string(),
+})
+export type WorkItem = z.infer<typeof WorkItem>
+
+/** A work item not dropped, as the Cycle shows it (docs/cycles.md §3): how much of it there is, in words of the source. */
+export const CycleItem = WorkItem.extend({
+  /** In the paragraphs it takes in; a guide's are none. */
+  words: z.int(),
+  /** Of those, in paragraphs done: drafted (not untranslated) for a draft, reviewed or final for a polish. */
+  doneWords: z.int(),
+  /** A draft or a polish when all its paragraphs are done; a guide when it is finished. */
+  done: z.boolean(),
+  /** Not done, and in a week before this one: shown as carried over, its week left as it is. */
+  carried: z.boolean(),
+  /** The first of its paragraphs not done yet: where to go on. */
+  next: z.int().nullable(),
+})
+export type CycleItem = z.infer<typeof CycleItem>
+/** What the Cycle shows (docs/cycles.md §3): the plan held against what is done. Nothing in it is a forecast. Counts of
+ *  work are in words of the source; days are workdays, the days off left out. */
+export const Cycle = z.strictObject({
+  /** Today in Korea, and its week. */
+  today: Day,
+  week: Week,
+  deadline: Day.nullable(),
+  /** From today to the deadline, both in; null: no deadline. */
+  workdaysLeft: z.int().nullable(),
+  /** The whole book: its words, and those in paragraphs drafted and polished. */
+  book: z.strictObject({ words: z.int(), drafted: z.int(), polished: z.int() }),
+  /** This week's items and those carried over: their words not done yet, and the workdays left this week, today in. */
+  thisWeek: z.strictObject({ wordsLeft: z.int(), workdaysLeft: z.int() }),
+  /** Whether the plan holds all that is left: all naught when it does. Words not done that no draft or polish item takes
+   *  in; chapters with no guide; items not done in no week; and in a week after the deadline's (null: no deadline). */
+  plan: z.strictObject({ undraftedOutside: z.int(), unpolishedOutside: z.int(), chaptersWithoutGuide: z.int(), unscheduled: z.int(), afterDeadline: z.int().nullable() }),
+  /** For reference, never to judge by: the words drafted and polished in the last 14 days, today in, and the workdays in them. */
+  pace: z.strictObject({ workdays: z.int(), drafted: z.int(), polished: z.int() }),
+  /** The items not dropped, as listWorkItems orders them. */
+  items: z.array(CycleItem),
+})
+export type Cycle = z.infer<typeof Cycle>
+
 /** What the shell can show in Finder, by name: the page names one, and never says a path (docs/settings.md §1). */
 export const REVEALABLE = ["book", "backups", "logs"] as const
 export const Revealable = z.enum(REVEALABLE)
@@ -351,6 +439,32 @@ export const REQUESTS = {
   /** Keep the translator's principles in the book; null: none kept, the app's own stand again. Not a change of the
    *  book's text: ⌘Z does not take it back. */
   setPrinciples: { params: z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable() }), result: Principles },
+  /** What the book lets Claude do (docs/proposals.md §3). A rule the book holds that is not as it may be is read as set to none. */
+  getAiRules: { params: none, result: AiRules },
+  /** Set some of the book's rules; what is not given stays. A change of the book: logged, and ⌘Z takes it back. The rules
+   *  as they now are. */
+  setAiRules: { params: AiRules.partial(), result: AiRules },
+  /** The book's schedule. A value the book holds that is not as it may be is read as not set. */
+  getSchedule: { params: none, result: Schedule },
+  /** Change the book's schedule: what is not given stays; a deadline of null takes it away. A change of the book: ⌘Z
+   *  takes it back. The schedule as it now is. */
+  setSchedule: { params: Schedule.partial(), result: Schedule },
+  /** What the Cycle shows: the plan held against what is done, today in Korea. */
+  getCycle: { params: none, result: Cycle },
+  /** The book's work items: by week, the weeks in order and then those in none, each week by its order. */
+  listWorkItems: { params: none, result: z.array(WorkItem) },
+  /** A work item for a chapter, from a paragraph on (null: from its beginning), in a week or in none; last in it unless
+   *  an order is given. Refused (409) where another of its chapter and kind, not dropped, starts there already. */
+  addWorkItem: { params: z.strictObject({ kind: z.enum(WORK_KINDS), chapterId: z.int(), startId: z.int().nullable(), week: Week.nullable(), ord: z.number().optional() }), result: WorkItem },
+  /** Move a work item's cut point, week or order; what is not given stays. Into another week, last in it unless an order
+   *  is given. */
+  setWorkItem: { params: z.strictObject({ id: z.int(), startId: z.int().nullable().optional(), week: Week.nullable().optional(), ord: z.number().optional() }), result: WorkItem },
+  /** Take an open work item out of the plan. It is kept, dropped. */
+  dropWorkItem: { params: z.strictObject({ id: z.int() }), result: WorkItem },
+  /** Say a chapter's guide is finished. Only a guide: a draft or a polish is done when its paragraphs are. */
+  finishWorkItem: { params: z.strictObject({ id: z.int() }), result: WorkItem },
+  /** Open a finished or dropped work item again. */
+  reopenWorkItem: { params: z.strictObject({ id: z.int() }), result: WorkItem },
   /** This app, and where it keeps the book. */
   about: { params: none, result: About },
   /** Have the shell show one of the book's places in Finder. Answered once it is asked. Refused (409) when there is no
@@ -369,7 +483,20 @@ export const REQUESTS = {
   undo: { params: none, result: Change.nullable() },
   /** Do again the translator's change taken back last; null when there is none. */
   redo: { params: none, result: Change.nullable() },
-  /** The book's wiki as it is kept: entries, facts and sources (shared/wiki.ts). */
+  /** Something to tell readers of some words of a paragraph's source, into the wiki's inbox (docs/wiki-inbox.md): to be
+   *  taken into the wiki or left out when the chapter is polished. Its line may be blank. */
+  addInboxNote: { params: z.strictObject({ segmentId: z.int(), at: Place, body: z.string() }), result: NoteId },
+  /** Leave something in the wiki's inbox out: dropped, or the same as what the wiki has already. It is kept, left out. */
+  dropInbox: { params: z.strictObject({ id: z.int(), resolution: z.enum(["dropped", "duplicate"]) }), result: NoteId },
+  /** Put something left out of the wiki's inbox back in. */
+  reopenInbox: { params: z.strictObject({ id: z.int() }), result: NoteId },
+  /** Where something waiting in the wiki's inbox may be taken: the entries it is of — whose glossary terms are in the
+   *  words chosen, that Claude's fact is about, of a source's fact — and their facts, a source's own fact first. */
+  matchInbox: { params: z.strictObject({ id: z.int() }), result: z.strictObject({ entryIds: z.array(z.int()), factIds: z.array(z.int()) }) },
+  /** Take something waiting in the wiki's inbox into the wiki, as one change (docs/wiki-inbox.md §3): into a fact there,
+   *  its evidence added; as a new fact about an entry there; or as a new entry and a new fact. The fact it went into. */
+  takeInbox: { params: z.strictObject({ id: z.int(), into: TakeInto }), result: z.strictObject({ id: z.int(), factId: z.int() }) },
+  /** The book's wiki as it is kept: entries, facts and sources, and its inbox, open and closed, by chapter (shared/wiki.ts). */
   getWiki: { params: none, result: KeptWiki },
   /** The version each of these paragraphs is at, by id; one that is not there any more has none. What a verdict on
    *  Claude's writes is held against: it says when it checked another version (shared/checks.ts). */

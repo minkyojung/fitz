@@ -7,8 +7,8 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
-import { Book, Chapter, Doc, GlossaryTerm, Memo, Note, Page, Segment, type GlossaryTermInBook } from "../shared/protocol.ts"
-import { WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
+import { AiRules, Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { KeptInboxItem, WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
 /** A request that cannot be answered as asked: 400 for what was sent, 404 for what is not there. */
@@ -88,6 +88,188 @@ export const evidenceOf = (r: Record<string, unknown>): Evidence =>
   r.kind === "book" ? { kind: "book", segmentId: Number(r.segment_id), quote: String(r.quote) }
   : r.kind === "source" ? { kind: "source", sourceId: Number(r.source_id), quote: String(r.quote) }
   : { kind: "calc", text: String(r.text) }
+
+/** The schedule of a book that has none set: no deadline, Monday to Friday, no days off. A value that is this is not kept. */
+export const NO_SCHEDULE: Schedule = { deadline: null, workdays: [1, 2, 3, 4, 5], daysOff: [] }
+/** Where in `meta` the book keeps each part of its schedule. */
+export const SCHEDULE_KEYS = { deadline: "deadline", workdays: "workdays", daysOff: "days_off" } as const
+
+/** A schedule's lists as they are kept: in order, without repeats. */
+export const tidySchedule = (s: Schedule): Schedule =>
+  ({ deadline: s.deadline, workdays: [...new Set(s.workdays)].sort((a, b) => a - b), daysOff: [...new Set(s.daysOff)].sort() })
+
+/** The book's schedule, from `meta` (docs/cycles.md §2). Each part as setSchedule wrote it, or as if never set when it is
+ *  not there — or is not as it may be (a book changed by hand): one part read so does not take the others with it. */
+export function readSchedule(db: DatabaseSync): Schedule {
+  const kept = <S extends z.ZodType>(key: string, schema: S, json: boolean): z.infer<S> | undefined => {
+    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key)
+    if (!row) return undefined
+    let value: unknown = row.value
+    if (json) {
+      try {
+        value = JSON.parse(String(value))
+      } catch {
+        return undefined
+      }
+    }
+    const parsed = schema.safeParse(value)
+    return parsed.success ? parsed.data : undefined
+  }
+  return tidySchedule({
+    deadline: kept(SCHEDULE_KEYS.deadline, Schedule.shape.deadline, false) ?? NO_SCHEDULE.deadline,
+    workdays: kept(SCHEDULE_KEYS.workdays, Schedule.shape.workdays, true) ?? NO_SCHEDULE.workdays,
+    daysOff: kept(SCHEDULE_KEYS.daysOff, Schedule.shape.daysOff, true) ?? NO_SCHEDULE.daysOff,
+  })
+}
+
+/** What the book lets Claude do (docs/proposals.md §3), from `meta.ai_rules`, which holds the rules set to other than
+ *  where they are while none is set. Each as the book sets it, or — set to none, or to what it may not be (a book changed
+ *  by hand) — as none is set: one read so does not take the others with it. */
+export function readAiRules(db: DatabaseSync): AiRules {
+  let kept: Record<string, unknown> = {}
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'ai_rules'").get()
+  try {
+    const value: unknown = row ? JSON.parse(String(row.value)) : {}
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) kept = value as Record<string, unknown>
+  } catch {
+    // not JSON: as if none were set
+  }
+  return AiRules.parse(Object.fromEntries((Object.keys(NO_RULES) as (keyof AiRules)[]).map((rule) => {
+    const value = AiRules.shape[rule].safeParse(kept[rule])
+    return [rule, value.success ? value.data : NO_RULES[rule]]
+  })))
+}
+
+/** The book's work items (docs/cycles.md §2), by week — the weeks in order, then those in none — and each week by its
+ *  order. What each takes in is read here, never kept: the items of a chapter and kind that are not dropped cut it at
+ *  their starts, in the order of its paragraphs, one from the beginning first. Two that start at the same paragraph (a
+ *  merge brought them together) give it to the one made first; the other takes in nothing. */
+export function readWorkItems(db: DatabaseSync): WorkItem[] {
+  const rows = db.prepare(
+    `SELECT w.*, coalesce(w.chapter_id, s.chapter_id) AS chapter, s.idx AS start_idx
+     FROM work_item w LEFT JOIN segment s ON s.id = w.segment_id
+     ORDER BY w.week IS NULL, w.week, w.ord, w.id`,
+  ).all()
+  const paragraphs = db.prepare("SELECT id FROM segment WHERE chapter_id = ? ORDER BY idx")
+  const covers = new Map<number, { first: number; last: number }>()
+  const cuts = new Map<string, Record<string, unknown>[]>()
+  for (const r of rows) {
+    if (r.state === "canceled") continue
+    const key = `${String(r.chapter)} ${String(r.kind)}`
+    cuts.set(key, [...(cuts.get(key) ?? []), r])
+  }
+  // where a cut is: its paragraph's place in the chapter, the beginning before all
+  const at = (r: Record<string, unknown>) => (r.start_idx === null ? -1 : Number(r.start_idx))
+  for (const items of cuts.values()) {
+    items.sort((a, b) => at(a) - at(b) || Number(a.id) - Number(b.id))
+    const ids = paragraphs.all(Number(items[0]!.chapter)).map((p) => Number(p.id))
+    items.forEach((r, i) => {
+      if (i > 0 && at(items[i - 1]!) === at(r)) return
+      const from = Math.max(at(r), 0)
+      const next = items.slice(i + 1).find((later) => at(later) > at(r))
+      const to = (next ? at(next) : ids.length) - 1
+      if (from <= to) covers.set(Number(r.id), { first: ids[from]!, last: ids[to]! })
+    })
+  }
+  return rows.map((r) =>
+    checked(WorkItem, `work item ${String(r.id)}`, () => ({
+      id: r.id, kind: r.kind, chapterId: r.chapter, startId: r.segment_id, covers: covers.get(Number(r.id)) ?? null,
+      week: r.week, ord: r.ord, state: r.state, resolution: r.resolution, closedAt: r.closed_at, createdAt: r.created_at,
+    })),
+  )
+}
+
+const DAY_MS = 86_400_000
+/** The day `days` after `day` (before, when negative). */
+const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10)
+/** As ISO 8601 numbers it: 1 Monday … 7 Sunday. */
+const weekdayOf = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay() || 7
+const mondayOf = (day: string) => addDays(day, 1 - weekdayOf(day))
+/** Today in Korea (docs/states.md §6): with no summer time there, always nine hours ahead of UTC. */
+export const koreanToday = (now = new Date()) => new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10)
+/** A text's words, as work is counted (docs/cycles.md §3): what blanks part. */
+const wordsIn = (text: string) => text.split(/\s+/).filter(Boolean).length
+const POLISHED = new Set(["reviewed", "final"])
+
+/** What the Cycle shows on `today`, a day in Korea (docs/cycles.md §3): the plan held against what is done. */
+export function readCycle(db: DatabaseSync, today: string): Cycle {
+  const schedule = readSchedule(db)
+  const off = new Set(schedule.daysOff)
+  /** The workdays from `from` to `to`, both in. */
+  const workdays = (from: string, to: string) => {
+    let n = 0
+    for (let day = from; day <= to; day = addDays(day, 1)) if (schedule.workdays.includes(weekdayOf(day)) && !off.has(day)) n++
+    return n
+  }
+  const week = mondayOf(today)
+  const paragraphs = db.prepare("SELECT s.id, s.chapter_id, s.idx, s.source_text, s.status FROM segment s JOIN chapter c ON c.id = s.chapter_id ORDER BY c.idx, s.idx").all()
+    .map((r) => ({ id: Number(r.id), chapterId: Number(r.chapter_id), idx: Number(r.idx), words: wordsIn(String(r.source_text)), drafted: r.status !== "untranslated", polished: POLISHED.has(String(r.status)) }))
+  const byId = new Map(paragraphs.map((p) => [p.id, p]))
+  type Paragraph = (typeof paragraphs)[number]
+  const isDone = (kind: string, p: Paragraph) => (kind === "draft" ? p.drafted : p.polished)
+  const sum = (ps: Paragraph[]) => ps.reduce((n, p) => n + p.words, 0)
+
+  const taken = { draft: new Set<number>(), polish: new Set<number>() }
+  const items = readWorkItems(db).filter((w) => w.state !== "canceled").map((w): CycleItem => {
+    if (w.kind === "guide") return { ...w, words: 0, doneWords: 0, done: w.state === "done", carried: w.state !== "done" && w.week !== null && w.week < week, next: null }
+    const first = w.covers ? byId.get(w.covers.first)!.idx : 0
+    const last = w.covers ? byId.get(w.covers.last)!.idx : -1
+    const range = paragraphs.filter((p) => p.chapterId === w.chapterId && p.idx >= first && p.idx <= last)
+    for (const p of range) taken[w.kind].add(p.id)
+    const done = range.every((p) => isDone(w.kind, p))
+    return { ...w, words: sum(range), doneWords: sum(range.filter((p) => isDone(w.kind, p))), done, carried: !done && w.week !== null && w.week < week, next: range.find((p) => !isDone(w.kind, p))?.id ?? null }
+  })
+  const left = items.filter((w) => !w.done)
+  const guided = new Set(items.filter((w) => w.kind === "guide").map((w) => w.chapterId))
+
+  // the paragraphs that became drafted or polished, by changes still standing: each once, its words as the change had them
+  const from = addDays(today, -13)
+  const drafted = new Map<number, number>()
+  const polished = new Map<number, number>()
+  const changes = db.prepare("SELECT params, inverse_params FROM ops WHERE name = 'updateSegment' AND undone = 0 AND date(created_at, '+9 hours') BETWEEN ? AND ? ORDER BY id").all(from, today)
+  for (const r of changes) {
+    const now = JSON.parse(String(r.params)) as { id?: unknown; text?: unknown; status?: unknown }
+    const was = (JSON.parse(String(r.inverse_params)) as { status?: unknown }).status
+    if (typeof now.id !== "number" || typeof now.text !== "string" || typeof now.status !== "string" || typeof was !== "string") continue
+    if (was === "untranslated" && now.status !== "untranslated") drafted.set(now.id, wordsIn(now.text))
+    if (!POLISHED.has(was) && POLISHED.has(now.status)) polished.set(now.id, wordsIn(now.text))
+  }
+  const total = (words: Map<number, number>) => [...words.values()].reduce((n, w) => n + w, 0)
+
+  return checked(Cycle, "the cycle", () => ({
+    today, week, deadline: schedule.deadline,
+    workdaysLeft: schedule.deadline === null ? null : workdays(today, schedule.deadline),
+    book: { words: sum(paragraphs), drafted: sum(paragraphs.filter((p) => p.drafted)), polished: sum(paragraphs.filter((p) => p.polished)) },
+    thisWeek: { wordsLeft: items.filter((w) => w.week === week || w.carried).reduce((n, w) => n + w.words - w.doneWords, 0), workdaysLeft: workdays(today, addDays(week, 6)) },
+    plan: {
+      undraftedOutside: sum(paragraphs.filter((p) => !p.drafted && !taken.draft.has(p.id))),
+      unpolishedOutside: sum(paragraphs.filter((p) => !p.polished && !taken.polish.has(p.id))),
+      chaptersWithoutGuide: new Set(paragraphs.map((p) => p.chapterId).filter((id) => !guided.has(id))).size,
+      unscheduled: left.filter((w) => w.week === null).length,
+      afterDeadline: schedule.deadline === null ? null : left.filter((w) => w.week !== null && w.week > mondayOf(schedule.deadline!)).length,
+    },
+    pace: { workdays: workdays(from, today), drafted: total(drafted), polished: total(polished) },
+    items,
+  }))
+}
+
+/** Where something waiting in the wiki's inbox may be taken (docs/wiki-inbox.md §3): the entries it is of — whose
+ *  glossary terms are in the words chosen, that Claude's fact is about, of a source's fact — and their facts, a source's
+ *  own fact first. */
+export function matchInbox(db: DatabaseSync, id: number): { entryIds: number[]; factIds: number[] } {
+  const item = db.prepare("SELECT kind, src_exact, payload FROM wiki_inbox WHERE id = ?").get(id)
+  if (!item) throw new RequestError(404, `${id} is not in the wiki's inbox`)
+  const payload = (item.payload === null ? {} : JSON.parse(String(item.payload))) as { entryIds?: number[]; factId?: number }
+  const isFact = (factId: number | undefined) => factId !== undefined && db.prepare("SELECT 1 FROM wiki_fact WHERE id = ?").get(factId) !== undefined
+  const first = item.kind === "source" && isFact(payload.factId) ? [payload.factId!] : []
+  const entryIds =
+    item.kind === "note" ? db.prepare("SELECT term, entry_id FROM glossary WHERE entry_id IS NOT NULL ORDER BY term").all().filter((r) => termPattern(String(r.term)).test(String(item.src_exact))).map((r) => Number(r.entry_id))
+    : item.kind === "fact" ? (payload.entryIds ?? []).filter((entryId) => db.prepare("SELECT 1 FROM wiki_entry WHERE id = ?").get(entryId))
+    : first.flatMap((factId) => db.prepare("SELECT entry_id FROM wiki_fact_entry WHERE fact_id = ? ORDER BY rowid").all(factId).map((r) => Number(r.entry_id)))
+  const factsOf = db.prepare("SELECT fact_id FROM wiki_fact_entry WHERE entry_id = ? ORDER BY fact_id")
+  const unique = [...new Set(entryIds)]
+  return { entryIds: unique, factIds: [...new Set([...first, ...unique.flatMap((entryId) => factsOf.all(entryId).map((r) => Number(r.fact_id)))])] }
+}
 
 /** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
@@ -182,6 +364,21 @@ export function openBook(path: string) {
         return r ? String(r.value) : null
       },
 
+      /** What the book lets Claude do. */
+      aiRules: (): AiRules => readAiRules(db),
+
+      /** The book's schedule: its deadline, the days of the week worked and the days off. */
+      schedule: (): Schedule => readSchedule(db),
+
+      /** The book's work items, each with what it takes in now. */
+      workItems: (): WorkItem[] => readWorkItems(db),
+
+      /** What the Cycle shows on `today`, a day in Korea. */
+      cycle: (today: string): Cycle => readCycle(db, today),
+
+      /** Where something waiting in the wiki's inbox may be taken. */
+      matchInbox: (id: number) => matchInbox(db, id),
+
       /** Chapters in book order with their counts. */
       listChapters(): Chapter[] {
         return chapterRows.all(bookId).map((r) =>
@@ -218,15 +415,33 @@ export function openBook(path: string) {
         for (const r of db.prepare("SELECT fact_id, entry_id FROM wiki_fact_entry ORDER BY rowid").all()) about.set(Number(r.fact_id), [...(about.get(Number(r.fact_id)) ?? []), Number(r.entry_id)])
         const evidence = new Map<number, Evidence[]>()
         for (const r of db.prepare("SELECT * FROM wiki_evidence ORDER BY fact_id, ord").all()) evidence.set(Number(r.fact_id), [...(evidence.get(Number(r.fact_id)) ?? []), evidenceOf(r)])
+        // the chapter a fact is said in: that of the first paragraph it quotes, in the order of the book — read, never kept
+        const chapters = new Map<number, number>()
+        for (const r of db.prepare("SELECT e.fact_id, s.chapter_id FROM wiki_evidence e JOIN segment s ON s.id = e.segment_id JOIN chapter c ON c.id = s.chapter_id ORDER BY c.idx, s.idx").all())
+          if (!chapters.has(Number(r.fact_id))) chapters.set(Number(r.fact_id), Number(r.chapter_id))
         return {
           entries: db.prepare("SELECT * FROM wiki_entry ORDER BY id").all().map((r) =>
             checked(WikiEntry, `entry ${String(r.id)}`, () => ({ id: r.id, kind: r.kind, name: r.name, names: names.get(Number(r.id)) ?? [], ...(r.summary !== null && { summary: r.summary }) })),
           ),
           facts: db.prepare("SELECT * FROM wiki_fact ORDER BY date IS NULL, replace(date, '~', ''), id").all().map((r) =>
-            checked(WikiFact, `fact ${String(r.id)}`, () => ({ id: r.id, text: r.text, ...(r.date !== null && { date: r.date }), tags: JSON.parse(String(r.tags)), entryIds: about.get(Number(r.id)) ?? [], evidence: evidence.get(Number(r.id)) ?? [] })),
+            checked(WikiFact, `fact ${String(r.id)}`, () => ({
+              id: r.id, text: r.text, ...(r.date !== null && { date: r.date }), tags: JSON.parse(String(r.tags)),
+              ...(chapters.has(Number(r.id)) && { chapter: chapters.get(Number(r.id)) }), entryIds: about.get(Number(r.id)) ?? [], evidence: evidence.get(Number(r.id)) ?? [],
+            })),
           ),
           sources: db.prepare("SELECT * FROM wiki_source ORDER BY id").all().map((r) =>
             checked(WikiSource, `source ${String(r.id)}`, () => ({ id: r.id, tier: r.tier, title: r.title, publisher: r.publisher, url: r.url, citesThisBook: r.cites_this_book === 1 })),
+          ),
+          inbox: db.prepare(
+            `SELECT w.*, coalesce(w.chapter_id, s.chapter_id) AS chapter FROM wiki_inbox w
+             LEFT JOIN segment s ON s.id = w.segment_id JOIN chapter c ON c.id = coalesce(w.chapter_id, s.chapter_id)
+             ORDER BY c.idx, s.idx IS NOT NULL, s.idx, w.src_start, w.id`,
+          ).all().map((r) =>
+            checked(KeptInboxItem, `inbox ${String(r.id)}`, () => {
+              const common = { id: r.id, chapterId: r.chapter, segmentId: r.segment_id, parentId: r.parent_id, state: r.state, resolution: r.resolution, closedAt: r.closed_at, factId: r.fact_id, createdAt: r.created_at }
+              if (r.kind === "note") return { kind: "note", ...common, anchor: { exact: r.src_exact, prefix: r.src_prefix ?? "", suffix: r.src_suffix ?? "", start: r.src_start, end: r.src_end }, version: r.version, body: r.body }
+              return r.kind === "fact" ? { kind: "fact", ...common, fact: JSON.parse(String(r.payload)) } : { kind: "source", ...common, source: JSON.parse(String(r.payload)) }
+            }),
           ),
         }
       },

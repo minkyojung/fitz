@@ -37,13 +37,17 @@ const FactText = z.string().trim().min(1).max(2000)
 const Tags = z.array(z.enum(FACT_TAGS)).max(FACT_TAGS.length)
 const EntryIds = z.array(z.int()).max(50)
 const EvidenceList = z.array(Evidence).min(1).max(20)
-const AddFact = z.strictObject({ id: z.int().optional(), text: FactText, date: FactDate.nullable().default(null), tags: Tags.default([]), entryIds: EntryIds.default([]), evidence: EvidenceList })
+const AddFact = z.strictObject({
+  id: z.int().optional(), text: FactText, date: FactDate.nullable().default(null), tags: Tags.default([]), entryIds: EntryIds.default([]), evidence: EvidenceList,
+  /** Only as logged, bringing back a fact taken out: what was taken into it from the wiki's inbox, tied to it again. */
+  taken: z.array(z.int()).optional(),
+})
 /** `was`: the sentence the writer last saw. Not part of the logged command. */
 const SetFact = z.strictObject({ id: z.int(), text: FactText.optional(), date: FactDate.nullable().optional(), tags: Tags.optional(), entryIds: EntryIds.optional(), evidence: EvidenceList.optional(), was: z.string().optional() })
 const DeleteFact = z.strictObject({ id: z.int(), was: z.string().optional() })
 
 /** A fact as it is written: all of it, the id aside. */
-type Written = { text: string; date: string | null; tags: string[]; entryIds: number[]; evidence: Evidence[] }
+export type Written = { text: string; date: string | null; tags: string[]; entryIds: number[]; evidence: Evidence[] }
 
 /** A number no row of `table` has or had, as far as the log goes: one taken away is brought back under its own. */
 const nextId = (db: DatabaseSync, table: string, commands: string[]) =>
@@ -68,7 +72,7 @@ function nameEntry(db: DatabaseSync, entryId: number, terms: string[]) {
   for (const term of terms) name.run(entryId, term)
 }
 
-const factOf = (db: DatabaseSync, id: number): Written => {
+export const factOf = (db: DatabaseSync, id: number): Written => {
   const row = rowOf(db, "wiki_fact", "fact", id)
   return {
     text: String(row.text),
@@ -176,6 +180,8 @@ export const WIKI: Record<string, Command> = {
     const fact: Written = { text: p.text, date: p.date, tags: p.tags, entryIds: p.entryIds, evidence: p.evidence }
     refuseInvalid(db, id, fact)
     putFact(db, id, fact)
+    const tie = db.prepare("UPDATE wiki_inbox SET fact_id = ? WHERE id = ?")
+    for (const taken of p.taken ?? []) tie.run(id, taken)
     return { result: { id }, forward: { id, ...fact }, inverse: { name: "deleteFact", params: { id } }, segmentIds: paragraphsOf(fact) }
   },
 
@@ -194,7 +200,10 @@ export const WIKI: Record<string, Command> = {
     const p = sent(DeleteFact, "deleteFact", params)
     const was = factOf(db, p.id)
     if (p.was !== undefined && p.was !== was.text) throw factChanged(p.id)
+    // what was taken into it from the wiki's inbox stays taken, no longer tied to it; brought back, it is tied again
+    const taken = db.prepare("SELECT id FROM wiki_inbox WHERE fact_id = ? ORDER BY id").all(p.id).map((r) => Number(r.id))
+    db.prepare("UPDATE wiki_inbox SET fact_id = NULL WHERE fact_id = ?").run(p.id)
     db.prepare("DELETE FROM wiki_fact WHERE id = ?").run(p.id)
-    return { result: null, forward: { id: p.id }, inverse: { name: "addFact", params: { id: p.id, ...was } }, segmentIds: paragraphsOf(was) }
+    return { result: null, forward: { id: p.id }, inverse: { name: "addFact", params: { id: p.id, ...was, ...(taken.length && { taken }) } }, segmentIds: paragraphsOf(was) }
   },
 }

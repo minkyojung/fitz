@@ -9,7 +9,7 @@ import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sd
 
 import { applyMessage, emptyConversation, foldStored, type Conversation } from "../../shared/fold.ts"
 import type { Checks, Failure } from "../../shared/checks.ts"
-import { DECLINED, Effort, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type Choice, type ContextUsage, type ModelChoice, type Place, type PlanUsage } from "../../shared/live-protocol.ts"
+import { DECLINED, Effort, UNANSWERED, WRITE_TOOL_NAMES, type Ask, type Choice, type ContextUsage, type Mode, type ModelChoice, type Place, type PlanUsage, type WritePreview } from "../../shared/live-protocol.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import type { Writer } from "../commands.ts"
 import type { SettingsStore } from "../settings.ts"
@@ -34,6 +34,8 @@ export interface Snapshot {
   asks: Ask[]
   /** The model and effort the conversation's Claude is run at, as chosen for it. */
   choice: Choice
+  /** How the translator has a say in what Claude would write. */
+  mode: Mode
   /** The conversation's name; null until something is said in it. */
   title: string | null
 }
@@ -84,14 +86,22 @@ function verdictOf(turn: Turn, reason: string): Checks | null {
 }
 
 /** What the translator said to a write Claude asked to make — or that the turn stopped before they said anything. */
-export type Decision = "allow" | "always" | "deny" | "cancelled"
+export type Decision = "allow" | "deny" | "cancelled"
 
-/** Claude Code's answer for each decision. "always" is kept by the host, for the conversation: the rule Claude Code
- *  would suggest is written to a settings file and outlives it. */
+/** Claude Code's answer for each decision. */
 export const permission = (decision: Decision, input: Record<string, unknown>): PermissionResult =>
-  decision === "allow" || decision === "always"
-    ? { behavior: "allow", updatedInput: input }
-    : { behavior: "deny", message: decision === "deny" ? DECLINED : UNANSWERED }
+  decision === "allow" ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: decision === "deny" ? DECLINED : UNANSWERED }
+
+/** What a write does to the book, as the book's rules name it (docs/proposals.md §3): not which tool, but what happens —
+ *  a translation written where there was none is a draft, one changed is a phrase. */
+const targetOf = (preview: WritePreview): "draft" | "phrase" | "note" | "glossary" =>
+  preview.kind === "translation" ? (preview.before.trim() ? "phrase" : "draft") : preview.kind === "note" ? "note" : "glossary"
+/** What Claude is told of what the book's rules, or the conversation's mode, do not let it do: nobody was asked, and it
+ *  is not to be tried another way. */
+const OFF = { web: "use the web", draft: "write a translation where a paragraph has none", phrase: "change a translation", note: "write notes", glossary: "change the glossary" }
+const ruledOut = (target: keyof typeof OFF) =>
+  `The book's rules do not let Claude ${OFF[target]}: the translator turned it off. Do not try it another way; say what you would have done, or carry on without it.`
+export const READ_ONLY = "This conversation is read-only: Claude reads and answers, and writes nothing to the book. Do not try it another way; say what you would write, or carry on without it."
 
 export type AgentHost = ReturnType<typeof createAgentHost>
 
@@ -146,8 +156,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
     session: Session | null
     /** The writes waiting for the translator, by tool call; `settle` gives Claude Code its answer. */
     asks: Map<string, { ask: Ask; settle: (decision: Decision) => void }>
-    /** The tools the translator allowed for the rest of this conversation, as this run of the server knows it. */
-    always: Set<string>
+    /** How the translator has a say in what Claude would write: this run of the server's, `ask` until it is set. */
+    mode: Mode
     /** The turn under way, or the one to come. */
     turn: Turn
     /** What was said before this run of the server has been read back (or there was nothing to read). */
@@ -172,7 +182,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
   /** The model and effort chosen for a conversation, from what is kept: an effort the prototype kept that is no level
    *  now is the default. */
   const choiceOf = (kept: { model: string; effort: string }): Choice => ({ model: kept.model, effort: Effort.catch(DEFAULTS.effort).parse(kept.effort) })
-  const hold = (state: Conversation, read: boolean, choice: Choice, title: string | null): Held => ({ state, session: null, asks: new Map(), always: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [], choice, title })
+  const hold = (state: Conversation, read: boolean, choice: Choice, title: string | null): Held => ({ state, session: null, asks: new Map(), mode: "ask", turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [], choice, title })
   const restless = (held: Held) => {
     if (held.idle) clearTimeout(held.idle)
     held.idle = null
@@ -216,17 +226,21 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
       }
     }
   }
-  const snapshot = (convId: string, held: Held): Snapshot => ({ convId, state: held.state, working: held.state.status === "running", asks: [...held.asks.values()].map((a) => a.ask), choice: held.choice, title: held.title })
+  const snapshot = (convId: string, held: Held): Snapshot => ({ convId, state: held.state, working: held.state.status === "running", asks: [...held.asks.values()].map((a) => a.ask), choice: held.choice, mode: held.mode, title: held.title })
   /** Nobody is left to answer: the turn stopped, or its Claude Code has gone. */
   const withdrawAsks = (held: Held) => {
     for (const { settle } of [...held.asks.values()]) settle("cancelled")
   }
 
-  /** A use of a tool that is not a read, put to the translator: Claude Code waits for what this resolves to. What the
-   *  write would do is worked out first — one that cannot be made is refused here, with the reason, and nobody is asked.
-   *  A search or a page of the web is not put to anyone: it goes once it is recorded, unless it is refused (web.ts). */
+  /** A use of a tool that is not a read: the one place it is decided (docs/proposals.md §3). Claude Code waits for what
+   *  this resolves to. What the write would do is worked out first — one that cannot be made is refused here, with the
+   *  reason, and nobody is asked. Then what the book's rules do not let Claude do, and any write in a read-only
+   *  conversation, are refused unasked; a glossary term the rules let in unasked goes in; anything else is put to the
+   *  translator. A search or a page of the web is not put to anyone: it goes once it is recorded, unless it is refused
+   *  (web.ts). The rules are read at each use: one changed mid-conversation holds from its next. */
   const asking = (convId: string, held: Held): CanUseTool => async (toolName, input, { signal, toolUseID }) => {
     if (WEB_TOOLS.includes(toolName)) {
+      if (book.aiRules().web === "off") return { behavior: "deny", message: ruledOut("web") }
       const refused = webRefusal(toolName, input)
       if (refused) return { behavior: "deny", message: refused }
       try {
@@ -253,9 +267,13 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
     const baseVersion = segmentId === null ? null : (book.segmentVersions([segmentId])[segmentId] ?? null)
     const decided = (decision: Decision, asked: boolean) =>
       record(convId, "The answer to a write Claude asked to make", () => records.addDecision({ toolUseId: toolUseID, conversationId: convId, model: held.choice.model, tool, decision, asked, input, preview, segmentId, baseVersion }))
-    if (held.always.has(tool)) {
-      decided("always", false)
-      return permission("always", input)
+    const rules = book.aiRules()
+    const target = targetOf(preview)
+    if (rules[target] === "off") return { behavior: "deny", message: ruledOut(target) }
+    if (held.mode === "read") return { behavior: "deny", message: READ_ONLY }
+    if (target === "glossary" && rules.glossary === "auto") {
+      decided("allow", false)
+      return permission("allow", input)
     }
     // what the checks would find in it, from the paragraph as the turn found it: said on the card (docs/assistant.md §7).
     // Checks that break do not keep the write from the translator: the turn's end says they could not be made.
@@ -270,7 +288,6 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
       const settle = (decision: Decision) => {
         if (!held.asks.delete(toolUseID)) return
         decided(decision, true)
-        if (decision === "always") held.always.add(tool)
         say({ type: "asked", convId, toolUseId: toolUseID, decision })
         resolve(permission(decision, input))
       }
@@ -572,11 +589,19 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
     },
     /** The translator's answer to a write Claude asked to make. False when no such write is waiting (answered
      *  already, or withdrawn). */
-    answer(convId: string, toolUseId: string, decision: "allow" | "always" | "deny"): boolean {
+    answer(convId: string, toolUseId: string, decision: "allow" | "deny"): boolean {
       const waiting = conversations.get(convId)?.asks.get(toolUseId)
       if (!waiting) return false
       waiting.settle(decision)
       return true
+    },
+    /** Set the conversation's mode (docs/proposals.md §3), from its next write on: one waiting already is still the
+     *  translator's to answer. Every page is told. */
+    mode(convId: string, mode: Mode): void {
+      const conversation = find(convId)
+      if (!conversation) throw new Error(`no conversation ${convId}`)
+      conversation.mode = mode
+      say({ type: "snapshot", ...snapshot(convId, conversation) })
     },
     /** Stop the turn under way. The conversation stays; a write still waiting to be allowed is withdrawn. */
     async stop(convId: string): Promise<void> {

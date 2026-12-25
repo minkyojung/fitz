@@ -7,7 +7,7 @@ import { What } from "@/components/turn-verdict"
 import { Button } from "@/components/ui/button"
 import { Item, ItemActions, ItemContent, ItemFooter } from "@/components/ui/item"
 
-export type Decision = "allow" | "always" | "deny"
+export type Decision = "allow" | "deny"
 
 /** A write Claude asks to make, in the conversation where its tool call is: what it would do, what the checks would
  *  find in it, and the translator's answer. A question, not something done, so it is an item and not a line of the trace
@@ -29,7 +29,6 @@ export function WriteApproval({ ask, onAnswer }: { ask: Ask; onAnswer: (decision
       <ItemFooter className="justify-end">
         <ItemActions>
           <Button size="sm" variant="ghost" onClick={() => onAnswer("deny")}>Deny</Button>
-          <Button size="sm" variant="outline" onClick={() => onAnswer("always")}>Always allow</Button>
           <Button size="sm" onClick={() => onAnswer("allow")}>Allow</Button>
         </ItemActions>
       </ItemFooter>

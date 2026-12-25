@@ -7,7 +7,7 @@ import type { ClaudeAccount } from "./agent/auth.ts"
 import { TRANSLATOR_PRINCIPLES } from "./agent/session.ts"
 import type { AboutDesk } from "./about.ts"
 import type { Appearance } from "./appearance.ts"
-import { RequestError, type BookReader } from "./book.ts"
+import { RequestError, koreanToday, type BookReader } from "./book.ts"
 import type { Writer } from "./commands.ts"
 import type { SettingsStore } from "./settings.ts"
 
@@ -123,6 +123,28 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
     case "setPrinciples":
       writer.setPrinciples(sent(name).text)
       return { text: book.principles(), standard: TRANSLATOR_PRINCIPLES }
+    case "getAiRules":
+      return book.aiRules()
+    case "setAiRules":
+      return writer.execute("setAiRules", sent(name))
+    case "getSchedule":
+      return book.schedule()
+    case "setSchedule":
+      return writer.execute("setSchedule", sent(name))
+    case "getCycle":
+      return book.cycle(koreanToday())
+    case "listWorkItems":
+      return book.workItems()
+    case "addWorkItem":
+      return writer.execute("addWorkItem", sent(name))
+    case "setWorkItem":
+      return writer.execute("setWorkItem", sent(name))
+    case "dropWorkItem":
+      return writer.execute("dropWorkItem", sent(name))
+    case "finishWorkItem":
+      return writer.execute("finishWorkItem", sent(name))
+    case "reopenWorkItem":
+      return writer.execute("reopenWorkItem", sent(name))
     case "about":
       return about.get()
     case "reveal":
@@ -145,6 +167,16 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return writer.undo()
     case "redo":
       return writer.redo()
+    case "addInboxNote":
+      return writer.execute("addInboxNote", sent(name))
+    case "dropInbox":
+      return writer.execute("dropInbox", sent(name))
+    case "reopenInbox":
+      return writer.execute("reopenInbox", sent(name))
+    case "matchInbox":
+      return book.matchInbox(sent(name).id)
+    case "takeInbox":
+      return writer.execute("takeInbox", sent(name))
     case "getWiki":
       return book.getWiki()
     case "segmentVersions":

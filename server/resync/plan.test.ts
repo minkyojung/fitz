@@ -20,7 +20,12 @@ const D = "He wrote the figure in his ledger twice, once in ink and once in penc
 const E = "That evening the rain began, and it did not stop until the river had taken the lower road and the bridge."
 
 type Paragraph = string | { text: string; target?: string; kind?: string }
-interface Extra { notes?: { segment: number; kind?: string; quote: string; body: string; bodyTarget?: string; tgt?: string }[]; fill?: (db: DatabaseSync) => void }
+interface Extra {
+  notes?: { segment: number; kind?: string; quote: string; body: string; bodyTarget?: string; tgt?: string }[]
+  fill?: (db: DatabaseSync) => void
+  /** Run once the book is at this app's version: for what only a later version has a table for. */
+  after?: (db: DatabaseSync) => void
+}
 
 describe("planning a move to another edition", () => {
   let dir: string
@@ -49,6 +54,11 @@ describe("planning a move to another edition", () => {
           .run(note.segment, note.kind ?? "author", note.quote, note.body, note.bodyTarget ?? null, note.tgt ?? null)
       extra.fill?.(db)
     })
+    if (extra.after) {
+      const db = new DatabaseSync(path)
+      extra.after(db)
+      db.close()
+    }
     const db = new DatabaseSync(path, { readOnly: true })
     opened.push(db)
     return db
@@ -155,7 +165,7 @@ describe("planning a move to another edition", () => {
     await assert.rejects(async () => planResync(await titled(["Prologue", "1: Selma"], [[A], [B]]), await titled(["1: Selma", "Prologue"], [[B], [A]])), /not among/)
   })
 
-  test("words quoted from the source — a comment's, a quiz card's, a relation's — are looked for in the text that replaces it", async () => {
+  test("words quoted from the source — a comment's, a quiz card's, a relation's, those chosen for the wiki's inbox — are looked for in the text that replaces it", async () => {
     const old = await book([[A, B, C]], {
       fill(db) {
         db.prepare("INSERT INTO comment(id, segment_id, side, src_exact, body) VALUES (1, 1, 'source', 'first boat', 'which?')").run()
@@ -166,12 +176,14 @@ describe("planning a move to another edition", () => {
         db.prepare("INSERT INTO glossary(book_id, term, translation) VALUES (1, 'dock', ''), (1, 'owner', '')").run()
         db.prepare("INSERT INTO relation(id, book_id, from_term, to_term, label, segment_id, quote) VALUES (1, 1, 'dock', 'owner', 'belongs to', 2, 'for the owner')").run()
       },
+      after: (db) => db.prepare("INSERT INTO wiki_inbox(id, kind, segment_id, src_exact, src_start, src_end) VALUES (1, 'note', 1, 'first boat', 0, 10)").run(),
     })
     const plan = planResync(old, await book([[A.replace("first boat", "first-boat"), B.replace("the foreman", "the mate"), C]]))
     assert.deepEqual(plan.quotes, [
       { table: "comment", id: 1, segmentId: 1, found: "marks" },
       { table: "comment", id: 2, segmentId: 2, found: "no" },
       { table: "relation", id: 1, segmentId: 2, found: "yes" },
+      { table: "wiki_inbox", id: 1, segmentId: 1, found: "marks" },
     ])
   })
 

@@ -64,6 +64,13 @@ export const WRITE_TOOLS: string[] = WRITE_TOOL_NAMES.map((name) => `mcp__fitz__
 export const DECLINED = "The translator declined this. Do not try it another way; ask, or carry on without it."
 export const UNANSWERED = "The turn was stopped before the translator answered."
 
+/** How the translator has a say in what Claude would write to the book, in a conversation (docs/proposals.md §3), as
+ *  Claude Code's permission modes: `read`, Claude reads and answers and writes nothing; `ask`, each write is put to the
+ *  translator then and there. The conversation's, not the book's — what the book lets Claude do at all is its rules
+ *  (protocol.ts AiRules) — and a conversation starts at `ask`. Another, `queue`, comes with proposals (WIL-366). */
+export const Mode = z.enum(["read", "ask"])
+export type Mode = z.infer<typeof Mode>
+
 /** A glossary term's forms: the agreed one, the others accepted (separated by commas), and what it names. */
 const TermForms = z.strictObject({ translation: z.string(), aliases: z.string(), kind: z.string() })
 
@@ -174,9 +181,10 @@ export const ClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("choose"), convId: ConvId, choice: Choice }),
   /** Ask how much the conversation's context and the plan's limits are used: answered with `usage`. */
   z.strictObject({ type: z.literal("usage"), convId: ConvId }),
-  /** The translator's answer to a write Claude asked to make. "always": this one, and every later one by the same
-   *  tool in this conversation, unasked. */
-  z.strictObject({ type: z.literal("answer"), convId: ConvId, toolUseId: z.string().min(1).max(200), decision: z.enum(["allow", "always", "deny"]) }),
+  /** The translator's answer to a write Claude asked to make. */
+  z.strictObject({ type: z.literal("answer"), convId: ConvId, toolUseId: z.string().min(1).max(200), decision: z.enum(["allow", "deny"]) }),
+  /** Set the conversation's mode, from its next write on: answered with its snapshot, to every page. */
+  z.strictObject({ type: z.literal("mode"), convId: ConvId, mode: Mode }),
 ])
 export type ClientMessage = z.infer<typeof ClientMessage>
 
@@ -187,7 +195,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("hello"), protocol: z.int(), bootId: z.string().min(1) }),
   z.strictObject({ type: z.literal("changed"), change: BookChange }),
   /** A conversation as it stands. What the page held of it is replaced; messages for it before this one are in it. */
-  z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean(), asks: z.array(Ask), choice: Choice, title: z.string().nullable() }),
+  z.strictObject({ type: z.literal("snapshot"), convId: ConvId, state: ConversationState, working: z.boolean(), asks: z.array(Ask), choice: Choice, mode: Mode, title: z.string().nullable() }),
   /** A conversation's name, given as something is first said in it: only that — what it is doing is the snapshot's and
    *  the messages' to say. */
   z.strictObject({ type: z.literal("titled"), convId: ConvId, title: z.string() }),
@@ -203,7 +211,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
   /** How much is used: the context while the conversation's Claude Code runs (null when it does not), and the plan's
    *  limits as last said (null when they never were, or cannot be read). */
   z.strictObject({ type: z.literal("usage"), convId: ConvId, context: ContextUsage.nullable(), plan: PlanUsage.nullable() }),
-  z.strictObject({ type: z.literal("asked"), convId: ConvId, toolUseId: z.string(), decision: z.enum(["allow", "always", "deny", "cancelled"]) }),
+  z.strictObject({ type: z.literal("asked"), convId: ConvId, toolUseId: z.string(), decision: z.enum(["allow", "deny", "cancelled"]) }),
   /** What the page sent could not be taken, or a conversation's Claude Code failed. */
   z.strictObject({ type: z.literal("error"), convId: ConvId.optional(), message: z.string() }),
   /** The window's theme changed, in the menu or as a page asked. */
