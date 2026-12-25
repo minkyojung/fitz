@@ -109,7 +109,7 @@ WebSocket 하나. 다른 요청과 같이 토큰(쿠키)·Host·Origin을 검사
 | 화면 → 서버 | `start {convId}`, `open {convId}`, `send {convId, text, place?}`, `stop {convId}` (`place`: 번역가가 있는 곳, §13) | 3 |
 | 서버 → 화면 | `snapshot {convId, state, …}`, `message {convId, message}`, `error {convId?, message}` | 3 |
 | 서버 → 화면 | `ask {convId, ask: {toolUseId, tool, preview}}`, `asked {convId, toolUseId, decision}` (`cancelled`: 턴이 멈춰 물음이 거둬짐) | 4 |
-| 화면 → 서버 | `answer {convId, toolUseId, decision: allow / always / deny}` | 4 |
+| 화면 → 서버 | `answer {convId, toolUseId, decision: allow / deny}` (12-26까지는 `always`도), `mode {convId, mode: read / ask}` (`docs/proposals.md` §3) | 4 |
 | 양쪽 | 대화 목록 | 5 |
 
 - 화면은 끊기면 다시 붙고(0.5 → 1 → 2 → 5초), 다시 붙으면 스냅샷부터 받는다. `bootId`가 바뀌었으면 서버가 다시 뜬 것이므로 가진 것을 버린다.

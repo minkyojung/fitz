@@ -106,7 +106,7 @@
 - ✅ 책은 1권이다. `book.source_pdf`는 절대 경로(`/Users/williamjung/Developer/fitz/…pdf`)이고 그 파일이 있다.
 - ✅ `page.image_path` 294행은 모두 `out/pages/page-NNN.png`이다. 프로토타입 서버는 이 경로에서 **파일 이름만**(`basename`) 쓰고, 폴더는 서버 옵션 `--pages`로 정한다. 개발 사본은 riga와 같은 배치(`dev-data/out/pages/`)다.
 - ✅ 퀴즈 기록(`drill_*`)은 `ops`에 넣지 않는다(⌘Z에 섞이지 않게). 근거: `schema.sql` 주석.
-- `agent_decision`(책 버전 7): Claude가 청한 쓰기마다 번역자의 답(allow, always, deny, cancelled)과 제안된 글을 남긴다. `ops`에 넣지 않고 지우지 않는다. `segment_id` 열이 있지만 외래 키가 아니라 그때의 번호이고, 합치기·나누기·판본 옮기기가 건드리지 않는다(`docs/records.md` §3.2).
+- `agent_decision`(책 버전 7): Claude가 청한 쓰기마다 번역자의 답(allow, deny, cancelled. 12-26 전의 행에는 always도)과 제안된 글을 남긴다. `ops`에 넣지 않고 지우지 않는다. `segment_id` 열이 있지만 외래 키가 아니라 그때의 번호이고, 합치기·나누기·판본 옮기기가 건드리지 않는다(`docs/records.md` §3.2).
 
 ## 7. Claude 대화 파일
 - ✅ Claude의 작업 폴더는 `~/.fitz/agent`다(`server/agent/session.mjs` `AGENT_CWD`). Claude Code는 대화 파일을 `<설정 폴더>/projects/<작업 폴더 경로에서 영숫자가 아닌 글자를 모두 '-'로 바꾼 이름>/<session_id>.jsonl`에 쓴다. 이 맥에서는 `CLAUDE_CONFIG_DIR`이 없어서 `~/.claude/projects/-Users-williamjung--fitz-agent/`다. **`~/.fitz/agent` 경로가 바뀌면 이 폴더 이름이 바뀌어 옛 대화를 찾지 못한다.**

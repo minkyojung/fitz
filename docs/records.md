@@ -54,8 +54,8 @@ Claude가 쓰기를 청할 때마다 한 행이다. 허락한 것도, 거절한 
 | `tool_use_id` | 그 도구 호출. 하나뿐이다(UNIQUE). 허락된 쓰기는 `ops.tool_use_id`와 같은 값이라 둘이 이어진다 |
 | `conversation_id`, `model` | 3.1과 같다 |
 | `tool` | `set_translation`, `edit_translation`, `set_glossary_term`, `add_translator_note`, `set_note` |
-| `decision` | `allow`(허락), `always`(이 대화에서 이 도구는 늘 허락), `deny`(거절), `cancelled`(답하기 전에 턴이 멈춤) |
-| `asked` | 1이면 번역가가 카드를 보고 답했다. 0이면 앞서 `always`로 답한 도구라 카드 없이 갔다. 그래서 "보고 허락한 글"과 "보지 않고 지나간 글"이 갈린다 |
+| `decision` | `allow`(허락), `deny`(거절), `cancelled`(답하기 전에 턴이 멈춤). 12-26 전의 행에는 `always`(이 대화에서 이 도구는 늘 허락)도 있다 |
+| `asked` | 1이면 번역가가 카드를 보고 답했다. 0이면 카드 없이 갔다: 책의 규칙이 용어집을 `auto`로 둔 쓰기(12-26부터), 또는 앞서 `always`로 답한 도구(그 전). 그래서 "보고 허락한 글"과 "보지 않고 지나간 글"이 갈린다 |
 | `input` | Claude가 보낸 도구 인자 그대로(JSON) |
 | `preview` | 카드가 보여 준 것 그대로(JSON, `shared/live-protocol.ts`의 `WritePreview`): 전과 후의 글 |
 | `segment_id` | 그 문단. 용어집 쓰기는 NULL. 외래 키를 걸지 않는다: 지난 일의 기록이라 문단이 합쳐져 없어져도 그대로 둔다(`ops.segment_ids`와 같다) |
@@ -63,7 +63,7 @@ Claude가 쓰기를 청할 때마다 한 행이다. 허락한 것도, 거절한 
 | `decided_at` | 판정한 때(UTC) |
 
 - **변경 기록이 아니다.** `ops`에 넣지 않고 ⌘Z에 섞이지 않는다. `agent_turn`처럼 `server/agent/records.ts`가 쓴다.
-- **적는 때**: 답이 정해지는 순간(`asking`의 `settle`)과, `always`라서 카드 없이 지나가는 순간.
+- **적는 때**: 답이 정해지는 순간(`asking`의 `settle`)과, 용어집 `auto`라서 카드 없이 지나가는 순간. 규칙이나 `read` 모드로 거절한 쓰기는 적지 않는다(묻지 않았다, `docs/proposals.md` §3).
 - **적지 않는 것**: 미리 보기에서 서버가 거절한 쓰기(없는 문단, 그사이 바뀐 버전). 번역가에게 묻지 않았고 Claude가 바로 고쳐 다시 청한다. 웹 검색과 읽기 도구도 적지 않는다(쓰기가 아니다).
 - **한 번만 적는다**: 같은 도구 호출의 답은 처음 것이 남는다.
 - **적지 못하면**: 턴의 끝을 적지 못할 때와 같게 한다. 화면에 오류로 알리고 대화는 이어 간다(`host.ts`의 `record`). 기록 실패가 번역가의 일을 막지 않는다.
@@ -156,7 +156,7 @@ SQLite는 열의 NOT NULL을 뗄 수 없어 표를 새로 만들어 행을 옮�
 | 옮기기 | `server/migrate.test.ts` | 버전 6의 책이 7이 되고, 모든 표의 행 수가 그대로이며, `segment_version`의 행이 번호와 글까지 같다. 실제 책의 테스트 사본으로도 한 번 |
 | 모델과 대화 | `server/commands.test.ts` | Claude의 쓰기 행에 셋이 남는다. 셋 중 하나가 빠진 Claude의 쓰기는 거절된다. 번역가의 행은 NULL이다. undo와 redo 뒤에도 그대로다 |
 | | `server/agent/host.test.ts` | 대화 중에 모델을 바꾼 뒤의 쓰기는 새 모델로 남고, 앞의 쓰기는 앞의 모델 그대로다 |
-| 판정 | `server/agent/host.test.ts` | allow, always, deny, cancelled 각각 한 행. **거절한 쓰기의 제안된 글이 책 DB에 있다.** 미리 보기에서 거절된 쓰기는 행이 없다. 허락된 쓰기는 `tool_use_id`로 `ops` 행과 이어진다 |
+| 판정 | `server/agent/host.test.ts` | allow, deny, cancelled 각각 한 행, 용어집 `auto`는 allow에 `asked` 0. **거절한 쓰기의 제안된 글이 책 DB에 있다.** 미리 보기에서 거절된 쓰기는 행이 없다. 허락된 쓰기는 `tool_use_id`로 `ops` 행과 이어진다 |
 | | `server/agent/records.test.ts` | 같은 `tool_use_id`를 두 번 적지 않는다. 적지 못하면 오류로 알리고 대화가 이어진다 |
 | 메모의 버전 | `server/memos.test.ts` | 쓸 때의 버전이 남는다. 글이나 Done을 바꾸면 그때의 버전이 되고, 종류만 바꾸면 그대로다. undo, redo, 지웠다 되살리기 뒤에 맞는 값이다 |
 | 그때의 번역문 | `server/commands.test.ts` | 3.4의 예 그대로: 미번역, 첫 번역, 고침, 상태만 바꿈, ⌘Z를 차례로 한 뒤 각 버전의 번역문을 규칙으로 찾으면 그때의 글이 나온다 |

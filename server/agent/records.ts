@@ -25,8 +25,9 @@ export interface DecisionRecord {
   /** The model the conversation ran at then. */
   model: string
   tool: WriteToolName
-  decision: "allow" | "always" | "deny" | "cancelled"
-  /** They were shown it. False for a write of a tool they had allowed for the conversation (`always`), made unasked. */
+  decision: "allow" | "deny" | "cancelled"
+  /** They were shown it. False for a write the book's rules let be made unasked (the glossary's `auto`). Rows from
+   *  before 2026-12-26 may say `always`: a tool allowed for the rest of a conversation, its later writes made unasked. */
   asked: boolean
   /** The tool call's arguments, as Claude sent them. */
   input: unknown

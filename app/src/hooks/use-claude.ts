@@ -164,7 +164,7 @@ export function useClaude(convId: string, { create = true }: { create?: boolean 
       live().send({ type: "choose", convId, choice: next })
     },
     /** Answer a write Claude asked to make. The question goes when the server says it is answered. */
-    answer(toolUseId: string, decision: "allow" | "always" | "deny") {
+    answer(toolUseId: string, decision: "allow" | "deny") {
       live().send({ type: "answer", convId, toolUseId, decision })
     },
   }

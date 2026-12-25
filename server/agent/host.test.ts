@@ -906,26 +906,77 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
-  test("allowing one tool for the conversation allows no other", async () => {
-    const { host, sessions, heard, asks } = await make("write")
+  test("what the book's rules turn off is refused unasked, with why — a draft told from a change — from the next write after the rule changes", async () => {
+    const { host, writer, sessions, asks, decisions, target } = await make("write")
     await host.start("c")
     await host.send("c", "¶3을 옮겨서 넣어 줘.")
     await settle()
-    host.answer("c", asks()[0]!.toolUseId, "always")
+    host.answer("c", asks()[0]!.toolUseId, "allow")
     await settle()
-    const ask = sessions.opened[0]!.config.ask!
     const signal = new AbortController().signal
-    // set_translation is made unasked now; edit_translation is still asked about
-    assert.equal((await ask("mcp__fitz__set_translation", { id: 4, text: "번역", expectVersion: 4 }, { signal, toolUseID: "toolu_s", requestId: "r1" }))?.behavior, "allow")
-    const waiting = ask("mcp__fitz__edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: 2 }, { signal, toolUseID: "toolu_e", requestId: "r2" })
+    const use = (tool: string, input: Record<string, unknown>, id: string) => sessions.opened[0]!.config.ask!(tool, input, { signal, toolUseID: id, requestId: id })
+    const refused = async (tool: string, input: Record<string, unknown>, id: string, why: RegExp) => {
+      const answer = await use(tool, input, id)
+      assert.ok(answer?.behavior === "deny" && why.test(answer.message), `${tool} refused: ${JSON.stringify(answer)}`)
+    }
+    // drafts off: a translation where a paragraph has none is refused unasked; a change to one there is, still asked
+    writer.execute("setAiRules", { draft: "off" })
+    await refused("mcp__fitz__set_translation", { id: 4, text: "번역", expectVersion: 4 }, "toolu_draft", /not let Claude write a translation where a paragraph has none/)
+    const changing = use("mcp__fitz__edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: 2 }, "toolu_phrase")
     await settle()
-    assert.deepEqual(asks().map((a) => a.tool), ["set_translation", "edit_translation"])
-    assert.ok(heard.some((e) => e.type === "ask" && e.ask.toolUseId === "toolu_e"))
-    host.answer("c", "toolu_e", "deny")
-    assert.equal((await waiting)?.behavior, "deny")
-    // and a tool that is neither read nor one of these is refused unasked
-    assert.equal((await ask("Bash", { command: "ls" }, { signal, toolUseID: "toolu_b", requestId: "r3" }))?.behavior, "deny")
-    assert.equal(asks().length, 2)
+    assert.equal(asks().at(-1)!.toolUseId, "toolu_phrase")
+    host.answer("c", "toolu_phrase", "deny")
+    await changing
+    // a change, notes, the glossary and the web off: each refused unasked
+    writer.execute("setAiRules", { phrase: "off", note: "off", glossary: "off", web: "off" })
+    await refused("mcp__fitz__edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: 2 }, "toolu_p", /change a translation/)
+    await refused("mcp__fitz__add_translator_note", { id: 2, quote: "등불", body: "가스등이었다.", expectVersion: 2 }, "toolu_n", /write notes/)
+    await refused("mcp__fitz__set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }, "toolu_g", /change the glossary/)
+    await refused("WebSearch", { query: "harbor gas lamps 1912" }, "toolu_w", /use the web/)
+    // nobody was asked: nothing of them is kept as an answer
+    assert.deepEqual(asks().length, 2)
+    assert.deepEqual(decisions().map((d) => d.decision), ["allow", "deny"])
+    assert.equal(target(4), null)
+    await host.close()
+  })
+
+  test("a glossary term the rules let in unasked is set as Claude's, kept as allowed and not asked", async () => {
+    const { host, writer, ops, asks, decisions, glossary } = await make("term")
+    writer.execute("setAiRules", { glossary: "auto" })
+    await host.start("t")
+    await host.send("t", "용어집에서 inspector의 확정 표기를 '감독관'으로 바꿔 줘.")
+    await settle()
+    assert.deepEqual(asks(), [])
+    assert.equal(glossary("inspector").translation, "감독관")
+    assert.deepEqual(ops().at(-1), { actor: "agent", tool_use_id: decisions()[0]!.tool_use_id, segment_ids: "[]" })
+    assert.deepEqual(decisions().map((d) => [d.tool, d.decision, d.asked]), [["set_glossary_term", "allow", 0]])
+    await host.close()
+  })
+
+  test("a read-only conversation writes nothing — the glossary's unasked term neither — and asks nobody; the mode is the conversation's, told to every page", async () => {
+    const { host, writer, heard, asks, target, sessions } = await make("write")
+    writer.execute("setAiRules", { glossary: "auto" })
+    await host.start("c")
+    await host.start("d")
+    host.mode("c", "read")
+    const told = heard.filter((e) => e.type === "snapshot" && e.convId === "c").at(-1)
+    assert.ok(told?.type === "snapshot" && told.mode === "read", "every page is told")
+    assert.equal((await host.open("d"))!.mode, "ask")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    assert.deepEqual(asks(), [])
+    assert.equal(target(3), null)
+    const signal = new AbortController().signal
+    const ask = sessions.opened[0]!.config.ask!
+    const term = await ask("mcp__fitz__set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }, { signal, toolUseID: "toolu_g", requestId: "r" })
+    assert.ok(term?.behavior === "deny" && /read-only/.test(term.message))
+    // back at ask, the next write is asked about
+    host.mode("c", "ask")
+    const waiting = ask("mcp__fitz__set_translation", { id: 4, text: "번역", expectVersion: 4 }, { signal, toolUseID: "toolu_s", requestId: "r2" })
+    await settle()
+    assert.deepEqual(asks().map((a) => a.toolUseId), ["toolu_s"])
+    host.answer("c", "toolu_s", "deny")
+    await waiting
     await host.close()
   })
 
@@ -1051,19 +1102,6 @@ describe("the writes Claude asks to make", () => {
     await term.host.close()
   })
 
-  test("allowed for the conversation: the answer is kept as shown, and each later write as made unasked", async () => {
-    const { host, ops, asks, decisions } = await make("write")
-    await host.start("c")
-    await host.send("c", "¶3을 옮겨서 넣어 줘.")
-    await settle()
-    host.answer("c", asks()[0]!.toolUseId, "always")
-    await settle()
-    await host.send("c", "¶4도.")
-    await settle()
-    assert.deepEqual(decisions().map((d) => [d.tool_use_id, d.decision, d.asked, d.segment_id]), [[ops()[0]!.tool_use_id, "always", 1, 3], [ops()[1]!.tool_use_id, "always", 0, 4]])
-    await host.close()
-  })
-
   test("a question withdrawn is kept as cancelled; a write refused before anyone was asked is not kept", async () => {
     const { host, sessions, asks, decisions } = await make("write")
     await host.start("c")
@@ -1090,21 +1128,6 @@ describe("the writes Claude asks to make", () => {
     assert.ok(String(target(3)).length > 10, "the translator's answer stands")
     assert.deepEqual(heard.flatMap((e) => (e.type === "error" ? [e.message] : [])), ["The answer to a write Claude asked to make could not be kept: the disk is full"])
     assert.deepEqual(decisions(), [])
-    await host.close()
-  })
-
-  test("allowed for the conversation, later writes by the tool are made unasked — in that conversation only", async () => {
-    const { host, target, ops, asks } = await make("write")
-    await host.start("c")
-    await host.send("c", "¶3을 옮겨서 넣어 줘.")
-    await settle()
-    host.answer("c", asks()[0]!.toolUseId, "always")
-    await settle()
-    await host.send("c", "¶4도.")
-    await settle()
-    assert.equal(asks().length, 1, "the second write was not asked about")
-    assert.ok(String(target(4)).length > 10)
-    assert.equal(ops().length, 2)
     await host.close()
   })
 
@@ -1185,7 +1208,7 @@ describe("the checks of a turn, and its verdict", () => {
     return { path, book, writer, records, kept, at }
   }
   /** A host on a recording; what Claude asks to write is answered by `answers`, then allowed. */
-  const make = async (name: string, { answers = [], with: more = {} }: { answers?: ("allow" | "always" | "deny")[]; with?: Partial<BookReader> } = {}) => {
+  const make = async (name: string, { answers = [], with: more = {} }: { answers?: ("allow" | "deny")[]; with?: Partial<BookReader> } = {}) => {
     const lib = await library()
     const sessions = stubSessions(name)
     const store = stubStore(name)
