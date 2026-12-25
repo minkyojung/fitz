@@ -123,6 +123,10 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
     case "setPrinciples":
       writer.setPrinciples(sent(name).text)
       return { text: book.principles(), standard: TRANSLATOR_PRINCIPLES }
+    case "getAiRules":
+      return book.aiRules()
+    case "setAiRules":
+      return writer.execute("setAiRules", sent(name))
     case "getSchedule":
       return book.schedule()
     case "setSchedule":

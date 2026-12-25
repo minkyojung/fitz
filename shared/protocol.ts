@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 43
+export const PROTOCOL_VERSION = 44
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -204,6 +204,24 @@ export const Schedule = z.strictObject({ deadline: Day.nullable(), workdays: z.a
 export type Schedule = z.infer<typeof Schedule>
 /** A week, named by its Monday (docs/states.md §6). */
 export const Week = Day.refine((day) => new Date(`${day}T00:00:00Z`).getUTCDay() === 1, "a week is named by its Monday")
+
+/** What the book lets Claude do at all (docs/proposals.md §3), by what it touches: look on the web; write a translation
+ *  where a paragraph has none (draft); change the words of one there is (phrase); a note; the wiki's inbox; the glossary.
+ *  How the translator has a say in what is let — asked then and there, or later from a list — is the conversation's
+ *  mode, not the book's. What readers will read is never written unasked: only the glossary may be `auto`, written in
+ *  any mode but read-only without asking, and recorded. */
+export const AiRules = z.strictObject({
+  web: z.enum(["on", "off"]),
+  draft: z.enum(["on", "off"]),
+  phrase: z.enum(["on", "off"]),
+  note: z.enum(["on", "off"]),
+  wiki: z.enum(["on", "off"]),
+  glossary: z.enum(["on", "off", "auto"]),
+})
+export type AiRules = z.infer<typeof AiRules>
+/** The rules of a book that sets none: all on, where fitz has been. Never changed under a book: the record of what was
+ *  let when (docs/proposals.md §6) is read from the rules' changes, and a book that set none is at these. */
+export const NO_RULES: AiRules = { web: "on", draft: "on", phrase: "on", note: "on", wiki: "on", glossary: "on" }
 
 /** What a work item is for (docs/cycles.md §2): a first translation, a polish of it, or the chapter's guide for readers. */
 export const WORK_KINDS = ["draft", "polish", "guide"] as const
@@ -421,6 +439,11 @@ export const REQUESTS = {
   /** Keep the translator's principles in the book; null: none kept, the app's own stand again. Not a change of the
    *  book's text: ⌘Z does not take it back. */
   setPrinciples: { params: z.strictObject({ text: z.string().max(PRINCIPLES_MAX).nullable() }), result: Principles },
+  /** What the book lets Claude do (docs/proposals.md §3). A rule the book holds that is not as it may be is read as set to none. */
+  getAiRules: { params: none, result: AiRules },
+  /** Set some of the book's rules; what is not given stays. A change of the book: logged, and ⌘Z takes it back. The rules
+   *  as they now are. */
+  setAiRules: { params: AiRules.partial(), result: AiRules },
   /** The book's schedule. A value the book holds that is not as it may be is read as not set. */
   getSchedule: { params: none, result: Schedule },
   /** Change the book's schedule: what is not given stays; a deadline of null takes it away. A change of the book: ⌘Z

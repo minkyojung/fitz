@@ -21,6 +21,7 @@ import { NOTES } from "./notes.ts"
 import { STRUCTURE } from "./structure.ts"
 import { WIKI } from "./wiki.ts"
 import { WIKI_INBOX } from "./wiki-inbox.ts"
+import { POLICY } from "./policy.ts"
 
 /** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
 export interface By {
@@ -104,6 +105,7 @@ const COMMANDS: Record<string, Command> = {
   ...WIKI,
   ...CYCLES,
   ...WIKI_INBOX,
+  ...POLICY,
 }
 
 /** A field of a logged change's command. */
@@ -161,6 +163,9 @@ function touches(row: Row): string[] {
     case "setSchedule":
       // the schedule is one thing: a later change to any of it stands in the way
       return ["schedule"]
+    case "setAiRules":
+      // and so are the AI rules
+      return ["ai_rules"]
     case "addWorkItem":
     case "unaddWorkItem":
     case "setWorkItem":

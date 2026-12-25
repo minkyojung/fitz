@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
-import { Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, Page, Schedule, Segment, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { AiRules, Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { KeptInboxItem, WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -120,6 +120,24 @@ export function readSchedule(db: DatabaseSync): Schedule {
     workdays: kept(SCHEDULE_KEYS.workdays, Schedule.shape.workdays, true) ?? NO_SCHEDULE.workdays,
     daysOff: kept(SCHEDULE_KEYS.daysOff, Schedule.shape.daysOff, true) ?? NO_SCHEDULE.daysOff,
   })
+}
+
+/** What the book lets Claude do (docs/proposals.md §3), from `meta.ai_rules`, which holds the rules set to other than
+ *  where they are while none is set. Each as the book sets it, or — set to none, or to what it may not be (a book changed
+ *  by hand) — as none is set: one read so does not take the others with it. */
+export function readAiRules(db: DatabaseSync): AiRules {
+  let kept: Record<string, unknown> = {}
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'ai_rules'").get()
+  try {
+    const value: unknown = row ? JSON.parse(String(row.value)) : {}
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) kept = value as Record<string, unknown>
+  } catch {
+    // not JSON: as if none were set
+  }
+  return AiRules.parse(Object.fromEntries((Object.keys(NO_RULES) as (keyof AiRules)[]).map((rule) => {
+    const value = AiRules.shape[rule].safeParse(kept[rule])
+    return [rule, value.success ? value.data : NO_RULES[rule]]
+  })))
 }
 
 /** The book's work items (docs/cycles.md §2), by week — the weeks in order, then those in none — and each week by its
@@ -345,6 +363,9 @@ export function openBook(path: string) {
         const r = principlesRow.get()
         return r ? String(r.value) : null
       },
+
+      /** What the book lets Claude do. */
+      aiRules: (): AiRules => readAiRules(db),
 
       /** The book's schedule: its deadline, the days of the week worked and the days off. */
       schedule: (): Schedule => readSchedule(db),

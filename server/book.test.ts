@@ -170,6 +170,10 @@ describe("the development copy of the book", () => {
     refused("updateSegment", { id: 1, patch: { status: "draft" } }, 400)
     refused("updateSegment", { id: 1, patch: { nonsense: 1 }, expectVersion: 0 }, 400)
     refused("undo", { extra: 1 }, 400)
+    // the AI rules are read; a change of them goes to their command; what readers will read is never let unasked
+    assert.deepEqual(answer(library, "getAiRules", {}), book.aiRules())
+    refused("setAiRules", { draft: "auto" }, 400)
+    refused("setAiRules", {}, 400)
     // the schedule is read; a change of it goes to its command, which refuses one that sets nothing
     assert.deepEqual(answer(library, "getSchedule", {}), book.schedule())
     refused("setSchedule", { deadline: "soon" }, 400)
