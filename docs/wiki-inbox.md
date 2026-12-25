@@ -4,6 +4,8 @@
 
 이름: **위키** = 책에 대한 지식 전부(번역가만 보는 말투 메모, 추측, 3차 자료까지). **보조자료** = 위키에서 걸러 독자에게 내보내는 것. **바구니** = 위키에 들어가기 전의 낱장들. `shared/wiki.ts`의 `inbox`가 이것이고, 지금은 저장되지 않는다(`server/wiki.ts`가 `inbox: []`를 돌려준다).
 
+상태, 상태가 바뀌는 길, 지우지 않음, 문단에 딸린 행은 새 표들의 공통 규칙(`docs/states.md`)을 따른다.
+
 ## 1. 흐름
 
 ```
@@ -23,28 +25,42 @@ Linear의 Triage와 같은 모양이다: 들어온 것이 쌓이고, 보고 받�
 |---|---|
 | `id` | 번호 |
 | `kind` | `note`: 번역가의 낱장(고른 말과 한 줄). `fact`: Claude가 찾은 사실(위키 사실의 모양). `source`: 이미 있는 사실에 Claude가 찾은 출처 |
-| `segment_id` | 고른 말이 있는 문단. 문단에 딸린 표(`BELONGING`)에 넣어 합치기, 나누기, 판본 옮기기와 함께 옮긴다. Claude가 장 전체를 보고 찾은 것은 NULL일 수 있다 |
+| `segment_id` | 고른 말이 있는 문단. 문단에 딸린 행이라 세 곳에 이름을 올린다(`docs/states.md` §5). 고른 말이 있으니 판본 옮기기의 인용 확인에도 든다. Claude가 장 전체를 보고 찾은 것은 NULL일 수 있다 |
 | `chapter_id` | 어느 장의 것. 다듬을 때 장별로 여는 데 쓴다. 문단이 있으면 그 문단의 장 |
 | `src_exact`, `src_prefix`, `src_suffix`, `src_start`, `src_end` | 고른 말의 자리. 메모와 같은 앵커(`shared/anchor.ts`, W3C Web Annotation 방식). 늘 원문 쪽이다: 위키는 책 속의 대상에 대한 것이다 |
 | `version` | 고를 때의 문단 버전 (0단계의 규칙, `docs/records.md`) |
 | `body` | 번역가의 한 줄("1914년 미군 점령 설명"). 비어도 된다 |
 | `payload` | `fact`, `source`: Claude가 낸 것 그대로(JSON, `shared/wiki.ts`의 `WikiFact`, 출처와 인용과 읽은 것) |
 | `parent_id` | Claude의 조사가 어느 낱장에서 시작했나. 없으면 NULL |
-| `state` | `open`, `taken`(받음), `dropped`(버림) |
-| `taken_into` | 받아서 생긴 위키의 사실(`wiki_fact.id`). 낱장을 받으면 번역가가 쓴 사실, 또는 그 낱장에서 나온 Claude의 사실 |
-| `created_at`, `closed_at` | 때(UTC) |
+| `finding_key` | `fact`, `source`: 같은 것을 두 번 넣지 않게 하는 열쇠. 사실이면 정규화한 문장과 근거, 출처면 사실 번호와 주소와 인용으로 만든 해시. 같은 열쇠가 이미 있으면 `addInboxFinding`은 새 행을 만들지 않고 있는 행을 돌려준다(`UNIQUE`). `note`는 NULL(번역가는 같은 말을 여러 장에서 붙일 수 있다) |
+| `state`, `resolution`, `closed_at` | 공통 규칙(`docs/states.md` §1). `done`이면 `taken`(새 사실로) 또는 `merged`(있는 것에 합침), `canceled`면 `dropped`(버림) 또는 `duplicate`(이미 있는 것과 같음) |
+| `fact_id` | 받아서 이어진 위키의 사실(`wiki_fact.id`): 새로 생긴 것이든 합친 곳이든 |
+| `entry_id` | 이어진 위키의 항목(`wiki_entry.id`): 이 낱장이 누구·무엇에 대한 것인지. 받을 때 정해진다 |
+| `created_at` | 때(UTC) |
 
 - **쓴 이는 따로 열을 두지 않는다.** 쓰기는 모두 명령이라 `ops`에 쓴 이, 모델, 대화가 남는다(0단계).
 - **지우지 않는다.** 버린 것도 남는다(`dropped`). 학습 데이터의 규칙과 같다(`docs/training-data.md`): 무엇을 버렸는지도 판단이다.
-- **명령**: `addInboxNote`(번역가의 낱장), `addInboxFinding`(Claude의 사실·출처, Claude의 도구가 부름), `takeInbox`(받기: 사실을 만들거나 고르고 이어 줌), `dropInbox`(버리기), `reopenInbox`. 모두 ⌘Z가 된다.
+- **명령**: `addInboxNote`(번역가의 낱장), `addInboxFinding`(Claude의 사실·출처, Claude의 도구가 부름, 열쇠로 중복을 막음), `takeInbox`(받기, 아래 §3의 세 갈래), `dropInbox`(버리기, 또는 이미 있는 것과 같다고 하기), `reopenInbox`. 모두 ⌘Z가 된다.
 
 ## 3. 받으면
 
-| 낱장 | `1` 받기 |
+같은 대상이 여러 장에서 들어온다: 3장과 5장에서 Veracruz를 따로 붙인다. 그래서 받기는 **"이미 있는 것에 합치기"가 먼저**다. Linear의 Triage가 들어온 이슈를 "중복"으로 이미 있는 이슈에 합치는 것과 같다.
+
+`1`을 누르면 fitz가 고른 말과 이름(용어집과 위키 항목의 이름, `wiki_entry`·`glossary.entry_id`)으로 이어질 곳을 찾아 먼저 보인다.
+
+| 갈래 | 언제 | 결과 |
+|---|---|---|
+| 있는 사실에 합치기 | 같은 내용의 사실이 이미 있다 | 그 사실에 이 문단의 근거(`book`, 고른 말이 인용)가 더해진다. `done`/`merged` |
+| 있는 항목에 새 사실로 | 대상은 있지만 이 내용은 없다 | 번역가가 쓴 한 문장, 또는 이 낱장에서 나온 Claude의 사실이 그 항목의 사실이 된다. `done`/`taken` |
+| 새 항목과 새 사실로 | 대상이 처음이다 | 항목을 만들고(이름은 용어집에서) 사실을 더한다. `done`/`taken` |
+
+| 낱장의 종류 | 받으면 |
 |---|---|
-| `fact` (Claude) | 위키의 사실이 된다. 근거는 `payload`의 근거 그대로(책의 문단, 바깥 자료). 항목이 없으면 이름으로 고르거나 새로 만든다 |
-| `source` (Claude) | 그 사실에 근거 하나가 더해진다 |
-| `note` (번역가) | 번역가가 사실 한 문장을 쓰거나, 그 낱장에서 나온 Claude의 사실 중 하나를 받는다. 근거로 그 문단(`book` 근거, 고른 말이 인용)이 저절로 붙는다 |
+| `fact` (Claude) | 위의 갈래 중 하나로. 근거는 `payload`의 근거 그대로(책의 문단, 바깥 자료) |
+| `source` (Claude) | 그 사실에 근거 하나가 더해진다. `done`/`merged` |
+| `note` (번역가) | 위의 갈래 중 하나로. 근거로 그 문단이 저절로 붙는다 |
+
+이미 받은 것과 같은 내용이면 `2`로 버리며 "중복"을 고른다(`canceled`/`duplicate`).
 
 받은 사실에는 "어느 장에서 나오는지"(`chapter`)가 근거의 문단에서 정해진다. 보조자료의 스포일러 경계가 이것을 쓴다(§5).
 
@@ -76,7 +92,8 @@ Linear의 Triage와 같은 모양이다: 들어온 것이 쌓이고, 보고 받�
 | 무엇 | 어디 | 확인하는 것 |
 |---|---|---|
 | 옮기기 | `server/migrate.test.ts` | 바로 앞 버전의 책이 이 버전이 되고 다른 표가 그대로다 |
-| 바구니 | `server/wiki.test.ts` | 낱장 넣기, 받기(사실이 생기고 근거가 붙음), 버리기, ⌘Z, 다시 열기. 버린 것도 남는다 |
-| 앵커 | `server/wiki.test.ts` | 문단이 바뀌어도 고른 말의 자리를 찾는다. 합치기와 나누기에서 문단을 따라간다 |
+| 바구니 | `server/wiki.test.ts` | 낱장 넣기, 받기의 세 갈래(합치기, 있는 항목에 새 사실, 새 항목), 버리기와 중복, ⌘Z, 다시 열기. 버린 것도 남는다. 상태의 길(`docs/states.md` §2) |
+| 중복 | `server/wiki.test.ts` | Claude가 같은 사실을 두 번 내면 행이 하나다. 번역가의 낱장은 같은 말이어도 장마다 따로 남는다 |
+| 앵커 | `server/wiki.test.ts`, `server/resync/plan.test.ts` | 문단이 바뀌어도 고른 말의 자리를 찾는다. 합치기와 나누기, 판본 옮기기에서 문단을 따라간다 |
 | 위키 읽기 | `server/wiki.test.ts` | `inbox`가 저장된 것을 돌려준다(지금의 `[]` 대신) |
 | 화면 | `e2e/wiki-inbox.spec.ts` (하나) | 장에서 낱말을 골라 넣고, 위키의 바구니에서 키로 받는다 |

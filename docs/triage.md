@@ -2,6 +2,8 @@
 
 fitz를 "번역계의 Linear"로 만드는 일의 한 부분이다. 0단계(`docs/records.md`)가 기록을 남겼고, 이 문서는 들어온 일을 한 목록에서 처리하는 화면과 그 바탕을 정한다. 2026-12-22에 쓴 "이슈 목록" 설계를 2026-12-24의 다시 세우기(사용자와의 인터뷰)에 맞춰 고쳐 쓴 것이다. 만들 때 이 문서를 같은 커밋에서 고친다.
 
+상태, 상태가 바뀌는 길, 지우지 않음, 문단에 딸린 행은 새 표들의 공통 규칙(`docs/states.md`)을 따른다.
+
 화면의 모양은 갤러리에서 사용자와 함께 골랐다: `app/issues-gallery.html` (`pnpm --dir app dev` 뒤 `/issues-gallery.html`). 지어낸 문장만 쓰고 서버와 이어져 있지 않다.
 
 ## 1. 무엇이 Triage에 오나
@@ -14,7 +16,8 @@ Linear의 Triage는 **팀 밖에서 들어온 이슈**가 쌓이는 곳이고, �
 | 자리 없는 저자 주 | 주 37번이 어느 문단의 것인지 모른다 | PDF 가져오기 | `note`의 `kind = 'author'`, `anchored = 0` | 2 |
 | 검사 결과 | ¶88에 용어 inspector의 정한 표기가 없다 | 규칙 검사 | `agent_turn.checks`의 마지막 판정 중, 그 문단이 아직 검사 때의 버전인 것 | 턴 2개 |
 | (뒤) Claude의 제안 | ¶88의 "감독관"을 "감찰관"으로 | Claude | 제안 표 (`docs/proposals.md`) | — |
-| (뒤) 편집자의 제안과 댓글 | 돌아온 docx의 변경 추적, Word 댓글 | 편집자 | 제안 표 (`docs/proposals.md`) | — |
+| (뒤) 편집자의 제안 | 돌아온 docx의 변경 추적 | 편집자 | 제안 표 (`docs/proposals.md`) | — |
+| (뒤) 편집자의 댓글 | 돌아온 docx의 Word 댓글 | 편집자 | 메모 표(`comment`)의 `author = editor`, 안 끝난 것. External 메모에 단 답글이면 그 메모의 답글로 (`docs/proposals.md` §4) | — |
 
 오지 않는 것과 그 자리:
 
@@ -47,13 +50,13 @@ Linear의 Triage는 **팀 밖에서 들어온 이슈**가 쌓이는 곳이고, �
 |---|---|
 | `id` | 번호 |
 | `kind` | `note`(자리 없는 저자 주) 또는 `check`(검사 결과) |
-| `segment_id` | 그 문단. `server/structure.ts`의 `BELONGING`에 넣어 합치기, 나누기, 판본 옮기기와 함께 옮긴다 |
+| `segment_id` | 그 문단. 문단에 딸린 행이라 세 곳에 이름을 올린다(`docs/states.md` §5) |
 | `ref` | 그 종류 안에서 무엇인지: 주의 번호(`note:37`), 검사의 규칙과 대상(`term:inspector`) |
 | `version` | 검사 결과: 그대로 두기로 한 때의 문단 버전. 저자 주는 NULL |
-| `closed` | `kept`(그대로 둠) 또는 NULL(다시 엶) |
-| `closed_at`, `created_at` | 때(UTC) |
+| `state`, `resolution`, `closed_at` | 공통 규칙(`docs/states.md` §1): 그대로 두면 `canceled`/`kept`, 다시 열면 `open` |
+| `created_at` | 때(UTC) |
 
-- **다시 열리는 규칙**: 검사 결과는 `version`이 지금 문단 버전과 같을 때만 닫힌 것으로 본다. 문단이 바뀌어 같은 문제가 다시 생기면 다시 열린다. 저자 주는 버전과 상관없이 닫힌 채로 있다.
+- **다시 열리는 규칙**: 검사 결과는 `version`이 지금 문단 버전과 같을 때만 닫힌 것으로 본다(읽을 때 정한다. 행의 상태를 바꾸지 않는다). 문단이 바뀌어 같은 문제가 다시 생기면 다시 열린다. 저자 주는 버전과 상관없이 닫힌 채로 있다.
 - **쓰기는 명령이다.** `keepIssue`(그대로 둠)와 `reopenIssue`(다시 엶). `ops`에 남고 ⌘Z가 된다.
 
 `docs/understanding.md` §3이 계획한 `question` 표는 만들지 않는다.
@@ -71,7 +74,7 @@ Linear의 Triage는 **팀 밖에서 들어온 이슈**가 쌓이는 곳이고, �
 | `segmentId`, `chapterId` | 어디 |
 | `title` | 한 줄. 바뀐 원문은 **무엇이 바뀌었는지**(`who first → who had first`), 주는 첫 줄, 검사는 용어와 정한 표기 |
 | `words` | 이 일이 가리키는 원문의 말(검사의 용어). 없으면 없음. 아래 "그 말이 나오는 곳"이 쓴다 |
-| `state`, `closed` | `open` / `closed`, 닫혔으면 왜: `seen`, `kept` |
+| `state`, `resolution` | 공통 규칙의 말로: `open`, 본 원문은 `done`/`seen`, 그대로 둔 것은 `canceled`/`kept` |
 | `at` | 들어온 때 |
 
 ### 오른쪽 칸이 쓰는 읽기
@@ -139,6 +142,7 @@ Linear의 Triage는 **팀 밖에서 들어온 이슈**가 쌓이는 곳이고, �
 | 목록에서 새 일 만들기 | 번역가 자신의 일은 구절에 다는 메모다 |
 | 메모 | 들어온 일이 아니다 (§1) |
 | 담당 | 혼자 쓰는 도구다. Claude와 편집자는 "쓴 이"로 제안에 남는다 |
+| 다른 표와 하나로 합치기 | 모양이 다르다. 상태의 말과 규칙만 함께한다(`docs/states.md`) |
 | 우선순위, 예상 크기, 하위 이슈, 관계, 라벨 | 정리하는 일만 늘린다 |
 | 여러 곳 한꺼번에 고치기 | 결정이 바뀌었을 때 고칠 곳 찾기의 일 |
 
