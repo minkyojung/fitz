@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 39
+export const PROTOCOL_VERSION = 40
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -229,6 +229,43 @@ export const WorkItem = z.strictObject({
 })
 export type WorkItem = z.infer<typeof WorkItem>
 
+/** A work item not dropped, as the Cycle shows it (docs/cycles.md §3): how much of it there is, in words of the source. */
+export const CycleItem = WorkItem.extend({
+  /** In the paragraphs it takes in; a guide's are none. */
+  words: z.int(),
+  /** Of those, in paragraphs done: drafted (not untranslated) for a draft, reviewed or final for a polish. */
+  doneWords: z.int(),
+  /** A draft or a polish when all its paragraphs are done; a guide when it is finished. */
+  done: z.boolean(),
+  /** Not done, and in a week before this one: shown as carried over, its week left as it is. */
+  carried: z.boolean(),
+  /** The first of its paragraphs not done yet: where to go on. */
+  next: z.int().nullable(),
+})
+export type CycleItem = z.infer<typeof CycleItem>
+/** What the Cycle shows (docs/cycles.md §3): the plan held against what is done. Nothing in it is a forecast. Counts of
+ *  work are in words of the source; days are workdays, the days off left out. */
+export const Cycle = z.strictObject({
+  /** Today in Korea, and its week. */
+  today: Day,
+  week: Week,
+  deadline: Day.nullable(),
+  /** From today to the deadline, both in; null: no deadline. */
+  workdaysLeft: z.int().nullable(),
+  /** The whole book: its words, and those in paragraphs drafted and polished. */
+  book: z.strictObject({ words: z.int(), drafted: z.int(), polished: z.int() }),
+  /** This week's items and those carried over: their words not done yet, and the workdays left this week, today in. */
+  thisWeek: z.strictObject({ wordsLeft: z.int(), workdaysLeft: z.int() }),
+  /** Whether the plan holds all that is left: all naught when it does. Words not done that no draft or polish item takes
+   *  in; chapters with no guide; items not done in no week; and in a week after the deadline's (null: no deadline). */
+  plan: z.strictObject({ undraftedOutside: z.int(), unpolishedOutside: z.int(), chaptersWithoutGuide: z.int(), unscheduled: z.int(), afterDeadline: z.int().nullable() }),
+  /** For reference, never to judge by: the words drafted and polished in the last 14 days, today in, and the workdays in them. */
+  pace: z.strictObject({ workdays: z.int(), drafted: z.int(), polished: z.int() }),
+  /** The items not dropped, as listWorkItems orders them. */
+  items: z.array(CycleItem),
+})
+export type Cycle = z.infer<typeof Cycle>
+
 /** What the shell can show in Finder, by name: the page names one, and never says a path (docs/settings.md §1). */
 export const REVEALABLE = ["book", "backups", "logs"] as const
 export const Revealable = z.enum(REVEALABLE)
@@ -389,6 +426,8 @@ export const REQUESTS = {
   /** Change the book's schedule: what is not given stays; a deadline of null takes it away. A change of the book: ⌘Z
    *  takes it back. The schedule as it now is. */
   setSchedule: { params: Schedule.partial(), result: Schedule },
+  /** What the Cycle shows: the plan held against what is done, today in Korea. */
+  getCycle: { params: none, result: Cycle },
   /** The book's work items: by week, the weeks in order and then those in none, each week by its order. */
   listWorkItems: { params: none, result: z.array(WorkItem) },
   /** A work item for a chapter, from a paragraph on (null: from its beginning), in a week or in none; last in it unless

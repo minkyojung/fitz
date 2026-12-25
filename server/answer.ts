@@ -7,7 +7,7 @@ import type { ClaudeAccount } from "./agent/auth.ts"
 import { TRANSLATOR_PRINCIPLES } from "./agent/session.ts"
 import type { AboutDesk } from "./about.ts"
 import type { Appearance } from "./appearance.ts"
-import { RequestError, type BookReader } from "./book.ts"
+import { RequestError, koreanToday, type BookReader } from "./book.ts"
 import type { Writer } from "./commands.ts"
 import type { SettingsStore } from "./settings.ts"
 
@@ -127,6 +127,8 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return book.schedule()
     case "setSchedule":
       return writer.execute("setSchedule", sent(name))
+    case "getCycle":
+      return book.cycle(koreanToday())
     case "listWorkItems":
       return book.workItems()
     case "addWorkItem":

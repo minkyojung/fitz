@@ -177,4 +177,57 @@ describe("the plan to the deadline", () => {
     const back = run("setWorkItem", { id: b.id, startId: null })
     assert.deepEqual([back.chapterId, back.startId, back.covers], [2, null, { first: 6, last: 7 }])
   })
+
+  test("the cycle holds the plan against what is done: the book's and each item's words, what is carried over, this week's share, what the plan leaves out", async () => {
+    const { writer, book, sql, run } = await fixture()
+    const TODAY = "2026-12-30" // a Wednesday
+    const none = book.cycle(TODAY)
+    assert.deepEqual([none.deadline, none.workdaysLeft, none.plan.afterDeadline], [null, null, null])
+
+    writer.execute("setSchedule", { deadline: "2027-01-08", daysOff: ["2027-01-01"] })
+    const translate = (id: number, status?: string) => writer.execute("updateSegment", { id, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "번역" }] }] }, ...(status ? { status } : {}) })
+    translate(1, "reviewed")
+    translate(2)
+    translate(3)
+    writer.undo()
+    // the changes' times, in UTC: ¶1's at midnight in Korea thirteen days before, ¶2's a second before it, ¶3's (taken back) in the days counted
+    const at = sql.prepare("UPDATE ops SET created_at = ? WHERE name = 'updateSegment' AND json_extract(params, '$.id') = ?")
+    at.run("2026-12-16 15:00:00", 1)
+    at.run("2026-12-16 14:59:59", 2)
+    at.run("2026-12-29 03:00:00", 3)
+    const a = run("addWorkItem", { kind: "draft", chapterId: 1, startId: null, week: "2026-12-28" })
+    const b = run("addWorkItem", { kind: "draft", chapterId: 2, startId: 7, week: "2026-12-21" })
+    const p = run("addWorkItem", { kind: "polish", chapterId: 1, startId: null, week: "2027-01-11" })
+    const g = run("addWorkItem", { kind: "guide", chapterId: 1, startId: null, week: null })
+
+    const { items, ...cycle } = book.cycle(TODAY)
+    assert.deepEqual(cycle, {
+      today: TODAY,
+      week: "2026-12-28",
+      deadline: "2027-01-08",
+      // Wednesday and Thursday; the Friday off; the next week's five
+      workdaysLeft: 7,
+      book: { words: 14, drafted: 4, polished: 2 },
+      // ¶3–¶5 of this week's draft, and ¶7 of last week's; Wednesday and Thursday
+      thisWeek: { wordsLeft: 8, workdaysLeft: 2 },
+      // ¶6 in no draft; chapter 2 in no polish, and with no guide; the guide in no week; the polish after the deadline's week
+      plan: { undraftedOutside: 2, unpolishedOutside: 4, chaptersWithoutGuide: 1, unscheduled: 1, afterDeadline: 1 },
+      // ¶1 only: drafted and polished at once
+      pace: { workdays: 10, drafted: 2, polished: 2 },
+    })
+    // by week: last week's, this week's, the polish's, then the guide in none
+    assert.deepEqual(items.map((w) => [w.id, w.words, w.doneWords, w.done, w.carried, w.next]), [
+      [b.id, 2, 0, false, true, 7],
+      [a.id, 10, 4, false, false, 3],
+      [p.id, 10, 2, false, false, 2],
+      [g.id, 0, 0, false, false, null],
+    ])
+
+    // a draft is done when its paragraphs are, a guide when it is finished
+    translate(7)
+    run("finishWorkItem", { id: g.id })
+    const after = book.cycle(TODAY)
+    assert.deepEqual(after.items.filter((w) => w.id === b.id || w.id === g.id).map((w) => [w.done, w.carried, w.next]), [[true, false, null], [true, false, null]])
+    assert.deepEqual([after.thisWeek.wordsLeft, after.plan.unscheduled], [6, 0])
+  })
 })

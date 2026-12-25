@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { termPattern } from "../shared/glossary-rule.ts"
-import { Book, Chapter, Doc, GlossaryTerm, Memo, Note, Page, Schedule, Segment, WorkItem, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, Page, Schedule, Segment, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -161,6 +161,80 @@ export function readWorkItems(db: DatabaseSync): WorkItem[] {
   )
 }
 
+const DAY_MS = 86_400_000
+/** The day `days` after `day` (before, when negative). */
+const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10)
+/** As ISO 8601 numbers it: 1 Monday … 7 Sunday. */
+const weekdayOf = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay() || 7
+const mondayOf = (day: string) => addDays(day, 1 - weekdayOf(day))
+/** Today in Korea (docs/states.md §6): with no summer time there, always nine hours ahead of UTC. */
+export const koreanToday = (now = new Date()) => new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10)
+/** A text's words, as work is counted (docs/cycles.md §3): what blanks part. */
+const wordsIn = (text: string) => text.split(/\s+/).filter(Boolean).length
+const POLISHED = new Set(["reviewed", "final"])
+
+/** What the Cycle shows on `today`, a day in Korea (docs/cycles.md §3): the plan held against what is done. */
+export function readCycle(db: DatabaseSync, today: string): Cycle {
+  const schedule = readSchedule(db)
+  const off = new Set(schedule.daysOff)
+  /** The workdays from `from` to `to`, both in. */
+  const workdays = (from: string, to: string) => {
+    let n = 0
+    for (let day = from; day <= to; day = addDays(day, 1)) if (schedule.workdays.includes(weekdayOf(day)) && !off.has(day)) n++
+    return n
+  }
+  const week = mondayOf(today)
+  const paragraphs = db.prepare("SELECT s.id, s.chapter_id, s.idx, s.source_text, s.status FROM segment s JOIN chapter c ON c.id = s.chapter_id ORDER BY c.idx, s.idx").all()
+    .map((r) => ({ id: Number(r.id), chapterId: Number(r.chapter_id), idx: Number(r.idx), words: wordsIn(String(r.source_text)), drafted: r.status !== "untranslated", polished: POLISHED.has(String(r.status)) }))
+  const byId = new Map(paragraphs.map((p) => [p.id, p]))
+  type Paragraph = (typeof paragraphs)[number]
+  const isDone = (kind: string, p: Paragraph) => (kind === "draft" ? p.drafted : p.polished)
+  const sum = (ps: Paragraph[]) => ps.reduce((n, p) => n + p.words, 0)
+
+  const taken = { draft: new Set<number>(), polish: new Set<number>() }
+  const items = readWorkItems(db).filter((w) => w.state !== "canceled").map((w): CycleItem => {
+    if (w.kind === "guide") return { ...w, words: 0, doneWords: 0, done: w.state === "done", carried: w.state !== "done" && w.week !== null && w.week < week, next: null }
+    const first = w.covers ? byId.get(w.covers.first)!.idx : 0
+    const last = w.covers ? byId.get(w.covers.last)!.idx : -1
+    const range = paragraphs.filter((p) => p.chapterId === w.chapterId && p.idx >= first && p.idx <= last)
+    for (const p of range) taken[w.kind].add(p.id)
+    const done = range.every((p) => isDone(w.kind, p))
+    return { ...w, words: sum(range), doneWords: sum(range.filter((p) => isDone(w.kind, p))), done, carried: !done && w.week !== null && w.week < week, next: range.find((p) => !isDone(w.kind, p))?.id ?? null }
+  })
+  const left = items.filter((w) => !w.done)
+  const guided = new Set(items.filter((w) => w.kind === "guide").map((w) => w.chapterId))
+
+  // the paragraphs that became drafted or polished, by changes still standing: each once, its words as the change had them
+  const from = addDays(today, -13)
+  const drafted = new Map<number, number>()
+  const polished = new Map<number, number>()
+  const changes = db.prepare("SELECT params, inverse_params FROM ops WHERE name = 'updateSegment' AND undone = 0 AND date(created_at, '+9 hours') BETWEEN ? AND ? ORDER BY id").all(from, today)
+  for (const r of changes) {
+    const now = JSON.parse(String(r.params)) as { id?: unknown; text?: unknown; status?: unknown }
+    const was = (JSON.parse(String(r.inverse_params)) as { status?: unknown }).status
+    if (typeof now.id !== "number" || typeof now.text !== "string" || typeof now.status !== "string" || typeof was !== "string") continue
+    if (was === "untranslated" && now.status !== "untranslated") drafted.set(now.id, wordsIn(now.text))
+    if (!POLISHED.has(was) && POLISHED.has(now.status)) polished.set(now.id, wordsIn(now.text))
+  }
+  const total = (words: Map<number, number>) => [...words.values()].reduce((n, w) => n + w, 0)
+
+  return checked(Cycle, "the cycle", () => ({
+    today, week, deadline: schedule.deadline,
+    workdaysLeft: schedule.deadline === null ? null : workdays(today, schedule.deadline),
+    book: { words: sum(paragraphs), drafted: sum(paragraphs.filter((p) => p.drafted)), polished: sum(paragraphs.filter((p) => p.polished)) },
+    thisWeek: { wordsLeft: items.filter((w) => w.week === week || w.carried).reduce((n, w) => n + w.words - w.doneWords, 0), workdaysLeft: workdays(today, addDays(week, 6)) },
+    plan: {
+      undraftedOutside: sum(paragraphs.filter((p) => !p.drafted && !taken.draft.has(p.id))),
+      unpolishedOutside: sum(paragraphs.filter((p) => !p.polished && !taken.polish.has(p.id))),
+      chaptersWithoutGuide: new Set(paragraphs.map((p) => p.chapterId).filter((id) => !guided.has(id))).size,
+      unscheduled: left.filter((w) => w.week === null).length,
+      afterDeadline: schedule.deadline === null ? null : left.filter((w) => w.week !== null && w.week > mondayOf(schedule.deadline!)).length,
+    },
+    pace: { workdays: workdays(from, today), drafted: total(drafted), polished: total(polished) },
+    items,
+  }))
+}
+
 /** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
 export type PlacedNote = z.infer<typeof PlacedNote>
@@ -259,6 +333,9 @@ export function openBook(path: string) {
 
       /** The book's work items, each with what it takes in now. */
       workItems: (): WorkItem[] => readWorkItems(db),
+
+      /** What the Cycle shows on `today`, a day in Korea. */
+      cycle: (today: string): Cycle => readCycle(db, today),
 
       /** Chapters in book order with their counts. */
       listChapters(): Chapter[] {

@@ -9,7 +9,7 @@ import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import type { Doc } from "../shared/protocol.ts"
+import type { Cycle, Doc } from "../shared/protocol.ts"
 import { termPattern } from "../shared/glossary-rule.ts"
 import { answer } from "./answer.ts"
 import { RequestError, openBook, openReadOnly } from "./book.ts"
@@ -176,6 +176,8 @@ describe("the development copy of the book", () => {
     refused("setSchedule", {}, 400)
     // the work items are read; one is added only as the page may say it, and only the way back takes one away
     assert.deepEqual(answer(library, "listWorkItems", {}), book.workItems())
+    const cycle = answer(library, "getCycle", {}) as Cycle
+    assert.deepEqual(cycle, book.cycle(cycle.today))
     refused("addWorkItem", { kind: "draft", chapterId: first.id, startId: null, week: "2026-12-29" }, 400)
     refused("addWorkItem", { id: 1, kind: "draft", chapterId: first.id, startId: null, week: null }, 400)
     refused("unaddWorkItem", { id: 1 }, 404)
