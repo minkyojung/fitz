@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 
 import type { Anchor } from "../shared/anchor.ts"
-import { FoundFact, FoundSource, TakeInto, type Evidence } from "../shared/wiki.ts"
+import { FoundFact, FoundSource, TakeInto, type Evidence, type FoundEvidence } from "../shared/wiki.ts"
 import { RequestError } from "./book.ts"
 import { type Command, type Done, type Row, getSegment, sent } from "./command-kit.ts"
 import { Place, StoredAnchor, anchorIn } from "./notes.ts"
@@ -36,7 +36,7 @@ const Drop = z.strictObject({ id: z.int(), resolution: z.enum(["dropped", "dupli
 const ItemId = z.strictObject({ id: z.int() })
 const Take = z.strictObject({ id: z.int(), into: TakeInto })
 /** A change to the wiki a taking made, as logged: one of the wiki's own commands, done again as it is. */
-const WikiCommand = z.enum(["addEntry", "deleteEntry", "addFact", "setFact", "deleteFact"])
+const WikiCommand = z.enum(["addEntry", "deleteEntry", "addSource", "deleteSource", "addFact", "setFact", "deleteFact"])
 const Step = z.strictObject({ name: WikiCommand, params: z.unknown(), segmentIds: z.array(z.int()) })
 type Step = z.infer<typeof Step>
 const LoggedTake = z.strictObject({ id: z.int(), resolution: z.enum(["taken", "merged"]), factId: z.int(), closedAt: z.string(), steps: z.array(Step) })
@@ -164,11 +164,19 @@ export const WIKI_INBOX: Record<string, Command> = {
     const payload = item.payload === null ? null : (JSON.parse(String(item.payload)) as unknown)
     const fact = item.kind === "fact" ? FoundFact.parse(payload) : null
     const source = item.kind === "source" ? FoundSource.parse(payload) : null
-    const evidence: Evidence[] = fact ? fact.evidence
-      : source ? [{ kind: "source", sourceId: source.sourceId, quote: source.quote }]
-      : [{ kind: "book", segmentId: Number(item.segment_id), quote: String(item.src_exact) }]
     const into = p.into
     if (source && (into.to !== "fact" || into.factId !== source.factId)) throw new RequestError(400, `takeInbox: a source goes into its own fact, ${source.factId}`)
+    /** What a fact can rest on: a page of the web Claude read is the wiki's source at its address — made one, in the same
+     *  change, if the wiki has none. */
+    const rests = (found: FoundEvidence[]): Evidence[] =>
+      found.map((e) => {
+        if (e.kind !== "web") return e
+        const there = db.prepare("SELECT id FROM wiki_source WHERE url = ?").get(e.page.url)
+        return { kind: "source", sourceId: there ? Number(there.id) : run("addSource", e.page)!.id, quote: e.quote }
+      })
+    const evidence: Evidence[] = fact ? rests(fact.evidence)
+      : source ? [{ kind: "source", sourceId: source.sourceId, quote: source.quote }]
+      : [{ kind: "book", segmentId: Number(item.segment_id), quote: String(item.src_exact) }]
 
     let factId: number
     if (into.to === "fact") {

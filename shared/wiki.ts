@@ -61,9 +61,16 @@ export const WikiSource = z.strictObject({
 })
 export type WikiSource = z.infer<typeof WikiSource>
 
+/** A page of the web Claude read, as a source the wiki does not have yet: taken into the wiki, it becomes one — or is the
+ *  one the wiki has at its address. */
+export const FoundPage = z.strictObject({ url: z.url({ protocol: /^https?$/ }).max(2000), title: z.string().trim().min(1).max(500), publisher: z.string().trim().min(1).max(500), tier: Tier })
+export type FoundPage = z.infer<typeof FoundPage>
+/** What a fact Claude found rests on: what a fact of the wiki may, or the words of a page of the web it read. */
+export const FoundEvidence = z.discriminatedUnion("kind", [...Evidence.options, z.strictObject({ kind: z.literal("web"), page: FoundPage, quote: z.string().min(1).max(2000) })])
+export type FoundEvidence = z.infer<typeof FoundEvidence>
 /** A fact Claude found, as it waits in the wiki's inbox (docs/wiki-inbox.md §2): a fact as the wiki keeps one, but for the
- *  number it gets when it is taken and the chapter its evidence says. */
-export const FoundFact = WikiFact.omit({ id: true, chapter: true }).extend({ text: z.string().trim().min(1).max(2000), evidence: z.array(Evidence).min(1).max(20) })
+ *  number it gets when it is taken and the chapter its evidence says, and resting on pages of the web it read too. */
+export const FoundFact = WikiFact.omit({ id: true, chapter: true }).extend({ text: z.string().trim().min(1).max(2000), evidence: z.array(FoundEvidence).min(1).max(20) })
 export type FoundFact = z.infer<typeof FoundFact>
 /** A source Claude found for a fact already in the wiki: the words of it that say so, and how Claude reads them. */
 export const FoundSource = z.strictObject({ factId: z.int(), sourceId: z.int(), quote: z.string().trim().min(1).max(2000), reading: z.string().trim().min(1).max(2000), tag: z.enum(FACT_TAGS).optional() })

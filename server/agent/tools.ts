@@ -7,6 +7,7 @@ import { z } from "zod"
 import { acceptedForms } from "../../shared/glossary-rule.ts"
 import type { WritePreview, WriteToolName } from "../../shared/live-protocol.ts"
 import { GLOSSARY_KINDS, SEGMENT_KINDS, SEGMENT_STATUSES, type Doc, type Segment } from "../../shared/protocol.ts"
+import { FACT_TAGS, FactDate, FoundEvidence } from "../../shared/wiki.ts"
 import type { Library } from "../answer.ts"
 import { RequestError, type BookReader } from "../book.ts"
 import { docText } from "../../shared/doc.ts"
@@ -19,6 +20,10 @@ export const READ_BUDGET = 20_000
 export const READ_TOOL_NAMES = ["book", "read", "glossary", "search"] as const
 /** The names as Claude Code knows them. */
 export const READ_TOOLS = READ_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
+/** What Claude puts in the wiki's inbox: not into the book, nor into the wiki, which take only what the translator takes
+ *  (docs/wiki-inbox.md). So it is not put to the translator as a write is. */
+export const INBOX_TOOL_NAMES = ["add_finding"] as const
+export const INBOX_TOOLS = INBOX_TOOL_NAMES.map((name) => `mcp__fitz__${name}`)
 
 export function bookOverview(book: BookReader) {
   const { title, author } = book.getBook()
@@ -53,11 +58,17 @@ export function readParagraphs(book: BookReader, { ids, chapterId, around, from 
     }
   }
   // their notes, where they have some: an author's in English with its translation, a translator's; and where each is
-  // placed in the translation
+  // placed in the translation. And the translator's notes for readers still waiting in the wiki's inbox: the words of the
+  // source they are on, and their line — what Claude may look up, and name as what it looked up for
   const notes = new Map<number, { id: number; kind: string; source: string | null; body: string | null; placedAt: string | null }[]>()
-  for (const chapter of new Set(rows.map((s) => s.chapterId)))
+  const forReaders = new Map<number, { id: number; words: string; line: string }[]>()
+  for (const chapter of new Set(rows.map((s) => s.chapterId))) {
     for (const n of book.listNotes(chapter))
       notes.set(n.segmentId, [...(notes.get(n.segmentId) ?? []), { id: n.id, kind: n.kind, source: n.kind === "author" ? n.bodySource : null, body: n.body, placedAt: n.targetAnchor?.exact ?? null }])
+    for (const item of book.inbox(chapter))
+      if (item.kind === "note" && item.state === "open" && item.segmentId !== null)
+        forReaders.set(item.segmentId, [...(forReaders.get(item.segmentId) ?? []), { id: item.id, words: item.anchor.exact, line: item.body }])
+  }
   const segments = []
   let used = 0
   for (const [i, s] of rows.entries()) {
@@ -68,7 +79,8 @@ export function readParagraphs(book: BookReader, { ids, chapterId, around, from 
       return { segments, next: chapterId !== undefined ? { chapterId, from: rest[0]!.idx } : { ids: rest.map((r) => r.id) } }
     }
     // the text and what a write must know of it; "" for no translation yet
-    segments.push({ id: s.id, chapterId: s.chapterId, idx: s.idx, kind: s.kind, pageStart: s.pageStart, pageEnd: s.pageEnd, status: s.status, version: s.version, sourceText: s.sourceText, targetText: s.targetText ?? "", ...(its.length && { notes: its }) })
+    const asked = forReaders.get(s.id) ?? []
+    segments.push({ id: s.id, chapterId: s.chapterId, idx: s.idx, kind: s.kind, pageStart: s.pageStart, pageEnd: s.pageEnd, status: s.status, version: s.version, sourceText: s.sourceText, targetText: s.targetText ?? "", ...(its.length && { notes: its }), ...(asked.length && { forReaders: asked }) })
     used += size
   }
   return { segments }
@@ -309,6 +321,32 @@ export interface AgentLibrary extends Library {
   sent?: (tool: string, toolUseId: string, text: string) => void
 }
 
+const ADD_FINDING = {
+  text: z.string().trim().min(1).max(2000).describe("The fact, in one Korean sentence"),
+  date: FactDate.optional().describe("When it was, as precisely as known: 1899, 1899-03 or 1899-03-30; ~ after for about"),
+  tags: z.array(z.enum(FACT_TAGS)).max(FACT_TAGS.length).optional().describe("author-view: the author's view, not a fact; computed-date: a date worked out; needs-source: not shown by a source yet; conversion: a unit converted; allusion: what the book alludes to; differs: sources disagree"),
+  evidence: z.array(FoundEvidence).min(1).max(20).describe(
+    "What it rests on, at least one: words of a paragraph ({kind: \"book\", segmentId, quote}: exact, once in its English source); " +
+      "words of a page of the web you read ({kind: \"web\", page: {url, title, publisher, tier}, quote}: tier 1 a record of the time, 2 a study of it, 3 an encyclopedia); " +
+      "or a sum worked out ({kind: \"calc\", text})",
+  ),
+  segmentId: z.number().int().nullable().describe("The paragraph it is of; null when it is of a chapter as a whole"),
+  chapterId: z.number().int().nullable().describe("The chapter it is of, when it is of no one paragraph; null otherwise"),
+  parentId: z.number().int().nullable().describe("The translator's note for readers you looked it up for, as read gives it in forReaders; null for none"),
+}
+const AddFinding = z.strictObject(ADD_FINDING)
+
+/** Put what Claude found in the wiki's inbox, as Claude's, under the tool call that made it: for the translator to take
+ *  into the wiki or leave out. Kept once: the same fact found again is the one there, left out or not. */
+export function addFinding(library: AgentLibrary, input: unknown, toolUseId: string) {
+  const parsed = AddFinding.safeParse(input)
+  if (!parsed.success) throw new RequestError(400, `add_finding: ${z.prettifyError(parsed.error)}`)
+  const { text, date, tags = [], evidence, segmentId, chapterId, parentId } = parsed.data
+  if (!toolUseId) throw new Error("add_finding: the tool call has no id")
+  const payload = { text, ...(date !== undefined && { date }), tags, entryIds: [], evidence }
+  return library.writer.execute("addInboxFinding", { kind: "fact", segmentId, chapterId, parentId, payload }, { actor: "agent", toolUseId, ...library.by?.() }) as { id: number }
+}
+
 /** Make Claude's write, as it was shown. */
 export function makeWrite(library: AgentLibrary, name: string, input: unknown, toolUseId: string) {
   const plan = planned(library.book, name, input)
@@ -334,6 +372,7 @@ export const OUTPUTS: Record<ToolName, z.ZodType> = {
       id: z.int(), chapterId: z.int(), idx: z.int(), kind: z.enum(SEGMENT_KINDS), pageStart: z.int(), pageEnd: z.int(), status: z.enum(SEGMENT_STATUSES), version: z.int(),
       sourceText: z.string(), targetText: z.string(),
       notes: z.array(z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), source: z.string().nullable(), body: z.string().nullable(), placedAt: z.string().nullable() })).optional(),
+      forReaders: z.array(z.strictObject({ id: z.int(), words: z.string(), line: z.string() })).optional(),
     })),
     next: z.union([z.strictObject({ chapterId: z.int(), from: z.int() }), z.strictObject({ ids: z.array(z.int()) })]).optional(),
   }),
@@ -344,8 +383,9 @@ export const OUTPUTS: Record<ToolName, z.ZodType> = {
   set_glossary_term: z.strictObject({ term: z.string(), translation: z.string(), aliases: z.string(), kind: z.enum(GLOSSARY_KINDS) }),
   add_translator_note: NOTE_ID,
   set_note: NOTE_ID,
+  add_finding: NOTE_ID,
 }
-type ToolName = (typeof READ_TOOL_NAMES)[number] | WriteToolName
+type ToolName = (typeof READ_TOOL_NAMES)[number] | WriteToolName | (typeof INBOX_TOOL_NAMES)[number]
 
 /** A tool's answer: as text for the model, and as it is for whoever reads the stream — once it is what the tool may say. */
 const result = (name: ToolName, data: Record<string, unknown>) => {
@@ -466,6 +506,15 @@ export function fitzTools(library: AgentLibrary) {
         "The translator is shown the note and decides whether it is made. Give `expectVersion`, the paragraph's `version` as read gave it; if the paragraph changed since, nothing is made and you must read it again.",
       ADD_TRANSLATOR_NOTE,
       (args, extra) => answer(library, "add_translator_note", () => makeWrite(library, "add_translator_note", args, toolUseIdOf(extra)))(extra),
+      WRITES,
+    ),
+    tool(
+      "add_finding",
+      "Put a fact you found — about someone or something the book names, or something it assumes — in the wiki's inbox, with what it rests on. " +
+        "It does not go into the book or its wiki: the translator takes it into the wiki or leaves it out. Found again, the same fact is the one already there. " +
+        "Give the paragraph it is of (segmentId), or for a chapter as a whole its chapterId; and parentId when you looked it up for a note for readers that read gave.",
+      ADD_FINDING,
+      (args, extra) => answer(library, "add_finding", () => addFinding(library, args, toolUseIdOf(extra)))(extra),
       WRITES,
     ),
     tool(

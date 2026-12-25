@@ -253,6 +253,23 @@ export function readCycle(db: DatabaseSync, today: string): Cycle {
   }))
 }
 
+/** What is in the wiki's inbox (docs/wiki-inbox.md §2), open and closed — of one chapter, or of all — in the order of the
+ *  book: by chapter, in a chapter what is of the chapter as a whole first, then by paragraph and by where the words are. */
+export function readInbox(db: DatabaseSync, chapterId?: number): KeptInboxItem[] {
+  return db.prepare(
+    `SELECT w.*, coalesce(w.chapter_id, s.chapter_id) AS chapter FROM wiki_inbox w
+     LEFT JOIN segment s ON s.id = w.segment_id JOIN chapter c ON c.id = coalesce(w.chapter_id, s.chapter_id)
+     ${chapterId === undefined ? "" : "WHERE c.id = ?"}
+     ORDER BY c.idx, s.idx IS NOT NULL, s.idx, w.src_start, w.id`,
+  ).all(...(chapterId === undefined ? [] : [chapterId])).map((r) =>
+    checked(KeptInboxItem, `inbox ${String(r.id)}`, () => {
+      const common = { id: r.id, chapterId: r.chapter, segmentId: r.segment_id, parentId: r.parent_id, state: r.state, resolution: r.resolution, closedAt: r.closed_at, factId: r.fact_id, createdAt: r.created_at }
+      if (r.kind === "note") return { kind: "note", ...common, anchor: { exact: r.src_exact, prefix: r.src_prefix ?? "", suffix: r.src_suffix ?? "", start: r.src_start, end: r.src_end }, version: r.version, body: r.body }
+      return r.kind === "fact" ? { kind: "fact", ...common, fact: JSON.parse(String(r.payload)) } : { kind: "source", ...common, source: JSON.parse(String(r.payload)) }
+    }),
+  )
+}
+
 /** Where something waiting in the wiki's inbox may be taken (docs/wiki-inbox.md §3): the entries it is of — whose
  *  glossary terms are in the words chosen, that Claude's fact is about, of a source's fact — and their facts, a source's
  *  own fact first. */
@@ -379,6 +396,9 @@ export function openBook(path: string) {
       /** Where something waiting in the wiki's inbox may be taken. */
       matchInbox: (id: number) => matchInbox(db, id),
 
+      /** What is in the wiki's inbox of a chapter, open and closed, in the order of the book. */
+      inbox: (chapterId: number): KeptInboxItem[] => readInbox(db, chapterId),
+
       /** Chapters in book order with their counts. */
       listChapters(): Chapter[] {
         return chapterRows.all(bookId).map((r) =>
@@ -432,17 +452,7 @@ export function openBook(path: string) {
           sources: db.prepare("SELECT * FROM wiki_source ORDER BY id").all().map((r) =>
             checked(WikiSource, `source ${String(r.id)}`, () => ({ id: r.id, tier: r.tier, title: r.title, publisher: r.publisher, url: r.url, citesThisBook: r.cites_this_book === 1 })),
           ),
-          inbox: db.prepare(
-            `SELECT w.*, coalesce(w.chapter_id, s.chapter_id) AS chapter FROM wiki_inbox w
-             LEFT JOIN segment s ON s.id = w.segment_id JOIN chapter c ON c.id = coalesce(w.chapter_id, s.chapter_id)
-             ORDER BY c.idx, s.idx IS NOT NULL, s.idx, w.src_start, w.id`,
-          ).all().map((r) =>
-            checked(KeptInboxItem, `inbox ${String(r.id)}`, () => {
-              const common = { id: r.id, chapterId: r.chapter, segmentId: r.segment_id, parentId: r.parent_id, state: r.state, resolution: r.resolution, closedAt: r.closed_at, factId: r.fact_id, createdAt: r.created_at }
-              if (r.kind === "note") return { kind: "note", ...common, anchor: { exact: r.src_exact, prefix: r.src_prefix ?? "", suffix: r.src_suffix ?? "", start: r.src_start, end: r.src_end }, version: r.version, body: r.body }
-              return r.kind === "fact" ? { kind: "fact", ...common, fact: JSON.parse(String(r.payload)) } : { kind: "source", ...common, source: JSON.parse(String(r.payload)) }
-            }),
-          ),
+          inbox: readInbox(db),
         }
       },
 

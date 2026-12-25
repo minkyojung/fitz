@@ -11,7 +11,7 @@ import { RequestError, openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { bookCopy } from "../testing.ts"
 import { FIXTURE_NOTE, fixtureBook } from "./fixture-book.ts"
-import { OUTPUTS, READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, readParagraphs, searchBook } from "./tools.ts"
+import { INBOX_TOOL_NAMES, OUTPUTS, READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, readParagraphs, searchBook, addFinding } from "./tools.ts"
 
 describe("what Claude reads of the book", () => {
   let dir: string
@@ -374,7 +374,7 @@ describe("what Claude writes to the book", () => {
 
   test("every tool Claude can read or write with is served, and no other", async () => {
     const { book, writer } = await library()
-    assert.deepEqual(fitzTools({ book, writer }).map((t) => t.name).sort(), [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES].sort())
+    assert.deepEqual(fitzTools({ book, writer }).map((t) => t.name).sort(), [...READ_TOOL_NAMES, ...WRITE_TOOL_NAMES, ...INBOX_TOOL_NAMES].sort())
   })
 
   test("what a write tool says goes out as text, and only once it is what that tool may say", async () => {
@@ -503,5 +503,29 @@ describe("what Claude writes to the book", () => {
     assert.throws(() => previewWrite(book, "set_note", { ...input, body: "다른 번역" }), refused(409, /changed since you read it/))
     assert.throws(() => previewWrite(book, "set_note", { noteId: 99, body: "x", expectBody: null }), refused(404))
     assert.throws(() => previewWrite(book, "set_note", { noteId: FIXTURE_NOTE.id, body: input.body, expectBody: input.body }), refused(400, /already/))
+  })
+
+  test("what Claude finds goes into the wiki's inbox as Claude's — under its tool call, with its conversation and model — once; read gives the notes for readers to look up for", async () => {
+    const { book, writer, sql, ops } = await library()
+    const { source_text: text3, version } = sql.prepare("SELECT source_text, version FROM segment WHERE id = 3").get()!
+    const at = String(text3).indexOf("the ledger")
+    const note = writer.execute("addInboxNote", { segmentId: 3, at: { start: at, end: at + "the ledger".length, expectVersion: Number(version) }, body: "장부란?" }) as { id: number }
+    assert.deepEqual(readParagraphs(book, { ids: [3] }).segments[0]!.forReaders, [{ id: note.id, words: "the ledger", line: "장부란?" }])
+
+    const by = () => ({ conversationId: "c", model: "claude-haiku-5-5" })
+    const page = { url: "https://example.org/harbor", title: "Harbor records", publisher: "Port office", tier: 2 }
+    const found = { text: "장부는 항구의 기록이었다.", evidence: [{ kind: "web", page, quote: "kept the books" }], segmentId: 3, chapterId: null, parentId: note.id }
+    const first = addFinding({ book, writer, by }, found, "toolu_f1")
+    // the same fact, its blanks aside: the one there, nothing added
+    assert.deepEqual(addFinding({ book, writer, by }, { ...found, text: " 장부는  항구의 기록이었다." }, "toolu_f2"), first)
+    assert.deepEqual({ ...sql.prepare("SELECT kind, segment_id, parent_id, state FROM wiki_inbox WHERE id = ?").get(first.id) }, { kind: "fact", segment_id: 3, parent_id: note.id, state: "open" })
+    assert.deepEqual(ops().filter((o) => o.name === "addInboxFinding"), [{ name: "addInboxFinding", actor: "agent", tool_use_id: "toolu_f1", segment_ids: "[3]" }])
+    assert.deepEqual({ ...sql.prepare("SELECT conversation_id, model FROM ops WHERE tool_use_id = 'toolu_f1'").get() }, { conversation_id: "c", model: "claude-haiku-5-5" })
+    // refused, saying why
+    assert.throws(() => addFinding({ book, writer, by }, { ...found, chapterId: 1 }, "toolu_f3"), refused(400, /one of them/))
+    assert.throws(() => addFinding({ book, writer, by }, { ...found, evidence: [{ kind: "web", page: { ...page, url: "file:///etc/hosts" }, quote: "x" }] }, "toolu_f4"), refused(400))
+    // taken back by its tool call, as Claude's writes are
+    assert.equal(writer.undoAgent(["toolu_f1"]).length, 1)
+    assert.equal(sql.prepare("SELECT count(*) n FROM wiki_inbox WHERE kind = 'fact'").get()!.n, 0)
   })
 })
