@@ -1,7 +1,8 @@
 // Triage (docs/triage.md): what came into the book is read where it is, in the order of the book, and is gone once what
 // it points to is fixed; what the translator leaves as it is is kept by a command, logged, opened again and taken back
 // exactly — a check's only at the version it was found at; what is no longer as it was read, or no way between states,
-// is refused; a check left as it is goes with its paragraph, an author's note's is the note's own.
+// is refused; a check left as it is goes with its paragraph, an author's note's is the note's own. Its evidence: where
+// else the book has the words, judged as the checks judge them, and the translations a paragraph had.
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -9,7 +10,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import type { TriageItem } from "../shared/protocol.ts"
+import { REQUESTS, type TriageItem } from "../shared/protocol.ts"
 import { changeTitle, openBook, RequestError } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { newBook } from "./testing.ts"
@@ -107,6 +108,51 @@ describe("Triage", () => {
     // the note given its place is gone, left as it is or not
     writer.execute("setNoteAnchor", { noteId: 37, segmentId: 2, anchored: true })
     assert.deepEqual(listed(book.triage()), ["check:1:term:inspector canceled kept issue", "source:2 done seen"])
+  })
+
+  test("where the book has some words: found as the checks find a term, in the order of the book; each place judged by the glossary's forms as the checks judge it, or not at all", async () => {
+    const { writer, book, sql } = await fixture()
+    sql.exec(`INSERT INTO chapter(id, book_id, idx, title) VALUES (2, 1, 1, 'Two');
+      INSERT INTO glossary(book_id, term, translation, aliases) VALUES (1, 'inspector', '감찰관', '감찰'), (1, 'pier', '', '부두')`)
+    const add = sql.prepare("INSERT INTO segment(id, chapter_id, idx, page_start, page_end, source_doc, source_text, target_doc, target_text, status) VALUES (?, ?, ?, 1, 1, ?, ?, ?, ?, ?)")
+    for (const [id, chapter, idx, source, target] of [
+      [4, 2, 0, "Inspectors waited by the INSPECTOR's door.", "감찰관들이 문 앞에서 기다렸다."],
+      [5, 2, 1, "The inspectorate met.", "감찰관회가 모였다."],
+      [6, 2, 2, "An inspector's hat.", null],
+      [7, 1, 3, "Then the inspector left.", "감찰이 떠났다."],
+      [8, 1, 4, "The inspector stayed.", " "],
+    ] as const) add.run(id, chapter, idx, docOf(source), source, target === null ? null : docOf(target), target, target === null ? "untranslated" : "draft")
+
+    const uses = book.usesOf("INSPECTOR")
+    assert.deepEqual([uses.words, uses.forms], ["INSPECTOR", ["감찰관", "감찰"]])
+    // not the inspectorate; a translation with none, or none yet, is not judged
+    assert.deepEqual(uses.places.map((p) => [p.segmentId, p.chapterId, p.target, p.asGlossary]), [
+      [1, 1, "번역 1", false], [7, 1, "감찰이 떠났다.", true], [8, 1, " ", null], [4, 2, "감찰관들이 문 앞에서 기다렸다.", true], [6, 2, null, null],
+    ])
+    assert.equal(uses.places[0]!.source, "The inspector came.")
+    // words the glossary has no agreed form for, or none at all: the places, unjudged
+    assert.deepEqual(book.usesOf("pier"), { words: "pier", forms: [], places: [{ segmentId: 2, chapterId: 1, source: "He saw the pier.", target: "번역 2", asGlossary: null }] })
+    assert.deepEqual(book.usesOf("night").places.map((p) => [p.segmentId, p.asGlossary]), [[3, null]])
+    assert.deepEqual(book.usesOf("harbour").places, [])
+    // asked for nothing, it is refused
+    assert.equal(REQUESTS.usesOf.params.safeParse({ words: "  " }).success, false)
+    // the paragraph translated again as the glossary has it is judged so at once
+    writer.execute("updateSegment", { id: 1, targetDoc: JSON.parse(docOf("감찰관이 왔다.")) })
+    assert.equal(book.usesOf("inspector").places[0]!.asGlossary, true)
+  })
+
+  test("the translations a paragraph had, the last replaced first; a time with none is none of them", async () => {
+    const { writer, book } = await fixture()
+    writer.execute("updateSegment", { id: 1, targetDoc: JSON.parse(docOf("첫 고침")) })
+    writer.execute("updateSegment", { id: 1, targetDoc: JSON.parse(docOf("둘째 고침")) })
+    writer.execute("updateSegment", { id: 2, targetDoc: null })
+    writer.execute("updateSegment", { id: 2, targetDoc: JSON.parse(docOf("다시 번역")) })
+    const earlier = book.earlierTranslations(1)
+    assert.deepEqual(earlier.map((e) => e.text), ["첫 고침", "번역 1"])
+    assert.ok(earlier.every((e) => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(e.replacedAt)))
+    assert.deepEqual(book.earlierTranslations(2).map((e) => e.text), ["번역 2"])
+    assert.deepEqual(book.earlierTranslations(3), [])
+    assert.throws(() => book.earlierTranslations(99), refusedWith(404))
   })
 
   test("a source's change is told in a line: each change as it was → as it is, words only put in or taken out with the words beside them", () => {

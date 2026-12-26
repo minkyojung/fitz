@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 47
+export const PROTOCOL_VERSION = 48
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -262,6 +262,33 @@ export const TriageItem = z.strictObject({
 })
 export type TriageItem = z.infer<typeof TriageItem>
 
+/** A paragraph whose source has some words, as Triage's evidence shows it (docs/triage.md §4). */
+export const Use = z.strictObject({
+  segmentId: z.int(),
+  chapterId: z.int(),
+  source: z.string(),
+  /** Its translation; null where it has none yet. */
+  target: z.string().nullable(),
+  /** Whether the translation has one of the glossary's forms for the words, judged as the checks judge it
+   *  (shared/glossary-rule.ts); null where nothing is judged: the glossary has no form for them, or the paragraph no
+   *  translation. What it has instead is not guessed at. */
+  asGlossary: z.boolean().nullable(),
+})
+export type Use = z.infer<typeof Use>
+/** Where the book has some words in its source, in the order of the book: found as the checks find a glossary term — a
+ *  whole word in any case, with a possessive or plural tail — so that every paragraph a check names is among them. */
+export const Uses = z.strictObject({
+  words: z.string(),
+  /** The glossary's forms for the words — its agreed translation, then the others it takes; none where it has no entry
+   *  for them, or one with no agreed form yet. */
+  forms: z.array(z.string()),
+  places: z.array(Use),
+})
+export type Uses = z.infer<typeof Uses>
+/** A translation a paragraph had, and when it was replaced. */
+export const EarlierTranslation = z.strictObject({ text: z.string(), replacedAt: z.string() })
+export type EarlierTranslation = z.infer<typeof EarlierTranslation>
+
 /** What a work item is for (docs/cycles.md §2): a first translation, a polish of it, or the chapter's guide for readers. */
 export const WORK_KINDS = ["draft", "polish", "guide"] as const
 /** Where a work item is (docs/states.md §1): waiting, finished (a guide), or dropped from the plan. A draft or a polish
@@ -435,6 +462,10 @@ export const REQUESTS = {
   reopenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
   /** What came into the book, open and closed, in the order of the book (docs/triage.md §4). */
   listTriage: { params: none, result: z.array(TriageItem) },
+  /** Where the book has these words in its source, and whether each place has the glossary's form for them. */
+  usesOf: { params: z.strictObject({ words: z.string().trim().min(1) }), result: Uses },
+  /** The translations a paragraph had before the one it has, the last replaced first. */
+  earlierTranslations: { params: z.strictObject({ segmentId: z.int() }), result: z.array(EarlierTranslation) },
   /** Leave something that came into Triage as it is (docs/triage.md §3). */
   keepIssue: { params: KeepIssue, result: z.null() },
   /** Open again something left as it is. */

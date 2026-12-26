@@ -190,6 +190,17 @@ describe("the development copy of the book", () => {
     refused("addInboxFinding", {}, 404)
     refused("matchInbox", { id: 999_999_999 }, 404)
     refused("takeInbox", { id: 999_999_999, into: { to: "fact", factId: 1 } }, 404)
+    // Triage: what came in is read, with its evidence; a change goes to its command, and only the way back takes one away
+    assert.deepEqual(answer(library, "listTriage", {}), book.triage())
+    assert.deepEqual(answer(library, "usesOf", { words: " the " }), book.usesOf("the"))
+    assert.deepEqual(answer(library, "earlierTranslations", { segmentId: 1 }), book.earlierTranslations(1))
+    refused("usesOf", { words: " " }, 400)
+    refused("earlierTranslations", { segmentId: 999_999_999 }, 404)
+    refused("keepIssue", { kind: "check", segmentId: 1, ref: "inspector", version: 1 }, 400)
+    refused("keepIssue", { kind: "note", ref: "note:999999999" }, 404)
+    refused("reopenIssue", { id: 999_999_999 }, 404)
+    refused("unkeepIssue", { id: 1 }, 404)
+    refused("reopenSourceChange", { id: 999_999_999 }, 404)
     // the app's settings: only the ones there are, each as it may be; saving them changes nothing of the book
     refused("getSettings", { claudeWidth: 1 }, 400)
     refused("saveSettings", { claudeWidth: 0 }, 400)

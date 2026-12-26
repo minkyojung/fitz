@@ -8,8 +8,9 @@ import { z } from "zod"
 
 import { Checks } from "../shared/checks.ts"
 import { diffWords } from "../shared/diff-text.ts"
-import { termPattern } from "../shared/glossary-rule.ts"
-import { AiRules, Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, TriageItem, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { docText } from "../shared/doc.ts"
+import { acceptedForms, missingForms, termPattern } from "../shared/glossary-rule.ts"
+import { AiRules, Book, Chapter, Cycle, Doc, EarlierTranslation, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, TriageItem, Uses, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { KeptInboxItem, WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -451,6 +452,7 @@ export function openBook(path: string) {
     const pageRows = db.prepare("SELECT page_no, pdf_index, image_path FROM page WHERE book_id = ? ORDER BY pdf_index")
     const glossaryRows = db.prepare("SELECT term, translation, aliases, kind FROM glossary WHERE book_id = ? ORDER BY term COLLATE NOCASE")
     const sourceTexts = db.prepare("SELECT s.id, s.chapter_id, s.source_text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY c.idx, s.idx")
+    const usedRows = db.prepare("SELECT s.id, s.chapter_id, s.source_text, s.target_text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY c.idx, s.idx")
     const notes = (where: string) => db.prepare(`SELECT n.* FROM note n JOIN segment s ON s.id = n.segment_id JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND ${where} ORDER BY c.idx, s.idx, n.src_start IS NULL, n.src_start, n.id`)
     const chapterNotes = notes("c.id = ?")
     const oneNote = notes("n.id = ?")
@@ -568,6 +570,31 @@ export function openBook(path: string) {
         const replaced = db.prepare("SELECT target_doc FROM segment_version WHERE segment_id = ? AND version >= ? ORDER BY version, id LIMIT 1").get(segmentId, version)
         if (!replaced) return segment.targetDoc
         return replaced.target_doc === null ? null : checked(Doc, `a translation ¶${segmentId} had`, () => JSON.parse(String(replaced.target_doc)))
+      },
+
+      /** Where the book has these words in its source, in the order of the book, and whether each place's translation has
+       *  the glossary's form for them — found and judged as the checks do (shared/glossary-rule.ts), so that every
+       *  paragraph a check names is here, and judged as the check judged it (docs/triage.md §4). */
+      usesOf(words: string): Uses {
+        const entry = db.prepare("SELECT term, translation, aliases FROM glossary WHERE book_id = ? AND term = ? COLLATE NOCASE").get(bookId, words)
+        const glossed = entry && String(entry.translation).trim() ? { term: String(entry.term), translation: String(entry.translation), aliases: entry.aliases === null ? null : String(entry.aliases) } : null
+        const pattern = termPattern(words)
+        const places = usedRows.all(bookId).filter((r) => pattern.test(String(r.source_text))).map((r) => {
+          const target = r.target_text === null ? null : String(r.target_text)
+          return {
+            segmentId: r.id, chapterId: r.chapter_id, source: r.source_text, target,
+            asGlossary: glossed && target?.trim() ? missingForms([glossed], target).length === 0 : null,
+          }
+        })
+        return checked(Uses, `where the book has “${words}”`, () => ({ words, forms: glossed ? acceptedForms(glossed) : [], places }))
+      },
+
+      /** The translations a paragraph had before the one it has, the last replaced first: each as a record of what was
+       *  replaced kept it, those of paragraphs joined to it with them. A time with no translation is none of them. */
+      earlierTranslations(segmentId: number): EarlierTranslation[] {
+        if (!db.prepare("SELECT 1 FROM segment WHERE id = ?").get(segmentId)) throw new RequestError(404, `paragraph ${segmentId} not found`)
+        return db.prepare("SELECT target_doc, saved_at FROM segment_version WHERE segment_id = ? AND target_doc IS NOT NULL ORDER BY id DESC").all(segmentId)
+          .map((r) => checked(EarlierTranslation, `a translation ¶${segmentId} had`, () => ({ text: docText(Doc.parse(JSON.parse(String(r.target_doc)))), replacedAt: r.saved_at })))
       },
 
       /** The version each of these paragraphs is at, by id; one that is not there any more has none. */
