@@ -999,6 +999,44 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
+  test("a conversation that queues: what Claude would write goes into the translator's proposals unasked, nothing is written, nobody is asked; from the next write after the mode changes", async () => {
+    const { host, writer, sessions, heard, asks, target, ops, proposals, decisions } = await make("write")
+    await host.start("q")
+    host.mode("q", "queue")
+    const told = heard.filter((e) => e.type === "snapshot" && e.convId === "q").at(-1)
+    assert.ok(told?.type === "snapshot" && told.mode === "queue", "every page is told")
+    await host.send("q", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    assert.deepEqual(asks(), [])
+    assert.equal(target(3), null, "nothing is written")
+    assert.deepEqual(ops().map((o) => [o.name, o.actor]), [["propose", "agent"]])
+    assert.deepEqual(proposals().map((p) => [p.target, p.segment_id, p.origin, p.state]), [["translation", 3, "chat", "open"]])
+    assert.deepEqual(decisions(), [], "no card, no answer to keep: the proposal is the record")
+    assert.equal((await host.open("q"))!.working, false, "Claude went on to the end of its turn")
+
+    const { config } = sessions.opened[0]!
+    const signal = new AbortController().signal
+    const use = (tool: string, input: Record<string, unknown>, id: string) => config.ask!(tool, input, { signal, toolUseID: id, requestId: id })
+    // the tool is told it was queued, once
+    assert.equal((await use("mcp__fitz__set_translation", { id: 4, text: "번역", expectVersion: 4 }, "toolu_q"))?.behavior, "allow")
+    assert.deepEqual([config.queued!("toolu_q"), config.queued!("toolu_q")], [true, false])
+    // what the book's rules turn off is refused, and the glossary they let in goes in as before, unproposed
+    writer.execute("setAiRules", { draft: "off", glossary: "auto" })
+    const off = await use("mcp__fitz__set_translation", { id: 5, text: "번역", expectVersion: 5 }, "toolu_off")
+    assert.ok(off?.behavior === "deny" && /write a translation where a paragraph has none/.test(off.message))
+    assert.equal((await use("mcp__fitz__set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }, "toolu_auto"))?.behavior, "allow")
+    assert.equal(config.queued!("toolu_auto"), false)
+    assert.equal(proposals().length, 2)
+    // back at ask, the next write is asked about
+    host.mode("q", "ask")
+    const waiting = use("mcp__fitz__edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: 2 }, "toolu_ask")
+    await settle()
+    assert.deepEqual(asks().map((a) => a.toolUseId), ["toolu_ask"])
+    host.answer("q", "toolu_ask", "deny")
+    await waiting
+    await host.close()
+  })
+
   test("what Claude finds goes into the wiki's inbox unasked, kept as no answer — unless the rules turn the inbox off or the conversation is read-only", async () => {
     const { host, writer, sessions, asks, decisions } = await make("write")
     await host.start("c")

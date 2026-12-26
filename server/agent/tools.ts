@@ -367,6 +367,8 @@ export interface AgentLibrary extends Library {
   wrote?: (segmentId: number, before: string, version: number) => void
   /** The conversation these tools are Claude's in, and the model it runs at now: kept with each write (docs/records.md §3.1). */
   by?: () => { conversationId: string; model: string }
+  /** Whether a write was put in the translator's proposals unasked (`queue` mode), and is not to be made. */
+  queued?: (toolUseId: string) => boolean
   /** Hears each answer a tool gives Claude, exactly as it goes, before it goes; throws when it cannot keep it. */
   sent?: (tool: string, toolUseId: string, text: string) => void
 }
@@ -404,12 +406,16 @@ export function proposeWrite(library: AgentLibrary, name: string, input: unknown
   return plan.propose(library, toolUseId)
 }
 
+/** What Claude is told of a write put in the translator's proposals unasked: nothing is written, and it goes on. */
+export const QUEUED = "Put in the translator's proposals: nothing is written to the book until they take it. Go on; the book reads as it did."
+
 /** Make Claude's write, as it was shown: take what it proposed, as the translator's — or a term the rules let in unasked,
- *  as Claude's. */
+ *  as Claude's. One put in the translator's proposals unasked is not made: Claude is told so, and goes on. */
 export function makeWrite(library: AgentLibrary, name: string, input: unknown, toolUseId: string) {
   const plan = planned(library.book, name, input)
   // without the tool call's id the change could not be found again by its turn, to be taken back
   if (!toolUseId) throw new Error(`${name}: the tool call has no id`)
+  if (library.queued?.(toolUseId)) return { proposed: proposalOf(library, toolUseId), written: false, said: QUEUED }
   return plan.make(library, toolUseId)
 }
 
@@ -417,7 +423,9 @@ export function makeWrite(library: AgentLibrary, name: string, input: unknown, t
 // these fields, and only text and numbers in them: no page image, no path, nothing of where a paragraph is on the scan.
 // An answer with anything else is not sent (docs/assistant.md §12).
 
-const WRITTEN_TRANSLATION = z.strictObject({ id: z.int(), status: z.enum(SEGMENT_STATUSES), version: z.int(), targetText: z.string().nullable() })
+/** A write put in the translator's proposals unasked, not made (`queue` mode): its proposal's number, and so. */
+const QUEUED_WRITE = z.strictObject({ proposed: z.int(), written: z.literal(false), said: z.literal(QUEUED) })
+const WRITTEN_TRANSLATION = z.union([z.strictObject({ id: z.int(), status: z.enum(SEGMENT_STATUSES), version: z.int(), targetText: z.string().nullable() }), QUEUED_WRITE])
 const NOTE_ID = z.strictObject({ id: z.int() })
 export const OUTPUTS: Record<ToolName, z.ZodType> = {
   book: z.strictObject({
@@ -438,9 +446,9 @@ export const OUTPUTS: Record<ToolName, z.ZodType> = {
   search: z.strictObject({ matches: z.array(z.strictObject({ id: z.int(), chapterId: z.int(), chapterTitle: z.string(), count: z.int(), snippet: z.string() })), total: z.int() }),
   set_translation: WRITTEN_TRANSLATION,
   edit_translation: WRITTEN_TRANSLATION,
-  set_glossary_term: z.strictObject({ term: z.string(), translation: z.string(), aliases: z.string(), kind: z.enum(GLOSSARY_KINDS) }),
-  add_translator_note: NOTE_ID,
-  set_note: NOTE_ID,
+  set_glossary_term: z.union([z.strictObject({ term: z.string(), translation: z.string(), aliases: z.string(), kind: z.enum(GLOSSARY_KINDS) }), QUEUED_WRITE]),
+  add_translator_note: z.union([NOTE_ID, QUEUED_WRITE]),
+  set_note: z.union([NOTE_ID, QUEUED_WRITE]),
   add_finding: NOTE_ID,
 }
 type ToolName = (typeof READ_TOOL_NAMES)[number] | WriteToolName | (typeof INBOX_TOOL_NAMES)[number]

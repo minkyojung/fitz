@@ -11,7 +11,7 @@ import { RequestError, openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { bookCopy } from "../testing.ts"
 import { FIXTURE_NOTE, fixtureBook } from "./fixture-book.ts"
-import { INBOX_TOOL_NAMES, OUTPUTS, READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, proposeWrite, readParagraphs, searchBook, addFinding, type AgentLibrary } from "./tools.ts"
+import { INBOX_TOOL_NAMES, OUTPUTS, QUEUED, READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, proposeWrite, readParagraphs, searchBook, addFinding, type AgentLibrary } from "./tools.ts"
 
 describe("what Claude reads of the book", () => {
   let dir: string
@@ -411,6 +411,26 @@ describe("what Claude writes to the book", () => {
       assert.equal(said.isError, undefined, `${name} answers: ${JSON.stringify(said.content)}`)
       assert.deepEqual(said.content.map((block) => block.type), ["text"], `${name} says text, and nothing else`)
     }
+  })
+
+  test("a write put in the translator's proposals unasked is not made: Claude is told so, under its proposal's number, in the tool's own answer", async () => {
+    const { book, writer, row, ops } = await library()
+    const queued = new Set(["toolu_s", "toolu_n", "toolu_g"])
+    const tools = fitzTools({ book, writer, queued: (id) => queued.delete(id) })
+    const was = [row(3), row(2)]
+    const writes: [string, string, object][] = [
+      ["set_translation", "toolu_s", { id: 3, text: "마라가 장부를 맡았다.", expectVersion: Number(row(3).version) }],
+      ["add_translator_note", "toolu_n", { id: 2, quote: "등불", body: "가스등이었다.", expectVersion: Number(row(2).version) }],
+      ["set_glossary_term", "toolu_g", { term: "harbour", translation: "항구", expectTranslation: null }],
+    ]
+    for (const [name, id, args] of writes) {
+      const proposal = proposeWrite({ book, writer }, name, args, id)
+      const said = await tools.find((t) => t.name === name)!.handler(args as never, { _meta: { "claudecode/toolUseId": id } })
+      assert.equal(said.isError, undefined, `${name}: ${JSON.stringify(said.content)}`)
+      assert.deepEqual(JSON.parse((said.content[0] as { text: string }).text), { proposed: proposal, written: false, said: QUEUED })
+    }
+    assert.deepEqual([row(3), row(2)], was, "nothing is written")
+    assert.deepEqual(ops().map((o) => o.name), ["propose", "propose", "propose"])
   })
 
   test("each answer a tool gives Claude is heard before it goes, exactly as it goes; what cannot be kept does not go", async (t) => {

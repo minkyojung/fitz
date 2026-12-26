@@ -66,9 +66,10 @@ export const UNANSWERED = "The turn was stopped before the translator answered."
 
 /** How the translator has a say in what Claude would write to the book, in a conversation (docs/proposals.md §3), as
  *  Claude Code's permission modes: `read`, Claude reads and answers and writes nothing; `ask`, each write is put to the
- *  translator then and there. The conversation's, not the book's — what the book lets Claude do at all is its rules
- *  (protocol.ts AiRules) — and a conversation starts at `ask`. Another, `queue`, comes with proposals (WIL-366). */
-export const Mode = z.enum(["read", "ask"])
+ *  translator then and there; `queue`, each write is put in the translator's proposals unasked, and Claude goes on —
+ *  nothing is written until they take it. The conversation's, not the book's — what the book lets Claude do at all is
+ *  its rules (protocol.ts AiRules) — and a conversation starts at `ask`. */
+export const Mode = z.enum(["read", "ask", "queue"])
 export type Mode = z.infer<typeof Mode>
 
 /** A glossary term's forms: the agreed one, the others accepted (separated by commas), and what it names. */
