@@ -1039,8 +1039,8 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
-  test("a glossary term Claude would set waits for the translator, shown as it is and as it would be; allowed, it is set as Claude's", async () => {
-    const { host, ops, asks, glossary } = await make("term")
+  test("a glossary term Claude would set waits for the translator, shown as it is and as it would be, proposed; allowed, it is taken as the translator's", async () => {
+    const { host, ops, proposals, asks, glossary } = await make("term")
     await host.start("t")
     await host.send("t", "용어집에서 inspector의 확정 표기를 '감독관'으로 바꿔 줘.")
     await settle()
@@ -1050,11 +1050,12 @@ describe("the writes Claude asks to make", () => {
     host.answer("t", ask.toolUseId, "allow")
     await settle()
     assert.equal(glossary("inspector").translation, "감독관")
-    assert.deepEqual(ops(), [{ name: "setGlossaryTerm", actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[]" }])
+    assert.deepEqual(ops(), [{ name: "propose", actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[]" }, { name: "acceptProposal", actor: "translator", tool_use_id: ask.toolUseId, segment_ids: "[]" }])
+    assert.deepEqual(proposals().map((p) => [p.target, p.state]), [["term", "done"]])
     await host.close()
   })
 
-  test("notes Claude would write wait for the translator one by one, each shown as it would be; allowed, a note's text is taken as the translator's, a new note made as Claude's", async () => {
+  test("notes Claude would write wait for the translator one by one, each shown as it would be and proposed; allowed, each is taken as the translator's", async () => {
     const { host, ops, proposals, asks, note, notesOf } = await make("note")
     await host.start("n")
     await host.send("n", "¶2의 저자 주를 옮기고, '등불'에 역주를 달아 줘.")
@@ -1070,20 +1071,24 @@ describe("the writes Claude asks to make", () => {
     host.answer("n", add.toolUseId, "allow")
     await settle()
     assert.deepEqual(notesOf(2).at(-1), { id: notesOf(2).at(-1)!.id, kind: "translator", tgt_exact: "등불", body_target: "이 시절 부두의 등불은 가스등이었다." })
-    assert.deepEqual(ops().map((o) => [o.name, o.actor, o.tool_use_id]), [["propose", "agent", translate!.toolUseId], ["acceptProposal", "translator", translate!.toolUseId], ["addNote", "agent", add.toolUseId]])
-    assert.deepEqual(proposals().map((p) => [p.target, p.note_id, p.segment_id, p.state]), [["note", 1, null, "done"]])
+    assert.deepEqual(ops().map((o) => [o.name, o.actor, o.tool_use_id]), [
+      ["propose", "agent", translate!.toolUseId], ["acceptProposal", "translator", translate!.toolUseId],
+      ["propose", "agent", add.toolUseId], ["acceptProposal", "translator", add.toolUseId],
+    ])
+    assert.deepEqual(proposals().map((p) => [p.target, p.note_id, p.segment_id, p.quote, p.state]), [["note", 1, null, null, "done"], ["new_note", notesOf(2).at(-1)!.id, 2, "등불", "done"]])
     await host.close()
   })
 
-  test("a glossary term the translator declines to let Claude set stays as it was", async () => {
-    const { host, ops, asks, glossary } = await make("term")
+  test("a glossary term the translator declines to let Claude set stays as it was; what Claude proposed is turned down", async () => {
+    const { host, ops, proposals, asks, glossary } = await make("term")
     await host.start("t2")
     await host.send("t2", "용어집에서 inspector의 확정 표기를 '감독관'으로 바꿔 줘.")
     await settle()
     host.answer("t2", asks()[0]!.toolUseId, "deny")
     await settle()
     assert.equal(glossary("inspector").translation, "감찰관")
-    assert.deepEqual(ops(), [])
+    assert.deepEqual(ops().map((o) => [o.name, o.actor]), [["propose", "agent"], ["rejectProposal", "translator"]])
+    assert.deepEqual(proposals().map((p) => [p.target, p.state]), [["term", "canceled"]])
     await host.close()
   })
 

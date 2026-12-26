@@ -287,25 +287,29 @@ export const MIGRATIONS: Migration[] = [
   },
   {
     // Proposals (docs/proposals.md §4): what anyone but the translator writes is not the book's until the translator takes
-    // it. A proposal is a whole text — a paragraph's translation over the version it was proposed at, or a note's — with
-    // what was there then, so that what was proposed and what was taken stay apart. Who proposed it is in `ops`, as for
-    // any change. A note's paragraph is the note's own; a note is named by its number, which is never used again, and a
-    // translator's note taken away leaves its proposals as they were. Never deleted: one turned down is rejected.
+    // it. A proposal is one thing written whole — a paragraph's translation over the version it was proposed at, a note's
+    // text, a new note at some words of a translation, a glossary term's entry — with what was there then, so that what
+    // was proposed and what was taken stay apart. Who proposed it is in `ops`, as for any change. A note's paragraph is
+    // the note's own; a note is named by its number, which is never used again, and a translator's note taken away leaves
+    // its proposals as they were. Never deleted: one turned down is rejected. (Changed on 2026-12-26, before any book
+    // reached this version: a new note and a glossary term were added to what may be proposed.)
     to: 11,
     name: "proposals",
     changes: { proposal: 0 },
     up(db) {
       db.exec(`CREATE TABLE proposal (
         id             INTEGER PRIMARY KEY,
-        target         TEXT NOT NULL CHECK (target IN ('translation', 'note')),
-        segment_id     INTEGER REFERENCES segment(id),  -- a translation's paragraph
-        note_id        INTEGER,                         -- a note's number
-        base_version   INTEGER,                         -- a translation's: the paragraph's version it was proposed at
+        target         TEXT NOT NULL CHECK (target IN ('translation', 'note', 'new_note', 'term')),
+        segment_id     INTEGER REFERENCES segment(id),  -- a translation's paragraph, or the one a new note is to be in
+        note_id        INTEGER,                         -- a note's number: the note whose text it is; a new note's, taken
+        term           TEXT,                            -- a glossary term's: the term
+        base_version   INTEGER,                         -- a translation's, a new note's: the paragraph's version it was
+                                                        -- proposed at
         before         TEXT,                            -- what was there then: a translation as its document (JSON), a
-                                                        -- note as its text; NULL = none
-        after          TEXT NOT NULL,                   -- what is proposed, whole, as \`before\` is
-        quote          TEXT,                            -- the words a proposal of some words changes, to show them; NULL =
-                                                        -- the whole text
+                                                        -- note as its text, a term's entry (JSON); NULL = none
+        after          TEXT NOT NULL,                   -- what is proposed, whole, as \`before\` is; a new note's text
+        quote          TEXT,                            -- the words a proposal of some words changes, to show them; the
+                                                        -- words a new note is at. NULL = the whole text
         why            TEXT,                            -- why, in a line
         origin         TEXT NOT NULL CHECK (origin IN ('chat', 'draft', 'check', 'docx')),
         state          TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'canceled')),
@@ -313,8 +317,10 @@ export const MIGRATIONS: Migration[] = [
         closed_at      TEXT,
         result_version INTEGER,                         -- a translation taken: the paragraph's version it made
         created_at     TEXT NOT NULL DEFAULT (datetime('now')),
-        CHECK ((target = 'translation') = (segment_id IS NOT NULL) AND (segment_id IS NOT NULL) = (base_version IS NOT NULL)),
-        CHECK ((target = 'note') = (note_id IS NOT NULL)),
+        CHECK ((target IN ('translation', 'new_note')) = (segment_id IS NOT NULL) AND (segment_id IS NOT NULL) = (base_version IS NOT NULL)),
+        CHECK (CASE target WHEN 'note' THEN note_id IS NOT NULL WHEN 'new_note' THEN (note_id IS NOT NULL) = (state = 'done') ELSE note_id IS NULL END),
+        CHECK ((target = 'term') = (term IS NOT NULL) AND (term IS NULL OR term <> '')),
+        CHECK (target <> 'new_note' OR quote IS NOT NULL),
         CHECK (quote IS NULL OR quote <> ''),
         CHECK ((result_version IS NOT NULL) = (target = 'translation' AND state = 'done')),
         CHECK ((state = 'open' AND resolution IS NULL AND closed_at IS NULL)

@@ -458,13 +458,17 @@ describe("what Claude writes to the book", () => {
     })
   })
 
-  test("set, it is Claude's change under the tool call that made it; what was not named stays", async () => {
+  test("set through its card, it is proposed as Claude's and taken as the translator's; let in unasked by the book's rules, it is Claude's change; what was not named stays", async () => {
     const { book, writer, sql, ops } = await library()
     writer.execute("setGlossaryTerm", { bookId: 1, term: "inspector", translation: "감찰관", aliases: "검사관", kind: "person" })
-    const made = makeWrite({ book, writer }, "set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }, "toolu_9")
+    const made = allowed({ book, writer }, "set_glossary_term", { term: "inspector", translation: "감독관", expectTranslation: "감찰관" }, "toolu_9")
     assert.deepEqual(made, { term: "inspector", translation: "감독관", aliases: "검사관", kind: "person" })
     assert.deepEqual({ ...term(sql, "inspector") }, { term: "inspector", translation: "감독관", aliases: "검사관", kind: "person" })
-    assert.deepEqual(ops().at(-1), { name: "setGlossaryTerm", actor: "agent", tool_use_id: "toolu_9", segment_ids: "[]" })
+    assert.deepEqual(ops().slice(-2).map((o) => [o.name, o.actor, o.tool_use_id]), [["propose", "agent", "toolu_9"], ["acceptProposal", "translator", "toolu_9"]])
+    // the glossary's `auto`: no card, nothing proposed — written as Claude's
+    makeWrite({ book, writer }, "set_glossary_term", { term: "inspector", translation: "감시관", expectTranslation: "감독관" }, "toolu_10")
+    assert.equal(term(sql, "inspector")?.translation, "감시관")
+    assert.deepEqual(ops().at(-1), { name: "setGlossaryTerm", actor: "agent", tool_use_id: "toolu_10", segment_ids: "[]" })
   })
 
   test("what cannot be set is refused, saying why: changed since it was read, already so, a term written otherwise, no form", async () => {
@@ -490,13 +494,13 @@ describe("what Claude writes to the book", () => {
     assert.deepEqual((segments[1] as { notes?: unknown }).notes, [{ id: FIXTURE_NOTE.id, kind: "author", source: FIXTURE_NOTE.body, body: null, placedAt: null }])
   })
 
-  test("a translator's note at words of the translation is shown, then made as Claude's — placed at them, under the tool call", async () => {
+  test("a translator's note at words of the translation is shown and proposed, then, allowed, taken as the translator's — placed at them, under the tool call", async () => {
     const { book, writer, sql, row, ops } = await library()
     const input = { id: 2, quote: "등불", body: "가스등이었다.", expectVersion: Number(row(2).version) }
     assert.deepEqual(previewWrite(book, "add_translator_note", input), { kind: "note", segmentId: 2, noteId: null, noteKind: "translator", quote: "등불", source: null, before: null, after: "가스등이었다." })
-    const made = makeWrite({ book, writer }, "add_translator_note", input, "toolu_n1") as { id: number }
+    const made = allowed({ book, writer }, "add_translator_note", input, "toolu_n1") as { id: number }
     assert.deepEqual(noteRow(sql, made.id), { id: made.id, segment_id: 2, kind: "translator", tgt_exact: "등불", body_target: "가스등이었다." })
-    assert.deepEqual(ops().at(-1), { name: "addNote", actor: "agent", tool_use_id: "toolu_n1", segment_ids: "[2]" })
+    assert.deepEqual(ops().slice(-2), [{ name: "propose", actor: "agent", tool_use_id: "toolu_n1", segment_ids: "[2]" }, { name: "acceptProposal", actor: "translator", tool_use_id: "toolu_n1", segment_ids: "[2]" }])
   })
 
   test("a translator's note that cannot be placed is refused, saying why", async () => {

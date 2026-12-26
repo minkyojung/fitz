@@ -30,6 +30,9 @@ export function findTerms<E extends GlossaryEntry>(text: string, entries: E[]): 
     .sort((a, b) => a.start - b.start || b.end - a.end)
 }
 
+/** An entry's other forms as they are kept: each without the space around it, once, separated by commas. */
+export const tidyAliases = (aliases: string | null) => [...new Set(acceptedForms({ term: "", translation: "", aliases }))].join(", ")
+
 /** The Korean forms a translation may use for an entry: its agreed translation, then its aliases. */
 export const acceptedForms = (entry: GlossaryEntry): string[] =>
   [entry.translation, ...(entry.aliases ?? "").split(",")].map((form) => form.trim()).filter(Boolean)

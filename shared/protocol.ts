@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 51
+export const PROTOCOL_VERSION = 52
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -118,6 +118,9 @@ const agreed = {
 }
 export const GlossaryTerm = z.strictObject({ term: z.string(), ...agreed })
 export type GlossaryTerm = z.infer<typeof GlossaryTerm>
+/** A term's entry, without the term: what a proposal of it holds (docs/proposals.md §4). */
+export const TermEntry = z.strictObject(agreed)
+export type TermEntry = z.infer<typeof TermEntry>
 /** A term, and where it is in the book: in how many paragraphs of the source, and the first of them. */
 export const GlossaryTermInBook = GlossaryTerm.extend({ mentions: z.int(), first: z.strictObject({ segmentId: z.int(), chapterId: z.int() }).nullable() })
 export type GlossaryTermInBook = z.infer<typeof GlossaryTermInBook>
@@ -245,8 +248,9 @@ export const TriageItem = z.strictObject({
   /** Its name: source:120, note:37, check:88:term:inspector. */
   key: z.string(),
   kind: z.enum(TRIAGE_KINDS),
-  segmentId: z.int(),
-  chapterId: z.int(),
+  /** Where it is; none for what is of no paragraph — a glossary term proposed — which comes before the book's. */
+  segmentId: z.int().nullable(),
+  chapterId: z.int().nullable(),
   /** One line: what changed in the source, the note's first line, the term and its forms, what a proposal changes. */
   title: z.string(),
   /** The source's words it points to — a check's term — to find where else the book has them. */
@@ -274,11 +278,14 @@ export type TriageItem = z.infer<typeof TriageItem>
  *  it out (shared/merge-text.ts), so that what is shown is what is written. */
 export const ProposalView = z.strictObject({
   id: z.int(),
-  target: z.enum(["translation", "note"]),
-  /** Its paragraph — a note's, where the note is now — and chapter; none for a note taken away since. */
+  target: z.enum(["translation", "note", "new_note", "term"]),
+  /** Its paragraph — a note's, where the note is now — and chapter; none for a glossary term, or a note taken away since. */
   segmentId: z.int().nullable(),
   chapterId: z.int().nullable(),
+  /** The note whose text it is; a new note's, once taken. */
   noteId: z.int().nullable(),
+  /** A glossary term's: the term. */
+  term: z.string().nullable(),
   origin: z.enum(PROPOSAL_ORIGINS),
   /** Who proposed it, as the change log has it; Claude's at which model, in which conversation. */
   by: z.enum(["translator", "agent"]).nullable(),
@@ -286,7 +293,8 @@ export const ProposalView = z.strictObject({
   conversationId: z.string().nullable(),
   why: z.string().nullable(),
   quote: z.string().nullable(),
-  /** The texts: then (none: there was none), proposed, and now. */
+  /** The texts: then (none: there was none), proposed, and now — a new note's are the translation then and now, and the
+   *  note; a term's are its entry, in a line. */
   before: z.string().nullable(),
   after: z.string(),
   now: z.string().nullable(),
@@ -511,9 +519,10 @@ export const REQUESTS = {
   /** A proposal as Triage shows it, with what taking it now would write. */
   getProposal: { params: z.strictObject({ id: z.int() }), result: ProposalView },
   /** Take a proposal into the book (docs/proposals.md §4), as it is — laid on the text there now where that changed
-   *  since — or as the translator edited it: a translation's document, a note's text. Over what the translator read: a
-   *  translation's paragraph at `expectVersion`, a note's text `was`; an edit says which. Written as the translator's. */
-  acceptProposal: { params: z.strictObject({ id: z.int(), edited: z.union([Doc, z.string()]).optional(), expectVersion: z.int().optional(), was: z.string().nullable().optional() }), result: z.null() },
+   *  since — or as the translator edited it: a translation's document, a note's text, a term's entry. Over what the
+   *  translator read: a paragraph at `expectVersion` (a translation, a new note), a note's text or a term's entry `was`;
+   *  an edit says which. Written as the translator's. */
+  acceptProposal: { params: z.strictObject({ id: z.int(), edited: z.union([Doc, z.string(), TermEntry]).optional(), expectVersion: z.int().optional(), was: z.union([z.string(), TermEntry]).nullable().optional() }), result: z.null() },
   /** Turn a proposal down. It is kept. */
   rejectProposal: { params: z.strictObject({ id: z.int() }), result: z.null() },
   /** Open again a proposal turned down. */

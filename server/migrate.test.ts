@@ -343,27 +343,40 @@ describe("migrating a book", () => {
     try {
       after.exec("PRAGMA foreign_keys = ON")
       const segment = Number(one(after, "SELECT min(id) FROM segment"))
-      const add = after.prepare("INSERT INTO proposal(target, segment_id, note_id, base_version, before, after, quote, origin, state, resolution, closed_at, result_version) VALUES (?, ?, ?, ?, NULL, 'x', ?, ?, ?, ?, ?, ?)")
+      const add = after.prepare("INSERT INTO proposal(target, segment_id, note_id, term, base_version, before, after, quote, origin, state, resolution, closed_at, result_version) VALUES (?, ?, ?, ?, ?, NULL, 'x', ?, ?, ?, ?, ?, ?)")
       const at = "2026-12-28 09:00:00"
-      add.run("translation", segment, null, 7, "감찰관", "chat", "done", "edited", at, 9)
-      add.run("note", null, 37, null, null, "docx", "canceled", "rejected", at, null)
+      add.run("translation", segment, null, null, 7, "감찰관", "chat", "done", "edited", at, 9)
+      add.run("note", null, 37, null, null, null, "docx", "canceled", "rejected", at, null)
       // a note's number is no key: a translator's note taken away leaves its proposals as they were
-      add.run("note", null, 999_999_999, null, null, "check", "open", null, null, null)
+      add.run("note", null, 999_999_999, null, null, null, "check", "open", null, null, null)
+      // a new note is at words of a paragraph, and is a note once taken; a term is of none
+      add.run("new_note", segment, null, null, 7, "등불", "chat", "open", null, null, null)
+      add.run("new_note", segment, 41, null, 7, "등불", "chat", "done", "accepted", at, null)
+      add.run("term", null, null, "inspector", null, null, "chat", "open", null, null, null)
       const wrong: [string, (string | number | null)[]][] = [
-        ["a translation is of a paragraph, at its version", ["translation", null, null, 7, null, "chat", "open", null, null, null]],
-        ["and says at which", ["translation", segment, null, null, null, "chat", "open", null, null, null]],
-        ["a note's paragraph is the note's own", ["note", segment, 37, 7, null, "chat", "open", null, null, null]],
-        ["a note is named", ["note", null, null, null, null, "chat", "open", null, null, null]],
-        ["it comes from somewhere known", ["translation", segment, null, 7, null, "mail", "open", null, null, null]],
-        ["the words it changes are some words", ["translation", segment, null, 7, "", "chat", "open", null, null, null]],
-        ["a translation taken says the version it made", ["translation", segment, null, 7, null, "chat", "done", "accepted", at, null]],
-        ["no other does", ["note", null, 37, null, null, "chat", "done", "accepted", at, 9]],
-        ["one turned down is rejected", ["note", null, 37, null, null, "chat", "canceled", "dropped", at, null]],
-        ["and says when", ["note", null, 37, null, null, "chat", "canceled", "rejected", null, null]],
-        ["one open has no reason", ["note", null, 37, null, null, "chat", "open", "rejected", null, null]],
+        ["a translation is of a paragraph, at its version", ["translation", null, null, null, 7, null, "chat", "open", null, null, null]],
+        ["and says at which", ["translation", segment, null, null, null, null, "chat", "open", null, null, null]],
+        ["a note's paragraph is the note's own", ["note", segment, 37, null, 7, null, "chat", "open", null, null, null]],
+        ["a note is named", ["note", null, null, null, null, null, "chat", "open", null, null, null]],
+        ["a new note is at some words", ["new_note", segment, null, null, 7, null, "chat", "open", null, null, null]],
+        ["of a paragraph", ["new_note", null, null, null, null, "등불", "chat", "open", null, null, null]],
+        ["it is a note only once taken", ["new_note", segment, 41, null, 7, "등불", "chat", "open", null, null, null]],
+        ["and once taken it is one", ["new_note", segment, null, null, 7, "등불", "chat", "done", "accepted", at, null]],
+        ["a term is named", ["term", null, null, null, null, null, "chat", "open", null, null, null]],
+        ["by some words", ["term", null, null, "", null, null, "chat", "open", null, null, null]],
+        ["and is of no paragraph", ["term", segment, null, "inspector", 7, null, "chat", "open", null, null, null]],
+        ["nor note", ["term", null, 37, "inspector", null, null, "chat", "open", null, null, null]],
+        ["only a term is named so", ["translation", segment, null, "inspector", 7, null, "chat", "open", null, null, null]],
+        ["it comes from somewhere known", ["translation", segment, null, null, 7, null, "mail", "open", null, null, null]],
+        ["the words it changes are some words", ["translation", segment, null, null, 7, "", "chat", "open", null, null, null]],
+        ["a translation taken says the version it made", ["translation", segment, null, null, 7, null, "chat", "done", "accepted", at, null]],
+        ["no other does", ["note", null, 37, null, null, null, "chat", "done", "accepted", at, 9]],
+        ["one turned down is rejected", ["note", null, 37, null, null, null, "chat", "canceled", "dropped", at, null]],
+        ["and says when", ["note", null, 37, null, null, null, "chat", "canceled", "rejected", null, null]],
+        ["one open has no reason", ["note", null, 37, null, null, null, "chat", "open", "rejected", null, null]],
       ]
       for (const [why, row] of wrong) assert.throws(() => add.run(...row), /CHECK/, why)
-      assert.throws(() => add.run("translation", 999_999_999, null, 7, null, "chat", "open", null, null, null), /FOREIGN KEY/)
+      assert.throws(() => add.run("translation", 999_999_999, null, null, 7, null, "chat", "open", null, null, null), /FOREIGN KEY/)
     } finally {
       after.close()
     }

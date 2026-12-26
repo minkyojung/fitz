@@ -46,9 +46,11 @@ describe("proposals", () => {
     const ops = () => sql.prepare("SELECT name, actor, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
     const paragraph = (id: number) => ({ ...sql.prepare("SELECT target_text, status, version FROM segment WHERE id = ?").get(id) })
     const noteBody = (id: number) => sql.prepare("SELECT body_target FROM note WHERE id = ?").get(id)?.body_target
+    /** A paragraph's translator's notes, where each is placed. */
+    const translatorNotes = (segmentId: number) => sql.prepare("SELECT id, kind, tgt_exact, tgt_start, body_target FROM note WHERE segment_id = ? AND kind = 'translator' ORDER BY id").all(segmentId).map((r) => ({ ...r }))
     const propose = (params: Record<string, unknown>) => (writer.execute("propose", { origin: "chat", ...params }, CLAUDE) as { id: number }).id
     const refused = (status: number, name: string, params: Record<string, unknown>) => assert.throws(() => writer.execute(name, params), refusedWith(status), `${name} ${JSON.stringify(params)}`)
-    return { writer, book, sql, rows, row, ops, paragraph, noteBody, propose, refused }
+    return { writer, book, sql, rows, row, ops, paragraph, noteBody, translatorNotes, propose, refused }
   }
 
   test("a translation proposed is not the book's; taken as it is, it is the translator's draft in the same change, and one ⌘Z takes back both", async () => {
@@ -58,7 +60,7 @@ describe("proposals", () => {
     assert.deepEqual(paragraph(1), was, "the book is as it was")
     const proposed = row(id)
     assert.deepEqual({ ...proposed, created_at: typeof proposed.created_at }, {
-      id, target: "translation", segment_id: 1, note_id: null, base_version: was.version, before: JSON.stringify(doc("감독관이 왔다.")), after: JSON.stringify(doc("감찰관이 왔다.")),
+      id, target: "translation", segment_id: 1, note_id: null, term: null, base_version: was.version, before: JSON.stringify(doc("감독관이 왔다.")), after: JSON.stringify(doc("감찰관이 왔다.")),
       quote: "감찰관", why: "The glossary has 감찰관.", origin: "chat", state: "open", resolution: null, closed_at: null, result_version: null, created_at: "string",
     })
 
@@ -200,6 +202,74 @@ describe("proposals", () => {
     assert.deepEqual([paragraph(1).target_text, paragraph(1).status], ["감독관이 왔다.", "reviewed"])
     while (writer.redo() !== null);
     assert.deepEqual([paragraph(1).target_text, noteBody(39)], ["검사관이 문 앞에 왔다.", "큰 배가 드나드는 항구"])
+  })
+
+  test("a new note proposed at some words: taken there as the translator's, where the words are once in the translation now; taken back, the note is gone", async () => {
+    const { writer, row, paragraph, translatorNotes: notesOf, propose, refused } = await fixture()
+    const at = Number(paragraph(1).version)
+    const id = propose({ target: "new_note", segmentId: 1, expectVersion: at, quote: "감독관", after: "검사하는 관리." })
+    assert.deepEqual([row(id).target, row(id).segment_id, row(id).note_id, row(id).quote, row(id).after], ["new_note", 1, null, "감독관", "검사하는 관리."])
+    // where to be is words found once in the translation read
+    for (const [status, params] of [
+      [400, { target: "new_note", segmentId: 1, expectVersion: at, quote: "없는 말", after: "x" }],
+      [400, { target: "new_note", segmentId: 1, expectVersion: at, quote: "감독관이\n", after: "x" }],
+      [409, { target: "new_note", segmentId: 1, expectVersion: at - 1, quote: "감독관", after: "x" }],
+      [400, { target: "new_note", segmentId: 1, expectVersion: at, after: "x" }],
+    ] as const) assert.throws(() => writer.execute("propose", { origin: "chat", ...params }, CLAUDE), refusedWith(status), JSON.stringify(params))
+
+    // the translation changed elsewhere since: the words are there once, and it is placed at them
+    writer.execute("updateSegment", { id: 1, targetDoc: doc("어제 감독관이 왔다.") })
+    refused(400, "acceptProposal", { id, edited: "고친 주" })
+    writer.execute("acceptProposal", { id, expectVersion: paragraph(1).version })
+    const [made] = notesOf(1)
+    assert.deepEqual([made!.tgt_exact, made!.tgt_start, made!.body_target, made!.kind], ["감독관", 3, "검사하는 관리.", "translator"])
+    assert.deepEqual([row(id).state, row(id).resolution, row(id).note_id], ["done", "accepted", made!.id])
+    // taken back, the note is gone and the proposal is of none again; done again, it is back under its number
+    writer.undo()
+    assert.deepEqual([notesOf(1).length, row(id).state, row(id).note_id], [0, "open", null])
+    writer.redo()
+    assert.deepEqual([notesOf(1)[0]!.id, row(id).note_id], [made!.id, made!.id])
+
+    // the words gone since, or there twice: no place to be at
+    const gone = propose({ target: "new_note", segmentId: 1, expectVersion: paragraph(1).version, quote: "어제", after: "그 전날." })
+    writer.execute("updateSegment", { id: 1, targetDoc: doc("감독관이 왔다.") })
+    refused(409, "acceptProposal", { id: gone })
+    writer.execute("updateSegment", { id: 1, targetDoc: doc("어제 감독관이 왔다. 어제였다.") })
+    refused(409, "acceptProposal", { id: gone })
+  })
+
+  test("a glossary term's entry proposed: taken whole over the entry it was proposed over, as the translator's; a new term too; changed since, it is the translator's", async () => {
+    const { writer, sql, row, ops, propose, refused } = await fixture()
+    const entry = (term: string) => ({ ...sql.prepare("SELECT translation, aliases, kind FROM glossary WHERE term = ?").get(term) })
+    writer.execute("setGlossaryTerm", { bookId: 1, term: "inspector", translation: "감찰관", aliases: "검사관", kind: "person" })
+    const was = { translation: "감찰관", aliases: "검사관", kind: "person" } as const
+    const change = propose({ target: "term", term: "inspector", was, after: { translation: "감독관", aliases: " 검사관 , 감찰관 ", kind: "person" }, why: "As the author uses it." })
+    assert.deepEqual([row(change).term, row(change).segment_id, JSON.parse(String(row(change).before)), JSON.parse(String(row(change).after))], ["inspector", null, was, { translation: "감독관", aliases: "검사관, 감찰관", kind: "person" }])
+    const fresh = propose({ target: "term", term: "harbour", was: null, after: { translation: "항구", aliases: "", kind: "place" } })
+    for (const [status, params] of [
+      [409, { target: "term", term: "inspector", was: null, after: was }],
+      [409, { target: "term", term: "inspector", was: { ...was, translation: "검사관" }, after: was }],
+      [400, { target: "term", term: "inspector", was, after: was }],
+    ] as const) assert.throws(() => writer.execute("propose", { origin: "chat", ...params }, CLAUDE), refusedWith(status), JSON.stringify(params))
+
+    writer.execute("acceptProposal", { id: change })
+    assert.deepEqual(entry("inspector"), { translation: "감독관", aliases: "검사관, 감찰관", kind: "person" })
+    writer.execute("acceptProposal", { id: fresh, edited: { translation: "항만", aliases: "", kind: "place" }, was: null })
+    assert.deepEqual([entry("harbour"), row(fresh).resolution], [{ translation: "항만", aliases: "", kind: "place" }, "edited"])
+    assert.deepEqual(ops().slice(-2).map((o) => [o.name, o.actor]), [["acceptProposal", "translator"], ["acceptProposal", "translator"]])
+
+    // the entry changed since: not taken over it; an edit says the entry it was made over
+    const other = propose({ target: "term", term: "inspector", was: { translation: "감독관", aliases: "검사관, 감찰관", kind: "person" }, after: { translation: "조사관", aliases: "", kind: "person" } })
+    writer.execute("setGlossaryTerm", { bookId: 1, term: "inspector", translation: "감시관", aliases: "", kind: "person" })
+    refused(409, "acceptProposal", { id: other })
+    refused(400, "acceptProposal", { id: other, edited: { translation: "조사관", aliases: "", kind: "person" } })
+    refused(409, "acceptProposal", { id: other, edited: { translation: "조사관", aliases: "", kind: "person" }, was: { translation: "감독관", aliases: "", kind: "person" } })
+    refused(400, "acceptProposal", { id: other, expectVersion: 1 })
+
+    // all taken back: the glossary as it was, a new term gone
+    while (writer.undo() !== null);
+    assert.deepEqual([entry("inspector"), entry("harbour")], [{}, {}])
+    assert.deepEqual([row(change).state, row(fresh).state], ["open", "open"])
   })
 
   test("a translation proposed goes with its paragraph through a merge and back; over a paragraph changed by it, it is not taken", async () => {
