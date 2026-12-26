@@ -382,6 +382,53 @@ describe("migrating a book", () => {
     }
   })
 
+  test("version 12 lets the editor be who wrote a change and a memo, and nothing else changes: every row under its id, the indexes, the tables' other rules, a reply's memo", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 11) })
+    // a memo with a reply, which points at it: both are to come through
+    const seed = new DatabaseSync(path)
+    const first = Number(one(seed, "SELECT min(id) FROM segment"))
+    const asked = Number(seed.prepare("INSERT INTO comment(segment_id, side, body) VALUES (?, 'target', '물음')").run(first).lastInsertRowid)
+    seed.prepare("INSERT INTO comment(segment_id, side, body, parent_id) VALUES (?, 'target', '답', ?)").run(first, asked)
+    seed.close()
+    const rowsOf = (path: string) => (JSON.parse(dump(path)) as { rows: [string, unknown[]][] }).rows
+    const objects = (db: DatabaseSync) => db.prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map((r) => ({ ...r }))
+    const was = rowsOf(path)
+    const before = new DatabaseSync(path, { readOnly: true })
+    const wasObjects = objects(before)
+    const [ops, memos] = [Number(one(before, "SELECT count(*) FROM ops")), Number(one(before, "SELECT count(*) FROM comment"))]
+    before.close()
+    assert.ok(ops > 100 && memos > 0, "the development copy's own change log and memos")
+
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 12) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 11, to: 12 })
+    assert.deepEqual(rowsOf(path), was, "every row of every table as it was")
+    const after = new DatabaseSync(path)
+    try {
+      after.exec("PRAGMA foreign_keys = ON")
+      assert.deepEqual(objects(after), wasObjects, "the same tables and indexes, and none left over")
+      assert.equal(Number(one(after, `SELECT count(*) FROM comment WHERE parent_id = ${asked}`)), 1, "the reply came through, at its memo")
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      // the editor writes now; nobody else new does
+      const change = after.prepare("INSERT INTO ops(name, params, inverse_name, inverse_params, segment_ids, actor) VALUES ('x', '{}', 'x', '{}', '[]', ?)")
+      change.run("editor")
+      assert.throws(() => change.run("robot"), /CHECK/)
+      const memo = after.prepare("INSERT INTO comment(segment_id, side, body, author, parent_id) VALUES (?, ?, '말', ?, ?)")
+      const editors = Number(memo.run(segment, "target", "editor", null).lastInsertRowid)
+      assert.throws(() => memo.run(segment, "target", "robot", null), /CHECK/)
+      // the tables' other rules stand
+      assert.throws(() => memo.run(segment, "middle", "translator", null), /CHECK/)
+      assert.throws(() => after.prepare("INSERT INTO comment(segment_id, side, body, kind) VALUES (?, 'target', '말', 'gossip')").run(segment), /CHECK/)
+      // a reply points at its memo, and goes with it
+      const reply = Number(memo.run(segment, "target", "translator", editors).lastInsertRowid)
+      assert.throws(() => memo.run(segment, "target", "translator", 999_999_999), /FOREIGN KEY/)
+      after.prepare("DELETE FROM comment WHERE id = ?").run(editors)
+      assert.equal(after.prepare("SELECT 1 FROM comment WHERE id = ?").get(reply), undefined)
+    } finally {
+      after.close()
+    }
+  })
+
   test("a book already migrated is left alone, and no backup is made", async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir })

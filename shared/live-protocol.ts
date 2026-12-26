@@ -15,7 +15,7 @@ export const BookChange = z.strictObject({
   /** The paragraphs it touched. */
   segmentIds: z.array(z.int()),
   kind: z.enum(["do", "undo", "redo"]),
-  actor: z.enum(["translator", "agent"]),
+  actor: z.enum(["translator", "agent", "editor"]),
 })
 export type BookChange = z.infer<typeof BookChange>
 

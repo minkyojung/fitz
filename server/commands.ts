@@ -22,9 +22,10 @@ import { WIKI_INBOX } from "./wiki-inbox.ts"
 import { POLICY } from "./policy.ts"
 import { PROPOSALS } from "./proposals.ts"
 
-/** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
+/** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the
+ *  agent's, what comes back in the editor's Word file the editor's (docs/proposals.md §5). */
 export interface By {
-  actor: "translator" | "agent"
+  actor: "translator" | "agent" | "editor"
   /** Claude's change carries the id of the tool call that made it, and so does the translator's answer on that call's
    *  card — taking or turning down what it proposed (docs/proposals.md §4): both are the conversation's, taken back
    *  from it, and not by the translator's own undo. */
@@ -167,14 +168,16 @@ function touches(row: Row): string[] {
 const STACKS = {
   translator: "actor = 'translator' AND tool_use_id IS NULL",
   conversation: "(actor = 'agent' OR tool_use_id IS NOT NULL)",
+  /** The editor's: their own, taken back with what came back from them. */
+  editor: "actor = 'editor'",
 }
-const stackOf = (by: By) => (by.actor === "translator" && by.toolUseId === undefined ? STACKS.translator : STACKS.conversation)
+const stackOf = (by: By) => (by.actor === "editor" ? STACKS.editor : by.actor === "translator" && by.toolUseId === undefined ? STACKS.translator : STACKS.conversation)
 
 const summary = (row: Row): Change => ({
   id: Number(row.id),
   name: String(row.name),
   segmentIds: JSON.parse(String(row.segment_ids)) as number[],
-  actor: row.actor === "agent" ? "agent" : "translator",
+  actor: row.actor === "agent" || row.actor === "editor" ? row.actor : "translator",
 })
 
 export type Writer = ReturnType<typeof openWriter>
@@ -234,7 +237,7 @@ export function openWriter(path: string) {
         const key = touches(later).find((k) => mine.has(k))
         if (!key) continue
         const what = key.startsWith("seg:") ? `¶${key.slice(4)}` : key.startsWith("term:") ? `the glossary term “${paramOf(later, "term")}”` : key.startsWith("proposal:") ? "the proposal" : "the note"
-        throw new RequestError(409, `${later.actor === "agent" ? "Claude" : "You"} changed ${what} after this`)
+        throw new RequestError(409, `${later.actor === "agent" ? "Claude" : later.actor === "editor" ? "The editor" : "You"} changed ${what} after this`)
       }
     }
     /** Undo (`to` 1) or redo (`to` 0) `by`'s change: the last standing, or the one taken back last. Never one at or below the floor. */
@@ -256,7 +259,7 @@ export function openWriter(path: string) {
     return {
       /** Run a command as a new change by `by`: log it, end that writer's redo, mark the book edited. Returns the command's result. */
       execute(name: string, params: unknown, by: By = TRANSLATOR): unknown {
-        if (by.actor !== "translator" && by.actor !== "agent") throw new Error(`a change is the translator's or the agent's, not ${String(by.actor)}`)
+        if (by.actor !== "translator" && by.actor !== "agent" && by.actor !== "editor") throw new Error(`a change is the translator's, the agent's or the editor's, not ${String(by.actor)}`)
         let change: BookChange | null = null
         const result = inTransaction(() => {
           const done = run(name, params)

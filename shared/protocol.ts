@@ -7,7 +7,7 @@ import { Failure } from "./checks.ts"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 54
+export const PROTOCOL_VERSION = 55
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -174,7 +174,7 @@ export const Memo = z.strictObject({
   external: z.boolean(),
   /** Decided, with the reason in its words: it stays, and leaves the app all the same if it is external. */
   done: z.boolean(),
-  author: z.enum(["translator", "agent"]),
+  author: z.enum(["translator", "agent", "editor"]),
   createdAt: z.string(),
 })
 export type Memo = z.infer<typeof Memo>
@@ -289,7 +289,7 @@ export const ProposalView = z.strictObject({
   term: z.string().nullable(),
   origin: z.enum(PROPOSAL_ORIGINS),
   /** Who proposed it, as the change log has it; Claude's at which model, in which conversation. */
-  by: z.enum(["translator", "agent"]).nullable(),
+  by: z.enum(["translator", "agent", "editor"]).nullable(),
   model: z.string().nullable(),
   conversationId: z.string().nullable(),
   why: z.string().nullable(),
@@ -486,7 +486,7 @@ export const Change = z.strictObject({
   name: z.string(),
   /** The paragraphs it touched. */
   segmentIds: z.array(z.int()),
-  actor: z.enum(["translator", "agent"]),
+  actor: z.enum(["translator", "agent", "editor"]),
 })
 export type Change = z.infer<typeof Change>
 

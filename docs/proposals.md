@@ -114,7 +114,7 @@ fitz의 단위는 **글 하나**다: 문단의 번역문, 또는 역주 하나�
 | `result_version` | 받았을 때 생긴 문단 버전. 고쳐서 받았으면 최종 글은 `translationAt(segment, result_version)`으로 찾는다 (0단계) |
 | `created_at` | 때(UTC) |
 
-- **쓴 이는 열로 두지 않는다.** 제안을 만드는 것도 명령이라 `ops`에 쓴 이, 모델, 대화가 남는다. `ops.actor`에 **`editor`**를 더한다(지금은 `translator`, `agent`). 돌아온 docx를 읽어 만든 제안의 쓴 이는 편집자다.
+- **쓴 이는 열로 두지 않는다.** 제안을 만드는 것도 명령이라 `ops`에 쓴 이, 모델, 대화가 남는다. `ops.actor`에 **`editor`**를 더한다(책 버전 12, WIL-383에서 만듦. `comment.author`도). 돌아온 docx를 읽어 만든 제안의 쓴 이는 편집자다. 편집자의 변경은 되돌리기도 따로다: 번역가의 ⌘Z도, 대화의 Undo도 그것을 되돌리지 않는다(`server/commands.ts`의 `STACKS`). 편집자의 것을 들여오는 길(돌아온 docx 읽기)은 마일스톤 6이다.
 - **받는 것은 번역가의 쓰기다.** `acceptProposal`은 한 명령 안에서 번역문(`updateSegment`)이나 역주(`setNote`)를 `actor: translator`로 쓰고 제안의 상태를 바꾼다. 한 명령, 한 ⌘Z. 책에 들어간 글의 쓴 이는 늘 번역가이고, 그 글이 어느 제안에서 왔는지는 제안 표가 안다. 쓰는 명령은 그 단계로 기록되어(`ops`의 `step`), 다시 하기가 같은 글을 쓰고 ⌘Z가 그 글을 되돌린다(바구니의 받기와 같은 틀). 번역문은 Claude의 쓰기처럼 초벌(`draft`)로 들어간다: 문단을 확정하는 것은 따로 하는 번역가의 일이다.
 - **고쳐서 받기**: 번역문은 문서로, 역주는 글로 고친 것을 함께 보낸다. 제안한 글과 같으면 `accepted`, 다르면 `edited`. 빈 글은 받지 않는다(그것은 거절이다). 지금 글과 같아 바뀌는 것이 없어도 받지 않는다.
 - **명령**: `propose`(Claude의 도구와 docx 읽기가 부름. 화면의 요청이 아니다), `acceptProposal`(그대로, 또는 고친 글과 함께), `rejectProposal`, `reopenProposal`(거절한 것만 연다. 받은 것은 ⌘Z로 되돌린다, `docs/states.md` §2), 그리고 ⌘Z만 쓰는 `unpropose`, `unacceptProposal`(`server/proposals.ts`). 쓰기 명령 `updateSegment`는 받기가 단계로 부를 수 있게 `server/segments.ts`로 옮겼다.

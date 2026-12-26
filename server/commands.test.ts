@@ -243,6 +243,22 @@ describe("writing to a book", () => {
     assert.equal(row(4).status, "draft")
   })
 
+  test("the editor's change is the editor's: on an undo of its own, kept as theirs, and named when it stands in the way", async () => {
+    const { update, writer, row, sql } = await fixture()
+    const EDITOR = { actor: "editor" } as const
+    update({ id: 3, targetDoc: doc("번역자의 것") })
+    update({ id: 3, targetDoc: doc("편집자의 것") }, EDITOR)
+    assert.equal(sql.prepare("SELECT actor FROM ops ORDER BY id DESC LIMIT 1").get()?.actor, "editor")
+    assert.equal(writer.undo(CLAUDE), null, "not the conversation's")
+    assert.throws(() => writer.undo(), refused(409, "The editor changed ¶3 after this"))
+    assert.equal(writer.undo(EDITOR)?.actor, "editor")
+    assert.equal(row(3).target_text, "번역자의 것")
+    assert.equal(writer.undo()?.actor, "translator")
+    // only a change of the editor's ends the editor's redo
+    assert.equal(writer.redo(EDITOR)?.actor, "editor")
+    assert.equal(row(3).target_text, "편집자의 것")
+  })
+
   test("a new change ends its own writer's redo, and only that", async () => {
     const { update, writer, count, row } = await fixture()
     update({ id: 3, text: "Claude's ¶3" }, CLAUDE)

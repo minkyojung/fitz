@@ -331,7 +331,35 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX proposal_note ON proposal(note_id);`)
     },
   },
+  {
+    // The editor is a writer (docs/proposals.md §4, §5): what comes back from them in Word is theirs, kept so — in the
+    // change log (`ops.actor`) and on memos (`comment.author`). SQLite cannot change a CHECK, so each of the two tables is
+    // made again — from its own CREATE statement as this book has it (the prototype added columns as it went, so books
+    // differ), with only that CHECK widened — its rows copied under their ids, its indexes and triggers made again.
+    to: 12,
+    name: "the editor as a writer",
+    up(db) {
+      letTheEditorWrite(db, "ops", "actor")
+      letTheEditorWrite(db, "comment", "author")
+    },
+  },
 ]
+
+/** Let the editor be the writer named in `column` of `table`: the table made again from its own CREATE statement with
+ *  only the CHECK of that column widened. The old table is renamed first: renamed, a memo's reply points at the old
+ *  table's memos, and taking the old table away takes nothing from the new. */
+function letTheEditorWrite(db: DatabaseSync, table: "ops" | "comment", column: "actor" | "author") {
+  const sql = String(one(db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '${table}'`))
+  const check = new RegExp(`CHECK\\s*\\(\\s*${column}\\s+IN\\s*\\(\\s*'translator'\\s*,\\s*'agent'\\s*\\)\\s*\\)`, "g")
+  if (sql.match(check)?.length !== 1) throw new Error(`${table}.${column} is not as this app knows it: its CHECK of who wrote was not found once`)
+  const beside = db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name").all(table).map((r) => String(r.sql))
+  const old = `${table}_before_the_editor`
+  db.exec(`ALTER TABLE ${table} RENAME TO ${old}`)
+  db.exec(sql.replace(check, `CHECK (${column} IN ('translator', 'agent', 'editor'))`))
+  db.exec(`INSERT INTO ${table} SELECT * FROM ${old}`)
+  db.exec(`DROP TABLE ${old}`)
+  for (const made of beside) db.exec(made)
+}
 export const LATEST = MIGRATIONS.length
 
 export interface Migrated {
