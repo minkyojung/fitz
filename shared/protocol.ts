@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 49
+export const PROTOCOL_VERSION = 50
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -470,9 +470,10 @@ export const REQUESTS = {
   usesOf: { params: z.strictObject({ words: z.string().trim().min(1) }), result: Uses },
   /** The translations a paragraph had before the one it has, the last replaced first. */
   earlierTranslations: { params: z.strictObject({ segmentId: z.int() }), result: z.array(EarlierTranslation) },
-  /** Take a proposal into the book (docs/proposals.md §4), as it is or as the translator edited it: a translation's
-   *  document, a note's text. Written as the translator's, in the same change. */
-  acceptProposal: { params: z.strictObject({ id: z.int(), edited: z.union([Doc, z.string()]).optional() }), result: z.null() },
+  /** Take a proposal into the book (docs/proposals.md §4), as it is — laid on the text there now where that changed
+   *  since — or as the translator edited it: a translation's document, a note's text. Over what the translator read: a
+   *  translation's paragraph at `expectVersion`, a note's text `was`; an edit says which. Written as the translator's. */
+  acceptProposal: { params: z.strictObject({ id: z.int(), edited: z.union([Doc, z.string()]).optional(), expectVersion: z.int().optional(), was: z.string().nullable().optional() }), result: z.null() },
   /** Turn a proposal down. It is kept. */
   rejectProposal: { params: z.strictObject({ id: z.int() }), result: z.null() },
   /** Open again a proposal turned down. */

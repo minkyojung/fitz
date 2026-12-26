@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 
 import { docText } from "../shared/doc.ts"
+import { mergeDocs, mergeTexts } from "../shared/merge-text.ts"
 import { Doc, PROPOSAL_ORIGINS } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
 import { type Command, type Done, type Row, getSegment, sent } from "./command-kit.ts"
@@ -34,7 +35,8 @@ const Made = z.strictObject({
 type Made = z.infer<typeof Made>
 /** The write a taking makes, as logged: the command and what it was given, run again as it is. */
 const Step = z.strictObject({ name: z.enum(["updateSegment", "setNote"]), params: z.unknown(), segmentIds: z.array(z.int()) })
-const Accept = z.strictObject({ id: z.int(), edited: z.union([Doc, z.string()]).optional() })
+/** Taken as it is, or edited — over what the translator read: a translation's paragraph at its version, a note's text. */
+const Accept = z.strictObject({ id: z.int(), edited: z.union([Doc, z.string()]).optional(), expectVersion: z.int().optional(), was: z.string().nullable().optional() })
 /** As logged: done again with the write it made, at the time it first was. */
 const Accepted = z.strictObject({ id: z.int(), resolution: z.enum(["accepted", "edited"]), closedAt: z.string(), step: Step })
 const Unaccept = z.strictObject({ id: z.int(), step: Step })
@@ -120,9 +122,10 @@ export const PROPOSALS: Record<string, Command> = {
   },
 
   /** Take an open proposal into the book, as it is or edited: written as the translator's change — a translation as a
-   *  draft, as Claude's writes are, for confirming a paragraph is the translator's apart — in this same change. Refused
-   *  where the text is no longer the one the proposal was made over (a translation's or a note's: not the paragraph's
-   *  version). As logged, with the write it made. */
+   *  draft, as Claude's writes are, for confirming a paragraph is the translator's apart — in this same change. Laid on
+   *  the text there now where that changed since it was proposed (shared/merge-text.ts): refused where the two changed
+   *  the same words, unless edited. An edit is made over what the translator read, and refused where that is no longer
+   *  there. As logged, with the write it made. */
   acceptProposal(db, params) {
     let taken: z.infer<typeof Accepted>
     const step = (name: "updateSegment" | "setNote", done: Exclude<Done, { unchanged: true }>) => ({ name, params: done.forward, segmentIds: done.segmentIds })
@@ -138,25 +141,36 @@ export const PROPOSALS: Record<string, Command> = {
       cur = getProposal(db, p.id)
       isOpen(cur, "acceptProposal")
       if (p.edited !== undefined && !(typeof p.edited === "string" ? p.edited : docText(p.edited)).trim()) throw new RequestError(400, "acceptProposal: an edit cannot be empty; turn the proposal down instead")
+      const conflict = (what: string) => new RequestError(409, `${what} changed since it was proposed, in the words it changes: edit it in, or turn it down`)
       if (cur.target === "translation") {
         if (typeof p.edited === "string") throw new RequestError(400, "acceptProposal: a translation is edited as a document")
+        if (p.was !== undefined) throw new RequestError(400, "acceptProposal: a translation is read at its paragraph's version (expectVersion)")
+        const segment = getSegment(db, Number(cur.segment_id))
+        if (p.expectVersion !== undefined && segment.version !== p.expectVersion) throw new RequestError(409, `paragraph ${String(cur.segment_id)} changed since it was read`)
+        if (p.edited !== undefined && p.expectVersion === undefined) throw new RequestError(400, "acceptProposal: an edit says the version of the paragraph it was made over (expectVersion)")
         // the translation, not the version: a paragraph's version moves with its status, its source, a step taken back
         // and done again, where the text proposed over stands as it was
-        const segment = getSegment(db, Number(cur.segment_id))
-        const docOf = (stored: unknown) => (stored === null ? null : JSON.parse(String(stored)) as unknown)
-        if (!isDeepStrictEqual(docOf(segment.target_doc), docOf(cur.before))) throw new RequestError(409, `¶${String(cur.segment_id)}'s translation changed since it was proposed`)
+        const docOf = (stored: unknown): Doc | null => (stored === null ? null : Doc.parse(JSON.parse(String(stored))))
         const after = Doc.parse(JSON.parse(String(cur.after)))
-        const text = p.edited ?? after
+        const merged = mergeDocs(docOf(cur.before), after, docOf(segment.target_doc))
+        if (merged.kind === "conflict" && p.edited === undefined) throw conflict(`¶${String(cur.segment_id)}'s translation`)
+        const proposed = merged.kind === "merged" ? merged.value : merged.kind === "clean" ? after : null
+        const text = p.edited ?? proposed!
         done = write(db, { name: "updateSegment", params: { id: Number(cur.segment_id), targetDoc: text, status: "draft" } }, `¶${String(cur.segment_id)}`)
-        taken = { id: p.id, resolution: isDeepStrictEqual(text, after) ? "accepted" : "edited", closedAt: timeNow(db), step: step("updateSegment", done) }
+        taken = { id: p.id, resolution: proposed !== null && isDeepStrictEqual(text, proposed) ? "accepted" : "edited", closedAt: timeNow(db), step: step("updateSegment", done) }
       } else {
         if (p.edited !== undefined && typeof p.edited !== "string") throw new RequestError(400, "acceptProposal: a note is edited as its text")
+        if (p.expectVersion !== undefined) throw new RequestError(400, "acceptProposal: a note has no version: it is read by its text (was)")
         const note = getNote(db, Number(cur.note_id))
-        const before = cur.before === null ? null : String(cur.before)
-        if ((note.body_target === null ? null : String(note.body_target)) !== before) throw new RequestError(409, `note ${String(cur.note_id)} changed since it was proposed`)
-        const text = (p.edited as string | undefined)?.trim() ?? String(cur.after)
-        done = write(db, { name: "setNote", params: { id: Number(cur.note_id), body: text, was: { body: before } } }, `note ${String(cur.note_id)}`)
-        taken = { id: p.id, resolution: text === cur.after ? "accepted" : "edited", closedAt: timeNow(db), step: step("setNote", done) }
+        const body = note.body_target === null ? null : String(note.body_target)
+        if (p.was !== undefined && p.was !== body) throw new RequestError(409, `note ${String(cur.note_id)} changed since it was read`)
+        if (p.edited !== undefined && p.was === undefined) throw new RequestError(400, "acceptProposal: an edit says the note's text it was made over (was)")
+        const merged = mergeTexts(cur.before === null ? null : String(cur.before), String(cur.after), body)
+        if (merged.kind === "conflict" && p.edited === undefined) throw conflict(`note ${String(cur.note_id)}`)
+        const proposed = merged.kind === "merged" ? merged.value : merged.kind === "clean" ? String(cur.after) : null
+        const text = (p.edited as string | undefined)?.trim() ?? proposed!
+        done = write(db, { name: "setNote", params: { id: Number(cur.note_id), body: text, was: { body } } }, `note ${String(cur.note_id)}`)
+        taken = { id: p.id, resolution: text === proposed ? "accepted" : "edited", closedAt: timeNow(db), step: step("setNote", done) }
       }
     }
     close(db, cur, taken.resolution, taken.closedAt)

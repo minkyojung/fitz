@@ -1,6 +1,7 @@
 // Proposals (docs/proposals.md §4): a text proposed is not the book's until the translator takes it — as it is or
-// edited, written as the translator's in the same change, one ⌘Z for both; turned down, it is kept. What is no longer as
-// it was read or proposed over is refused, and so is what is no way between states. A translation and a note both.
+// edited, written as the translator's in the same change, one ⌘Z for both; turned down, it is kept. Over a text changed
+// since, it is laid on it where the two changed other words, and is the translator's where they met. What is no longer
+// as it was read is refused, and so is what is no way between states. A translation and a note both.
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -89,7 +90,7 @@ describe("proposals", () => {
     const first = propose({ target: "translation", segmentId: 3, expectVersion: paragraph(3).version, after: doc("밤이 내렸다.") })
     refused(400, "acceptProposal", { id: first, edited: "밤이 깊었다." })
     refused(400, "acceptProposal", { id: first, edited: doc("  ") })
-    writer.execute("acceptProposal", { id: first, edited: doc("밤이 깊었다.") })
+    writer.execute("acceptProposal", { id: first, edited: doc("밤이 깊었다."), expectVersion: paragraph(3).version })
     assert.deepEqual([paragraph(3).target_text, row(first).resolution], ["밤이 깊었다.", "edited"])
     // the text taken is found again by the version it made, whatever comes after
     assert.deepEqual(book.translationAt(3, Number(row(first).result_version)), doc("밤이 깊었다."))
@@ -148,7 +149,7 @@ describe("proposals", () => {
     assert.throws(() => writer.execute("propose", { target: "note", noteId: 39, was: "다른 글", after: "새 역주", origin: "chat" }, CLAUDE), refusedWith(409))
 
     refused(400, "acceptProposal", { id: mine, edited: doc("고친 역주") })
-    writer.execute("acceptProposal", { id: mine, edited: " 고친 역주 " })
+    writer.execute("acceptProposal", { id: mine, edited: " 고친 역주 ", was: "역주" })
     assert.deepEqual([noteBody(39), row(mine).resolution, row(mine).result_version], ["고친 역주", "edited", null])
     writer.execute("acceptProposal", { id: authors })
     assert.deepEqual([noteBody(38), row(authors).resolution], ["기록을 보라.", "accepted"])
@@ -164,6 +165,41 @@ describe("proposals", () => {
 
     while (writer.undo() !== null);
     assert.deepEqual([noteBody(39), noteBody(38), row(mine).state, row(authors).state, row(again).state], ["역주", null, "open", "open", "open"])
+  })
+
+  test("over a translation changed since, laid on it where the two changed other words, the translator's where they met; an edit is made over what was read", async () => {
+    const { writer, row, paragraph, noteBody, propose, refused } = await fixture()
+    const at = paragraph(1).version
+    const word = propose({ target: "translation", segmentId: 1, expectVersion: at, after: doc("감찰관이 왔다.") })
+    const place = propose({ target: "translation", segmentId: 1, expectVersion: at, after: doc("감독관이 문 앞에 왔다.") })
+    const other = propose({ target: "translation", segmentId: 1, expectVersion: at, after: doc("검사관이 왔다.") })
+    writer.execute("acceptProposal", { id: word })
+    // the second, over the text the first changed, in other words: both stand
+    writer.execute("acceptProposal", { id: place, expectVersion: paragraph(1).version })
+    assert.deepEqual([paragraph(1).target_text, paragraph(1).status, row(place).resolution], ["감찰관이 문 앞에 왔다.", "draft", "accepted"])
+    // the third changes the word the first did: the translator's
+    refused(409, "acceptProposal", { id: other })
+    refused(400, "acceptProposal", { id: other, edited: doc("검사관이 문 앞에 왔다.") })
+    refused(409, "acceptProposal", { id: other, edited: doc("검사관이 문 앞에 왔다."), expectVersion: at })
+    refused(400, "acceptProposal", { id: other, was: "감독관이 왔다." })
+    writer.execute("acceptProposal", { id: other, edited: doc("검사관이 문 앞에 왔다."), expectVersion: paragraph(1).version })
+    assert.deepEqual([paragraph(1).target_text, row(other).resolution], ["검사관이 문 앞에 왔다.", "edited"])
+
+    // a note's text the same way, over the text read
+    writer.execute("setNote", { id: 39, body: "배가 드나드는 곳" })
+    const note = propose({ target: "note", noteId: 39, was: "배가 드나드는 곳", after: "배가 드나드는 항구" })
+    writer.execute("setNote", { id: 39, body: "큰 배가 드나드는 곳" })
+    refused(400, "acceptProposal", { id: note, expectVersion: at })
+    refused(409, "acceptProposal", { id: note, was: "배가 드나드는 곳" })
+    refused(400, "acceptProposal", { id: note, edited: "큰 배가 드나드는 부두" })
+    writer.execute("acceptProposal", { id: note, was: "큰 배가 드나드는 곳" })
+    assert.deepEqual([noteBody(39), row(note).resolution], ["큰 배가 드나드는 항구", "accepted"])
+
+    // all taken back, each text is as it was; done again, as it was taken
+    while (writer.undo() !== null);
+    assert.deepEqual([paragraph(1).target_text, paragraph(1).status], ["감독관이 왔다.", "reviewed"])
+    while (writer.redo() !== null);
+    assert.deepEqual([paragraph(1).target_text, noteBody(39)], ["검사관이 문 앞에 왔다.", "큰 배가 드나드는 항구"])
   })
 
   test("a translation proposed goes with its paragraph through a merge and back; over a paragraph changed by it, it is not taken", async () => {
