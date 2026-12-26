@@ -428,11 +428,20 @@ describe("writing to a book", () => {
     assert.equal(writer.undoAgent(["toolu_a", "toolu_c"]).length, 2)
   })
 
-  test("only Claude's changes are taken back by a tool call's id, and never one from before this app", async () => {
-    const { update, writer, sql, path } = await fixture()
-    update({ id: 3, targetDoc: doc("번역자의 것") }, { actor: "translator", toolUseId: "toolu_mine" })
-    assert.deepEqual(writer.undoAgent(["toolu_mine"]), [])
-    assert.deepEqual(writer.agentChanges(["toolu_mine"]), [])
+  test("the translator's answer on Claude's card is the conversation's: taken back with it, not by the translator's undo; never one from before this app", async () => {
+    const { update, writer, sql, path, row } = await fixture()
+    update({ id: 3, targetDoc: doc("카드로 받은 것") }, { actor: "translator", toolUseId: "toolu_card" })
+    update({ id: 1, verified: true })
+    assert.deepEqual(writer.undo()?.segmentIds, [1], "the translator's own")
+    assert.equal(writer.undo(), null, "not what they let Claude write")
+    assert.equal(row(3).target_text, "카드로 받은 것")
+    assert.deepEqual(writer.agentChanges(["toolu_card"]).map((c) => [c.toolUseId, c.undone]), [["toolu_card", false]])
+    assert.deepEqual(writer.undoAgent(["toolu_card"]).map((c) => c.actor), ["translator"])
+    assert.equal(row(3).target_text, null)
+    // the translator's new change ends their own redo, not the conversation's
+    update({ id: 1, verified: true })
+    assert.equal(writer.redo(), null)
+    assert.deepEqual(writer.agentChanges(["toolu_card"]).map((c) => c.undone), [true])
     update({ id: 4, targetDoc: doc("옛것") }, { actor: "agent", toolUseId: "toolu_old" })
     const opId = Number(sql.prepare("SELECT max(id) id FROM ops").get()!.id)
     // the same book opened with that change under the floor: it is history

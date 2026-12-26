@@ -25,7 +25,9 @@ import { PROPOSALS } from "./proposals.ts"
 /** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
 export interface By {
   actor: "translator" | "agent"
-  /** Claude's change carries the id of the tool call that made it. */
+  /** Claude's change carries the id of the tool call that made it, and so does the translator's answer on that call's
+   *  card — taking or turning down what it proposed (docs/proposals.md §4): both are the conversation's, taken back
+   *  from it, and not by the translator's own undo. */
   toolUseId?: string
   /** And the conversation it was made in, with the model that conversation ran at then (docs/records.md §3.1). */
   conversationId?: string
@@ -159,6 +161,15 @@ function touches(row: Row): string[] {
   }
 }
 
+/** Whose undo and redo a change is in: the translator's own; or a conversation's — Claude's changes, and the translator's
+ *  answers on Claude's cards, each under its tool call — taken back from the conversation (`undoAgent`). The translator's
+ *  undo never takes back what Claude wrote, nor what they let it write. */
+const STACKS = {
+  translator: "actor = 'translator' AND tool_use_id IS NULL",
+  conversation: "(actor = 'agent' OR tool_use_id IS NOT NULL)",
+}
+const stackOf = (by: By) => (by.actor === "translator" && by.toolUseId === undefined ? STACKS.translator : STACKS.conversation)
+
 const summary = (row: Row): Change => ({
   id: Number(row.id),
   name: String(row.name),
@@ -229,7 +240,7 @@ export function openWriter(path: string) {
     /** Undo (`to` 1) or redo (`to` 0) `by`'s change: the last standing, or the one taken back last. Never one at or below the floor. */
     const step = (by: By, to: 0 | 1): Change | null => {
       const change = inTransaction(() => {
-        const row = db.prepare(`SELECT * FROM ops WHERE undone = ? AND actor = ? AND id > ? ORDER BY id ${to === 1 ? "DESC" : "ASC"} LIMIT 1`).get(1 - to, by.actor, floor)
+        const row = db.prepare(`SELECT * FROM ops WHERE undone = ? AND ${stackOf(by)} AND id > ? ORDER BY id ${to === 1 ? "DESC" : "ASC"} LIMIT 1`).get(1 - to, floor)
         if (!row) return null
         refuseOverLater(row)
         if (to === 1) run(String(row.inverse_name), JSON.parse(String(row.inverse_params)))
@@ -251,7 +262,7 @@ export function openWriter(path: string) {
           const done = run(name, params)
           if ("unchanged" in done) return done.result
           // a new change ends only its own writer's redo — and never removes a row from before this app
-          db.prepare("DELETE FROM ops WHERE undone = 1 AND actor = ? AND id > ?").run(by.actor, floor)
+          db.prepare(`DELETE FROM ops WHERE undone = 1 AND ${stackOf(by)} AND id > ?`).run(floor)
           const logged = db.prepare("INSERT INTO ops(name, params, inverse_name, inverse_params, segment_ids, actor, tool_use_id, conversation_id, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .run(name, JSON.stringify(done.forward), done.inverse.name, JSON.stringify(done.inverse.params), JSON.stringify(done.segmentIds), by.actor, by.toolUseId ?? null, by.conversationId ?? null, by.model ?? null)
           touch()
@@ -265,13 +276,14 @@ export function openWriter(path: string) {
       undo: (by: By = TRANSLATOR): Change | null => step(by, 1),
       /** Do again `by`'s change taken back last. null when there is none. */
       redo: (by: By = TRANSLATOR): Change | null => step(by, 0),
-      /** Take back Claude's changes made by these tool calls — a conversation's, from a chosen turn on — newest first,
-       *  as one step. Or none of them: refused (409) if a change logged after one of them, still standing and not among
-       *  them, touched the same thing. Returns the changes taken back. Never one at or below the floor. */
+      /** Take back the changes made by these tool calls — a conversation's, from a chosen turn on: Claude's, and the
+       *  translator's answers on their cards — newest first, as one step. Or none of them: refused (409) if a change
+       *  logged after one of them, still standing and not among them, touched the same thing. Returns the changes taken
+       *  back. Never one at or below the floor. */
       undoAgent(toolUseIds: string[]): Change[] {
         if (!toolUseIds.length) return []
         const changes = inTransaction(() => {
-          const rows = db.prepare(`SELECT * FROM ops WHERE actor = 'agent' AND undone = 0 AND id > ? AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id DESC`).all(floor, ...toolUseIds)
+          const rows = db.prepare(`SELECT * FROM ops WHERE undone = 0 AND id > ? AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id DESC`).all(floor, ...toolUseIds)
           const together = new Set(rows.map((row) => Number(row.id)))
           for (const row of rows) refuseOverLater(row, together)
           for (const row of rows) {
@@ -284,11 +296,12 @@ export function openWriter(path: string) {
         for (const change of changes) announce({ opId: change.id, name: change.name, segmentIds: change.segmentIds, kind: "undo", actor: change.actor })
         return changes
       },
-      /** The change each of these tool calls made, oldest first, and whether it still stands. A call that changed
-       *  nothing has none; nor has one whose change was taken back and then ended by Claude's next change. */
+      /** The change to the book each of these tool calls made, oldest first, and whether it still stands: Claude's write,
+       *  or the taking of what it proposed. What it proposed, and the turning of that down, write nothing. A call that
+       *  changed nothing has none; nor has one whose change was taken back and then ended by the conversation's next. */
       agentChanges(toolUseIds: string[]): { toolUseId: string; opId: number; segmentIds: number[]; undone: boolean }[] {
         if (!toolUseIds.length) return []
-        return db.prepare(`SELECT id, tool_use_id, segment_ids, undone FROM ops WHERE actor = 'agent' AND id > ? AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id`).all(floor, ...toolUseIds)
+        return db.prepare(`SELECT id, tool_use_id, segment_ids, undone FROM ops WHERE id > ? AND name NOT IN ('propose', 'rejectProposal') AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id`).all(floor, ...toolUseIds)
           .map((row) => ({ toolUseId: String(row.tool_use_id), opId: Number(row.id), segmentIds: JSON.parse(String(row.segment_ids)) as number[], undone: row.undone === 1 }))
       },
       /** Keep what is being typed into one side of a paragraph (one draft per paragraph and side, the latest). Not a
