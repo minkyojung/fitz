@@ -231,6 +231,7 @@ Claude의 글은 대화에서 바로 정하든, 나중에 Triage에서 정하든
 | 규칙 | `server/policy.test.ts` | 정하지 않으면 모두 `on`, 준 것만 바뀜, 용어집 밖의 `auto`는 저장도 읽기도 안 됨, 규칙마다 따로 읽음, 명령으로 저장되고 ⌘Z가 `meta`를 전과 같게 |
 | 도구와 카드 | `server/agent/tools.test.ts`, `server/agent/host.test.ts` | `off`인 도구는 주어지지 않는다. `propose`는 카드 없이 Triage로. 초벌은 부른 문단에만. 카드 하나가 제안 하나, 답 없이 끝난 대화의 제안은 `open` |
 | 제안 | `server/proposals.test.ts` | 만들기, 그대로 받기, 고쳐 받기, 거절, ⌘Z, 상태의 길. 받은 글의 쓴 이는 번역가. 번역문과 역주 둘 다 |
+| 제안의 검사 | `server/triage.test.ts` | 받으면 틀리게 되는 것(용어 표기, 역주의 자리)이 붙는다. 합쳐서 받을 것은 합친 글을 검사한다. 받은 뒤 그 변경을 검사하면 같은 답. 닫혔거나 그사이 바뀌었거나 번역문이 아니면 없음 |
 | 세 갈래 합치기 | `server/merge-text.test.ts`, `server/proposals.test.ts` | 같음, 겹치지 않음(얹어서 받음), 겹침(그사이 바뀜), 꾸밈(그사이 바뀜), 글이 없음. 같은 문단의 제안 셋 중 하나를 받은 뒤 다른 것들. 역주도. 고친 글은 읽은 것 위에서만 |
 | 문단에 딸린 행 | `server/structure.test.ts`, `server/resync/plan.test.ts` | 합치기와 나누기, 판본 옮기기 |
 | 내역서 | `server/proposals.test.ts` | 문단마다 제안의 수와 판정, 남은 낱말 비율, 정책이 바뀐 때 |

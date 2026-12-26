@@ -3,10 +3,11 @@
 // database (docs/data-contract.md) and keep the prototype's field names.
 import { z } from "zod"
 
+import { Failure } from "./checks.ts"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 53
+export const PROTOCOL_VERSION = 54
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -309,6 +310,10 @@ export const ProposalView = z.strictObject({
   outcome: z.enum(["clean", "merged", "conflict"]).nullable(),
   /** What taking it as it is would write now; none where it cannot be taken so. */
   result: z.string().nullable(),
+  /** A translation's, open and to be taken as it is: what would be wrong in the paragraph if it were taken now — the
+   *  checks Claude's turns get (shared/rules), from the translation there now to `result`; none where there is nothing
+   *  to check: closed, changed where it changes, or not a translation. */
+  findings: z.array(Failure).nullable(),
 })
 export type ProposalView = z.infer<typeof ProposalView>
 

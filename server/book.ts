@@ -6,11 +6,12 @@ import { DatabaseSync } from "node:sqlite"
 
 import { z } from "zod"
 
-import { Checks } from "../shared/checks.ts"
+import { Checks, type Failure } from "../shared/checks.ts"
 import { diffWords } from "../shared/diff-text.ts"
 import { docText } from "../shared/doc.ts"
 import { acceptedForms, missingForms, termPattern, tidyAliases } from "../shared/glossary-rule.ts"
 import { mergeDocs, mergeTexts, type Merged } from "../shared/merge-text.ts"
+import { runChecks } from "../shared/rules/index.ts"
 import { AiRules, Book, Chapter, Cycle, Doc, EarlierTranslation, GlossaryTerm, Memo, Note, NO_RULES, Page, ProposalView, Schedule, Segment, TermEntry, TriageItem, Uses, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { KeptInboxItem, WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
@@ -659,8 +660,9 @@ export function openBook(path: string) {
         let now: string | null = null
         let outcome: Merged<unknown>["kind"] | null = null
         let result: string | null = null
+        let findings: Failure[] | null = null
         if (r.target === "translation" || r.target === "new_note") {
-          const s = db.prepare("SELECT id, chapter_id, target_doc FROM segment WHERE id = ?").get(Number(r.segment_id))!
+          const s = db.prepare("SELECT id, chapter_id, source_text, target_doc FROM segment WHERE id = ?").get(Number(r.segment_id))!
           where = { segmentId: s.id, chapterId: s.chapter_id }
           const current = docOf(s.target_doc)
           now = current && docText(current)
@@ -668,6 +670,11 @@ export function openBook(path: string) {
             const merged: Merged<Doc> = mergeDocs(docOf(r.before), docOf(r.after)!, current)
             outcome = merged.kind
             result = merged.kind === "clean" ? after : merged.kind === "merged" ? docText(merged.value) : null
+            // what taking it now would make wrong, as Claude's turns are checked: from what there is now to what it writes
+            if (result !== null) {
+              const placedNotes = (segmentId: number) => noteRows.all(segmentId).map((n) => checked(PlacedNote, `note ${String(n.id)}`, () => ({ ...n })))
+              findings = runChecks([{ segmentId: Number(s.id), source: String(s.source_text), before: now ?? "", after: result }], { glossary: glossary(), placedNotes })
+            }
           } else if (open) {
             // a new note: at its words where they are once in the translation now
             const placed = once(now ?? "", String(r.quote)) !== null
@@ -698,7 +705,7 @@ export function openBook(path: string) {
         return checked(ProposalView, `proposal ${id}`, () => ({
           id: r.id, target: r.target, segmentId: where?.segmentId ?? null, chapterId: where?.chapterId ?? null, noteId: r.note_id, term: r.term, origin: r.origin,
           by: op?.actor ?? null, model: op?.model ?? null, conversationId: op?.conversation_id ?? null, why: r.why, quote: r.quote,
-          before, after, now, baseVersion: r.base_version, state: r.state, resolution: r.resolution, createdAt: r.created_at, closedAt: r.closed_at, outcome, result,
+          before, after, now, baseVersion: r.base_version, state: r.state, resolution: r.resolution, createdAt: r.created_at, closedAt: r.closed_at, outcome, result, findings,
         }))
       },
 
