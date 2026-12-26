@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 48
+export const PROTOCOL_VERSION = 49
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -231,6 +231,10 @@ export const KeepIssue = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("check"), segmentId: z.int(), ref: z.string().regex(/^(term:.+|note:[1-9]\d*)$/), version: z.int() }),
 ])
 export type KeepIssue = z.infer<typeof KeepIssue>
+
+/** Where a proposal came from (docs/proposals.md §4): Claude in a conversation, a draft asked of Claude on a paragraph,
+ *  a check, or the editor's Word file come back. */
+export const PROPOSAL_ORIGINS = ["chat", "draft", "check", "docx"] as const
 
 /** What comes into Triage (docs/triage.md §1): a paragraph's source changed by another edition, an author's note with no
  *  place, what a check found in Claude's translation. */
@@ -466,6 +470,13 @@ export const REQUESTS = {
   usesOf: { params: z.strictObject({ words: z.string().trim().min(1) }), result: Uses },
   /** The translations a paragraph had before the one it has, the last replaced first. */
   earlierTranslations: { params: z.strictObject({ segmentId: z.int() }), result: z.array(EarlierTranslation) },
+  /** Take a proposal into the book (docs/proposals.md §4), as it is or as the translator edited it: a translation's
+   *  document, a note's text. Written as the translator's, in the same change. */
+  acceptProposal: { params: z.strictObject({ id: z.int(), edited: z.union([Doc, z.string()]).optional() }), result: z.null() },
+  /** Turn a proposal down. It is kept. */
+  rejectProposal: { params: z.strictObject({ id: z.int() }), result: z.null() },
+  /** Open again a proposal turned down. */
+  reopenProposal: { params: z.strictObject({ id: z.int() }), result: z.null() },
   /** Leave something that came into Triage as it is (docs/triage.md §3). */
   keepIssue: { params: KeepIssue, result: z.null() },
   /** Open again something left as it is. */

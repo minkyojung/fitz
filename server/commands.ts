@@ -4,25 +4,23 @@
 // changes logged before this app (ops.id ≤ meta.undo_floor) are history only.
 import { existsSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
-import { isDeepStrictEqual } from "node:util"
-
-import { z } from "zod"
 
 import type { BookChange } from "../shared/live-protocol.ts"
-import { Doc, SEGMENT_KINDS, SEGMENT_STATUSES, type Change, type Side } from "../shared/protocol.ts"
+import { Doc, type Change, type Side } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
-import { docText } from "../shared/doc.ts"
-import { type Command, type Done, type Row, segmentOut, sent, textDoc } from "./command-kit.ts"
+import { type Command, type Done, type Row } from "./command-kit.ts"
 import { CYCLES } from "./cycles.ts"
 import { GLOSSARY } from "./glossary.ts"
 import { LATEST } from "./migrate.ts"
 import { MEMOS } from "./memos.ts"
 import { NOTES } from "./notes.ts"
+import { SEGMENTS } from "./segments.ts"
 import { STRUCTURE } from "./structure.ts"
 import { TRIAGE } from "./triage.ts"
 import { WIKI } from "./wiki.ts"
 import { WIKI_INBOX } from "./wiki-inbox.ts"
 import { POLICY } from "./policy.ts"
+import { PROPOSALS } from "./proposals.ts"
 
 /** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
 export interface By {
@@ -35,70 +33,8 @@ export interface By {
 }
 export const TRANSLATOR: By = Object.freeze({ actor: "translator" })
 
-const UpdateSegment = z.strictObject({
-  id: z.int(),
-  /** The source as plain text; `doc` wins when both are sent. */
-  text: z.string().optional(),
-  doc: Doc.optional(),
-  kind: z.enum(SEGMENT_KINDS).optional(),
-  verified: z.boolean().optional(),
-  /** null takes the translation away. */
-  targetDoc: Doc.nullable().optional(),
-  status: z.enum(SEGMENT_STATUSES).optional(),
-  /** The version the writer last saw. Not part of the logged command: redo must not depend on it. */
-  expectVersion: z.int().optional(),
-})
-
 const COMMANDS: Record<string, Command> = {
-  updateSegment(db, params) {
-    const p = sent(UpdateSegment, "updateSegment", params)
-    const cur = db.prepare("SELECT * FROM segment WHERE id = ?").get(p.id)
-    if (!cur) throw new RequestError(404, `paragraph ${p.id} not found`)
-    // the translator and Claude both write: neither overwrites what the other wrote unseen
-    if (p.expectVersion !== undefined && p.expectVersion !== cur.version) throw new RequestError(409, `paragraph ${p.id} changed since it was read`)
-    if (p.doc && p.doc.content.length !== 1) throw new RequestError(400, "updateSegment: the source must be a single paragraph")
-
-    const curDoc = JSON.parse(String(cur.source_doc)) as Doc
-    const curTarget = cur.target_doc === null ? null : (JSON.parse(String(cur.target_doc)) as Doc)
-    // what is sent the same as what is there is kept as it is stored: the same text keeps its marks
-    const nextDoc = p.doc !== undefined ? (isDeepStrictEqual(p.doc, curDoc) ? curDoc : p.doc) : p.text !== undefined && p.text !== cur.source_text ? textDoc(p.text) : curDoc
-    if ((p.doc !== undefined || p.text !== undefined) && !docText(nextDoc).trim()) throw new RequestError(400, `updateSegment: a paragraph's source cannot be empty (merge it instead)`)
-    const nextTarget = p.targetDoc === undefined || isDeepStrictEqual(p.targetDoc, curTarget) ? curTarget : p.targetDoc
-    const nextTargetText = nextTarget ? docText(nextTarget) : null
-    let nextStatus = p.status ?? String(cur.status)
-    if (p.targetDoc !== undefined && p.status === undefined) {
-      // a first translation moves untranslated → draft; clearing it moves back
-      if (nextTargetText?.trim() && cur.status === "untranslated") nextStatus = "draft"
-      if (!nextTargetText?.trim()) nextStatus = "untranslated"
-    }
-    const nextKind = p.kind ?? String(cur.kind)
-    const nextVerified = p.verified ?? cur.verified === 1
-
-    const unchanged = nextDoc === curDoc && nextTarget === curTarget && nextStatus === cur.status && nextKind === cur.kind && nextVerified === (cur.verified === 1)
-    if (unchanged) return { result: segmentOut(db, p.id), unchanged: true }
-
-    // the translation that is replaced is kept, with the version the paragraph had with it — "none" too, where a first
-    // translation is written: a version then finds the translation of its time (docs/records.md §3.4)
-    if (nextTarget !== curTarget) db.prepare("INSERT INTO segment_version(segment_id, target_doc, version) VALUES (?, ?, ?)").run(p.id, cur.target_doc as string | null, Number(cur.version))
-    // one UPDATE: the trigger gives the paragraph its new version (data contract §3)
-    db.prepare(
-      `UPDATE segment SET source_text = ?, source_doc = ?, kind = ?, verified = ?, target_doc = ?, target_text = ?, status = ?,
-                          updated_at = datetime('now') WHERE id = ?`,
-    ).run(
-      docText(nextDoc), nextDoc === curDoc ? String(cur.source_doc) : JSON.stringify(nextDoc), nextKind, nextVerified ? 1 : 0,
-      // no translation is NULL, never the text "null": the chapter's count of translated paragraphs reads it
-      nextTarget === curTarget ? (cur.target_doc as string | null) : nextTarget === null ? null : JSON.stringify(nextTarget), nextTargetText, nextStatus, p.id,
-    )
-    return {
-      result: segmentOut(db, p.id),
-      forward: { id: p.id, doc: nextDoc, text: docText(nextDoc), kind: nextKind, verified: nextVerified, targetDoc: nextTarget, status: nextStatus },
-      inverse: {
-        name: "updateSegment",
-        params: { id: p.id, doc: curDoc, text: cur.source_text, kind: cur.kind, verified: cur.verified === 1, targetDoc: curTarget, status: cur.status },
-      },
-      segmentIds: [p.id],
-    }
-  },
+  ...SEGMENTS,
   ...STRUCTURE,
   ...GLOSSARY,
   ...NOTES,
@@ -108,12 +44,14 @@ const COMMANDS: Record<string, Command> = {
   ...WIKI_INBOX,
   ...POLICY,
   ...TRIAGE,
+  ...PROPOSALS,
 }
 
 /** A field of a logged change's command. */
 const paramOf = (row: Row, name: string) => String((JSON.parse(String(row.params)) as Record<string, unknown>)[name])
 
-/** A change to the wiki a taking from the wiki's inbox made (wiki-inbox.ts). */
+/** A change a taking made: to the wiki, from the wiki's inbox (wiki-inbox.ts); to a translation or a note, from a
+ *  proposal (proposals.ts). */
 type TakeStep = { name: string; params: unknown; segmentIds: number[] }
 
 /** What a logged change touched, as keys two changes can share. A later change to the same key stands in the way of undo. */
@@ -203,6 +141,18 @@ function touches(row: Row): string[] {
     case "reopenSourceChange":
       // and so is a source change looked at: neither the paragraph's words nor its translation stand in the way
       return [`seen:${paramOf(row, "segmentId")}`]
+    case "propose":
+    case "unpropose":
+    case "rejectProposal":
+    case "reopenProposal":
+      // a proposal is changed on its own: the text it is for may change under it, which its taking looks at
+      return [`proposal:${paramOf(row, "id")}`]
+    case "acceptProposal":
+    case "unacceptProposal": {
+      // a taking is the write it made, and the proposal's: whatever those touch
+      const p = JSON.parse(String(row.params)) as { id: number; step: TakeStep }
+      return [`proposal:${p.id}`, ...touches({ name: p.step.name, params: JSON.stringify(p.step.params), segment_ids: JSON.stringify(p.step.segmentIds) })]
+    }
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)
@@ -272,7 +222,7 @@ export function openWriter(path: string) {
         if (together?.has(Number(later.id))) continue
         const key = touches(later).find((k) => mine.has(k))
         if (!key) continue
-        const what = key.startsWith("seg:") ? `¶${key.slice(4)}` : key.startsWith("term:") ? `the glossary term “${paramOf(later, "term")}”` : "the note"
+        const what = key.startsWith("seg:") ? `¶${key.slice(4)}` : key.startsWith("term:") ? `the glossary term “${paramOf(later, "term")}”` : key.startsWith("proposal:") ? "the proposal" : "the note"
         throw new RequestError(409, `${later.actor === "agent" ? "Claude" : "You"} changed ${what} after this`)
       }
     }

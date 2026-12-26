@@ -201,6 +201,13 @@ describe("the development copy of the book", () => {
     refused("reopenIssue", { id: 999_999_999 }, 404)
     refused("unkeepIssue", { id: 1 }, 404)
     refused("reopenSourceChange", { id: 999_999_999 }, 404)
+    // proposals: the page takes, turns down and opens again; proposing is Claude's and the editor's, not the page's
+    refused("acceptProposal", { id: 999_999_999 }, 404)
+    refused("acceptProposal", { id: 1, edited: 3 }, 400)
+    refused("rejectProposal", { id: 999_999_999 }, 404)
+    refused("reopenProposal", { id: 999_999_999 }, 404)
+    refused("propose", { target: "note", noteId: 1, was: null, after: "x", origin: "chat" }, 404)
+    refused("unacceptProposal", { id: 1 }, 404)
     // the app's settings: only the ones there are, each as it may be; saving them changes nothing of the book
     refused("getSettings", { claudeWidth: 1 }, 400)
     refused("saveSettings", { claudeWidth: 0 }, 400)

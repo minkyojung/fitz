@@ -329,6 +329,46 @@ describe("migrating a book", () => {
     }
   })
 
+  test("version 11 adds a table for proposals and touches nothing else; what is in it can only be as a proposal may be", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 10) })
+    const rowsOf = (path: string) => (JSON.parse(dump(path)) as { rows: [string, unknown[]][] }).rows
+    const was = rowsOf(path)
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 11) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 10, to: 11 })
+    const is = rowsOf(path)
+    assert.deepEqual(is.filter(([name]) => name !== "proposal"), was)
+    assert.deepEqual(is.find(([name]) => name === "proposal"), ["proposal", []])
+    const after = new DatabaseSync(path)
+    try {
+      after.exec("PRAGMA foreign_keys = ON")
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      const add = after.prepare("INSERT INTO proposal(target, segment_id, note_id, base_version, before, after, quote, origin, state, resolution, closed_at, result_version) VALUES (?, ?, ?, ?, NULL, 'x', ?, ?, ?, ?, ?, ?)")
+      const at = "2026-12-28 09:00:00"
+      add.run("translation", segment, null, 7, "감찰관", "chat", "done", "edited", at, 9)
+      add.run("note", null, 37, null, null, "docx", "canceled", "rejected", at, null)
+      // a note's number is no key: a translator's note taken away leaves its proposals as they were
+      add.run("note", null, 999_999_999, null, null, "check", "open", null, null, null)
+      const wrong: [string, (string | number | null)[]][] = [
+        ["a translation is of a paragraph, at its version", ["translation", null, null, 7, null, "chat", "open", null, null, null]],
+        ["and says at which", ["translation", segment, null, null, null, "chat", "open", null, null, null]],
+        ["a note's paragraph is the note's own", ["note", segment, 37, 7, null, "chat", "open", null, null, null]],
+        ["a note is named", ["note", null, null, null, null, "chat", "open", null, null, null]],
+        ["it comes from somewhere known", ["translation", segment, null, 7, null, "mail", "open", null, null, null]],
+        ["the words it changes are some words", ["translation", segment, null, 7, "", "chat", "open", null, null, null]],
+        ["a translation taken says the version it made", ["translation", segment, null, 7, null, "chat", "done", "accepted", at, null]],
+        ["no other does", ["note", null, 37, null, null, "chat", "done", "accepted", at, 9]],
+        ["one turned down is rejected", ["note", null, 37, null, null, "chat", "canceled", "dropped", at, null]],
+        ["and says when", ["note", null, 37, null, null, "chat", "canceled", "rejected", null, null]],
+        ["one open has no reason", ["note", null, 37, null, null, "chat", "open", "rejected", null, null]],
+      ]
+      for (const [why, row] of wrong) assert.throws(() => add.run(...row), /CHECK/, why)
+      assert.throws(() => add.run("translation", 999_999_999, null, 7, null, "chat", "open", null, null, null), /FOREIGN KEY/)
+    } finally {
+      after.close()
+    }
+  })
+
   test("a book already migrated is left alone, and no backup is made", async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir })

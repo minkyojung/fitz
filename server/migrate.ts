@@ -285,6 +285,46 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX issue_segment ON issue(segment_id);`)
     },
   },
+  {
+    // Proposals (docs/proposals.md §4): what anyone but the translator writes is not the book's until the translator takes
+    // it. A proposal is a whole text — a paragraph's translation over the version it was proposed at, or a note's — with
+    // what was there then, so that what was proposed and what was taken stay apart. Who proposed it is in `ops`, as for
+    // any change. A note's paragraph is the note's own; a note is named by its number, which is never used again, and a
+    // translator's note taken away leaves its proposals as they were. Never deleted: one turned down is rejected.
+    to: 11,
+    name: "proposals",
+    changes: { proposal: 0 },
+    up(db) {
+      db.exec(`CREATE TABLE proposal (
+        id             INTEGER PRIMARY KEY,
+        target         TEXT NOT NULL CHECK (target IN ('translation', 'note')),
+        segment_id     INTEGER REFERENCES segment(id),  -- a translation's paragraph
+        note_id        INTEGER,                         -- a note's number
+        base_version   INTEGER,                         -- a translation's: the paragraph's version it was proposed at
+        before         TEXT,                            -- what was there then: a translation as its document (JSON), a
+                                                        -- note as its text; NULL = none
+        after          TEXT NOT NULL,                   -- what is proposed, whole, as \`before\` is
+        quote          TEXT,                            -- the words a proposal of some words changes, to show them; NULL =
+                                                        -- the whole text
+        why            TEXT,                            -- why, in a line
+        origin         TEXT NOT NULL CHECK (origin IN ('chat', 'draft', 'check', 'docx')),
+        state          TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'canceled')),
+        resolution     TEXT,
+        closed_at      TEXT,
+        result_version INTEGER,                         -- a translation taken: the paragraph's version it made
+        created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((target = 'translation') = (segment_id IS NOT NULL) AND (segment_id IS NOT NULL) = (base_version IS NOT NULL)),
+        CHECK ((target = 'note') = (note_id IS NOT NULL)),
+        CHECK (quote IS NULL OR quote <> ''),
+        CHECK ((result_version IS NOT NULL) = (target = 'translation' AND state = 'done')),
+        CHECK ((state = 'open' AND resolution IS NULL AND closed_at IS NULL)
+            OR (state = 'done' AND resolution IN ('accepted', 'edited') AND closed_at IS NOT NULL)
+            OR (state = 'canceled' AND resolution = 'rejected' AND closed_at IS NOT NULL))
+      );
+      CREATE INDEX proposal_segment ON proposal(segment_id);
+      CREATE INDEX proposal_note ON proposal(note_id);`)
+    },
+  },
 ]
 export const LATEST = MIGRATIONS.length
 
