@@ -110,6 +110,56 @@ describe("Triage", () => {
     assert.deepEqual(listed(book.triage()), ["check:1:term:inspector canceled kept issue", "source:2 done seen"])
   })
 
+  test("a proposal comes in at its paragraph — a note's where the note is — open, taken or turned down; read, it says what taking it now writes, as the taking writes it", async () => {
+    const { writer, book, version } = await fixture()
+    const CLAUDE = { actor: "agent", toolUseId: "t1", conversationId: "c1", model: "claude-test" } as const
+    const propose = (params: Record<string, unknown>) => (writer.execute("propose", { origin: "chat", ...params }, CLAUDE) as { id: number }).id
+    const text = (s: string) => JSON.parse(docOf(s)) as unknown
+    writer.execute("updateSegment", { id: 1, targetDoc: text("감독관이 왔다.") })
+    writer.execute("updateSegment", { id: 2, targetDoc: null })
+    const word = propose({ target: "translation", segmentId: 1, expectVersion: version(1), after: text("감찰관이 왔다."), why: "The glossary has 감찰관." })
+    const draft = propose({ target: "translation", segmentId: 2, expectVersion: version(2), after: text("그는 부두를 보았다.") })
+    const mine = propose({ target: "note", noteId: 39, was: "역주", after: "새 역주" })
+    const authors = propose({ target: "note", noteId: 38, was: null, after: "기록을 보라." })
+    const other = propose({ target: "translation", segmentId: 3, expectVersion: version(3), after: text("번역 셋") })
+
+    // in the order of the book: in a paragraph after what else came in, by when it was proposed
+    const items = book.triage()
+    assert.deepEqual(listed(items), [`proposal:${word} open`, `proposal:${authors} open`, "note:37 open", `proposal:${draft} open`, `proposal:${mine} open`, `proposal:${other} open`])
+    assert.deepEqual(items.filter((i) => i.kind === "proposal").map((i) => [i.segmentId, i.title, i.proposalId, typeof i.at]), [
+      [1, "감독관이 → 감찰관이", word, "string"], [1, "Note 38: 기록을 보라.", authors, "string"], [2, "Draft: 그는 부두를 보았다.", draft, "string"],
+      [3, "Note 39: 역주 → 새 역주", mine, "string"], [3, "3 → 셋", other, "string"],
+    ])
+
+    // read: who proposed it, why, the texts; taken now, as it was proposed
+    const seen = book.proposal(word)
+    assert.deepEqual({ ...seen, createdAt: typeof seen.createdAt }, {
+      id: word, target: "translation", segmentId: 1, chapterId: 1, noteId: null, origin: "chat", by: "agent", model: "claude-test", conversationId: "c1",
+      why: "The glossary has 감찰관.", quote: null, before: "감독관이 왔다.", after: "감찰관이 왔다.", now: "감독관이 왔다.", baseVersion: seen.baseVersion,
+      state: "open", resolution: null, createdAt: "string", closedAt: null, outcome: "clean", result: "감찰관이 왔다.",
+    })
+    // the translation changed since, in other words: laid on it — and that is what the taking writes
+    writer.execute("updateSegment", { id: 1, targetDoc: text("감독관이 문 앞에 왔다.") })
+    const merged = book.proposal(word)
+    assert.deepEqual([merged.now, merged.outcome, merged.result], ["감독관이 문 앞에 왔다.", "merged", "감찰관이 문 앞에 왔다."])
+    writer.execute("acceptProposal", { id: word, expectVersion: version(1) })
+    assert.equal(book.getSegments([1])[0]!.targetText, merged.result)
+    // changed since in the words it changes: nothing until it is edited
+    writer.execute("updateSegment", { id: 3, targetDoc: text("번역 넷") })
+    assert.deepEqual([book.proposal(other).outcome, book.proposal(other).result], ["conflict", null])
+    assert.deepEqual([book.proposal(authors).outcome, book.proposal(authors).result], ["clean", "기록을 보라."])
+
+    // taken and turned down, they are there closed; closed, nothing is worked out
+    writer.execute("rejectProposal", { id: draft })
+    assert.deepEqual(listed(book.triage()).filter((l) => l.startsWith("proposal")), [`proposal:${word} done accepted`, `proposal:${authors} open`, `proposal:${draft} canceled rejected`, `proposal:${mine} open`, `proposal:${other} open`])
+    assert.deepEqual([book.proposal(draft).outcome, book.proposal(word).outcome, typeof book.proposal(word).closedAt], [null, null, "string"])
+    // a translator's note taken away: its proposal is of no paragraph, and is not listed
+    writer.execute("deleteNote", { id: 39 })
+    assert.equal(book.triage().some((i) => i.proposalId === mine), false)
+    assert.deepEqual([book.proposal(mine).segmentId, book.proposal(mine).now, book.proposal(mine).outcome], [null, null, null])
+    assert.throws(() => book.proposal(99), refusedWith(404))
+  })
+
   test("where the book has some words: found as the checks find a term, in the order of the book; each place judged by the glossary's forms as the checks judge it, or not at all", async () => {
     const { writer, book, sql } = await fixture()
     sql.exec(`INSERT INTO chapter(id, book_id, idx, title) VALUES (2, 1, 1, 'Two');

@@ -91,6 +91,8 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return book.usesOf(sent(name).words)
     case "earlierTranslations":
       return book.earlierTranslations(sent(name).segmentId)
+    case "getProposal":
+      return book.proposal(sent(name).id)
     case "acceptProposal":
       return writer.execute("acceptProposal", sent(name))
     case "rejectProposal":

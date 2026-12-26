@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 50
+export const PROTOCOL_VERSION = 51
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -237,8 +237,8 @@ export type KeepIssue = z.infer<typeof KeepIssue>
 export const PROPOSAL_ORIGINS = ["chat", "draft", "check", "docx"] as const
 
 /** What comes into Triage (docs/triage.md §1): a paragraph's source changed by another edition, an author's note with no
- *  place, what a check found in Claude's translation. */
-export const TRIAGE_KINDS = ["source", "note", "check"] as const
+ *  place, what a check found in Claude's translation, a text someone other than the translator proposed. */
+export const TRIAGE_KINDS = ["source", "note", "check", "proposal"] as const
 /** Something that came into the book, read where it is (docs/triage.md §4). Closed by what it points to being fixed, it
  *  is gone from the list; closed from the list, it is here closed. */
 export const TriageItem = z.strictObject({
@@ -247,7 +247,7 @@ export const TriageItem = z.strictObject({
   kind: z.enum(TRIAGE_KINDS),
   segmentId: z.int(),
   chapterId: z.int(),
-  /** One line: what changed in the source, the note's first line, the term and its forms. */
+  /** One line: what changed in the source, the note's first line, the term and its forms, what a proposal changes. */
   title: z.string(),
   /** The source's words it points to — a check's term — to find where else the book has them. */
   words: z.string().nullable(),
@@ -256,15 +256,53 @@ export const TriageItem = z.strictObject({
   /** A check's: the paragraph's version it was found at, which the paragraph is at now. */
   version: z.int().nullable(),
   state: z.enum(["open", "done", "canceled"]),
-  /** A source change looked at, or something left as it is. */
-  resolution: z.enum(["seen", "kept"]).nullable(),
-  /** When it came in, where the book keeps that: an author's note's. A source change and a check's result have none. */
+  /** A source change looked at, something left as it is, a proposal taken (as it was or edited) or turned down. */
+  resolution: z.enum(["seen", "kept", "accepted", "edited", "rejected"]).nullable(),
+  /** When it came in, where the book keeps that: an author's note's, a proposal's. A source change and a check's result
+   *  have none. */
   at: z.string().nullable(),
   closedAt: z.string().nullable(),
   /** One left as it is: what reopenIssue is sent. */
   issueId: z.int().nullable(),
+  /** A proposal's number: what getProposal, acceptProposal, rejectProposal and reopenProposal are sent. */
+  proposalId: z.int().nullable(),
 })
 export type TriageItem = z.infer<typeof TriageItem>
+
+/** A proposal as Triage shows it (docs/proposals.md §4): who proposed it, from where and why; the text then, the one
+ *  proposed and the one there now; and, open, what taking it as it is would write now — worked out as the taking works
+ *  it out (shared/merge-text.ts), so that what is shown is what is written. */
+export const ProposalView = z.strictObject({
+  id: z.int(),
+  target: z.enum(["translation", "note"]),
+  /** Its paragraph — a note's, where the note is now — and chapter; none for a note taken away since. */
+  segmentId: z.int().nullable(),
+  chapterId: z.int().nullable(),
+  noteId: z.int().nullable(),
+  origin: z.enum(PROPOSAL_ORIGINS),
+  /** Who proposed it, as the change log has it; Claude's at which model, in which conversation. */
+  by: z.enum(["translator", "agent"]).nullable(),
+  model: z.string().nullable(),
+  conversationId: z.string().nullable(),
+  why: z.string().nullable(),
+  quote: z.string().nullable(),
+  /** The texts: then (none: there was none), proposed, and now. */
+  before: z.string().nullable(),
+  after: z.string(),
+  now: z.string().nullable(),
+  /** A translation's: the paragraph's version it was proposed at. */
+  baseVersion: z.int().nullable(),
+  state: z.enum(["open", "done", "canceled"]),
+  resolution: z.enum(["accepted", "edited", "rejected"]).nullable(),
+  createdAt: z.string(),
+  closedAt: z.string().nullable(),
+  /** Open: what taking it as it is would do now — as proposed (`clean`), laid on the text there now (`merged`), or nothing
+   *  until it is edited: changed since in the words it changes (`conflict`). Closed, or of a note taken away: none. */
+  outcome: z.enum(["clean", "merged", "conflict"]).nullable(),
+  /** What taking it as it is would write now; none where it cannot be taken so. */
+  result: z.string().nullable(),
+})
+export type ProposalView = z.infer<typeof ProposalView>
 
 /** A paragraph whose source has some words, as Triage's evidence shows it (docs/triage.md §4). */
 export const Use = z.strictObject({
@@ -470,6 +508,8 @@ export const REQUESTS = {
   usesOf: { params: z.strictObject({ words: z.string().trim().min(1) }), result: Uses },
   /** The translations a paragraph had before the one it has, the last replaced first. */
   earlierTranslations: { params: z.strictObject({ segmentId: z.int() }), result: z.array(EarlierTranslation) },
+  /** A proposal as Triage shows it, with what taking it now would write. */
+  getProposal: { params: z.strictObject({ id: z.int() }), result: ProposalView },
   /** Take a proposal into the book (docs/proposals.md §4), as it is — laid on the text there now where that changed
    *  since — or as the translator edited it: a translation's document, a note's text. Over what the translator read: a
    *  translation's paragraph at `expectVersion`, a note's text `was`; an edit says which. Written as the translator's. */

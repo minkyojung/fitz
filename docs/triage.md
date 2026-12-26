@@ -15,7 +15,7 @@ Linear의 Triage는 **팀 밖에서 들어온 이슈**가 쌓이는 곳이고, �
 | 바뀐 원문 | ¶120의 원문이 최종본에서 달라졌다 | 판본 옮기기 | `source_before`의 `flagged = 1`, `seen_at IS NULL` | 58 |
 | 자리 없는 저자 주 | 주 37번이 어느 문단의 것인지 모른다 | PDF 가져오기 | `note`의 `kind = 'author'`, `anchored = 0` | 2 |
 | 검사 결과 | ¶88에 용어 inspector의 정한 표기가 없다 | 규칙 검사 | `agent_turn.checks`의 마지막 판정 중, 그 문단이 아직 검사 때의 버전인 것 | 턴 2개 |
-| (뒤) Claude의 제안 | ¶88의 "감독관"을 "감찰관"으로 | Claude | 제안 표 (`docs/proposals.md`) | — |
+| Claude의 제안 (12-26 만듦) | ¶88의 "감독관"을 "감찰관"으로. 카드에 답하지 않은 것, 그리고 받거나 거절한 것 | Claude | 제안 표 `proposal` (`docs/proposals.md` §4). 역주의 제안은 역주가 지금 있는 문단에. 지운 역주의 제안은 문단이 없어 넣지 않는다 | — |
 | (뒤) 편집자의 제안 | 돌아온 docx의 변경 추적 | 편집자 | 제안 표 (`docs/proposals.md`) | — |
 | (뒤) 편집자의 댓글 | 돌아온 docx의 Word 댓글 | 편집자 | 메모 표(`comment`)의 `author = editor`, 안 끝난 것. External 메모에 단 답글이면 그 메모의 답글로 (`docs/proposals.md` §4) | — |
 
@@ -66,7 +66,7 @@ Linear의 Triage는 **팀 밖에서 들어온 이슈**가 쌓이는 곳이고, �
 
 ### `listTriage`
 
-책 전체의 들어온 일을 열린 것과 닫힌 것 모두, 책의 순서(장, 문단)대로 돌려준다. 한 문단 안에서는 바뀐 원문, 저자 주, 검사 결과 순이다(`server/book.ts` `readTriage`).
+책 전체의 들어온 일을 열린 것과 닫힌 것 모두, 책의 순서(장, 문단)대로 돌려준다. 한 문단 안에서는 바뀐 원문, 저자 주, 검사 결과, 제안(제안한 순서) 순이다(`server/book.ts` `readTriage`). 제안의 제목은 무엇이 바뀌는지다: 번역문은 바뀐 낱말만(`감독관이 → 감찰관이`), 번역이 없던 문단은 `Draft: 첫 줄`, 역주는 `Note 39: 역주 → 새 역주`.
 
 | 칸 | 뜻 |
 |---|---|
@@ -76,9 +76,10 @@ Linear의 Triage는 **팀 밖에서 들어온 이슈**가 쌓이는 곳이고, �
 | `title` | 한 줄. 바뀐 원문은 **무엇이 바뀌었는지**: 바뀐 곳마다 `전 → 지금`, 여럿이면 ` · `로 잇는다. 말을 넣거나 빼기만 한 곳은 앞뒤 낱말을 붙여 읽히게 한다(`who first → who had first`). 낱말이 같고 빈칸만 다르면 "The source changed since this was translated". 주는 본문의 첫 줄, 검사는 용어와 정한 표기(`inspector: the translation has none of 감찰관`), 또는 말이 사라진 주 |
 | `words` | 이 일이 가리키는 원문의 말(검사의 용어). 없으면 없음. 아래 "그 말이 나오는 곳"이 쓴다 |
 | `ref`, `version` | 주와 검사 결과: `keepIssue`에 보내는 것. 검사 결과의 `version`은 찾았을 때의 문단 버전이고, 목록에 있는 동안은 지금 버전과 같다 |
-| `state`, `resolution`, `closedAt` | 공통 규칙의 말로: `open`, 본 원문은 `done`/`seen`, 그대로 둔 것은 `canceled`/`kept`. 닫힌 때 |
+| `proposalId` | 제안: `getProposal`, `acceptProposal`, `rejectProposal`, `reopenProposal`에 보내는 것 |
+| `state`, `resolution`, `closedAt` | 공통 규칙의 말로: `open`, 본 원문은 `done`/`seen`, 그대로 둔 것은 `canceled`/`kept`, 받은 제안은 `done`/`accepted`·`edited`, 거절한 제안은 `canceled`/`rejected`. 닫힌 때 |
 | `issueId` | 그대로 둔 것: `reopenIssue`에 보내는 것 |
-| `at` | 들어온 때. 책이 그 때를 적어 두는 것은 저자 주(`note.created_at`)뿐이다. 바뀐 원문(판본 옮기기)과 검사 결과(턴의 판정)는 때를 적어 두지 않아 NULL이다. 지어 넣지 않는다 |
+| `at` | 들어온 때. 책이 그 때를 적어 두는 것은 저자 주(`note.created_at`)와 제안(`proposal.created_at`)이다. 바뀐 원문(판본 옮기기)과 검사 결과(턴의 판정)는 때를 적어 두지 않아 NULL이다. 지어 넣지 않는다 |
 
 - **검사 결과를 읽는 규칙**: 턴마다 남은 판정(`agent_turn.checks`)의 마지막 검사가 찾은 것이다. 그 앞의 검사는 Claude에게 돌려보낸 것이라 넣지 않는다. 문단이 판정 때의 버전 그대로일 때만 목록에 있다. 번역문을 고치면 버전이 바뀌어 저절로 빠진다. 상태나 확인 표시를 바꿔도 버전이 바뀌므로 함께 빠진다: 번역가가 그 문단을 다시 본 것으로 본다. 같은 문단의 같은 문제가 여러 턴에서 나오면 한 줄이다. 2026-12-20 전의 판정은 버전이 없어 지금도 맞는지 알 수 없으므로 넣지 않는다. 검사하지 못한 판정(`error`)과 읽을 수 없는 판정도 넣지 않는다.
 
@@ -87,6 +88,7 @@ Linear의 Triage는 **팀 밖에서 들어온 이슈**가 쌓이는 곳이고, �
 | 읽기 | 무엇 | 재료 |
 |---|---|---|
 | `usesOf(words)` | 책에서 그 말이 원문에 나오는 문단들, 책의 순서로: 번호, 장, 원문, 번역문(없으면 NULL). 용어집에 정한 표기가 있으면 그 표기들(정한 것, 그다음 허용 변형)과, 문단마다 번역문에 그중 하나가 있는지(`asGlossary`). 정한 표기가 없거나 번역이 없는 문단은 판정하지 않는다(NULL). 대신 무엇을 썼는지는 추측하지 않는다 | 원문 글(`source_text`), 용어집. **검사와 같은 규칙**(`shared/glossary-rule.ts`): 대소문자를 가리지 않는 온전한 낱말, 소유격과 복수 꼬리(`inspector's`, `inspectors`)도. 그래서 검사가 짚은 문단은 반드시 여기 있고, ✓/⚠가 검사 결과와 어긋나지 않는다 |
+| `getProposal(id)` | 제안 하나: 누가(Claude, 모델과 대화), 어디서(`origin`), 이유, 그때의 글·제안의 글·지금 글, 그리고 열린 것이면 **지금 받으면 무엇이 쓰이나**: 그대로(`clean`), 합쳐서(`merged`, 쓰일 글과 함께), 그사이 바뀜(`conflict`, 고쳐서 받거나 거절) | 제안 표, `ops`의 제안 행, 지금의 번역문이나 역주. 미리 보기는 받기(`acceptProposal`)와 같은 함수(`shared/merge-text.ts`)로 정해, 보인 것이 쓰이는 것이다 |
 | `earlierTranslations(segmentId)` | 그 문단이 전에 가졌던 번역문들, 마지막에 바뀐 것부터: 글과 바뀐 때. 번역이 없던 때는 넣지 않는다. 합친 문단은 합친 문단들의 것을 함께 | `segment_version`. 프로토타입은 저장할 때마다 남겨서 한 문단에 열 개가 넘기도 한다(모두 서로 다른 글). 몇 개를 보일지는 화면이 정한다 |
 | 이 문단의 용어, 이 문단에서 전에 정한 것 | 문단에 나온 용어와 표기, 그 문단의 Done 메모 | 이미 장 화면이 읽는 것 |
 
