@@ -49,7 +49,7 @@ const PAIR = 0.6
 /** A paragraph left over joins a pair beside it only if the pair is then at least this alike. */
 const GROUP = 0.85
 /** Tables whose rows belong to one paragraph, and keep it from being taken out. */
-export const HOLDING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence", "work_item", "wiki_inbox"] as const
+export const HOLDING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence", "work_item", "wiki_inbox", "issue"] as const
 
 /** The words of a text, as they are compared: no accents, no case, nothing but letters and digits. */
 export const words = (text: string): string[] => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[a-z0-9]+/g) ?? []

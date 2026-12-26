@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 45
+export const PROTOCOL_VERSION = 46
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -223,6 +223,15 @@ export type AiRules = z.infer<typeof AiRules>
  *  let when (docs/proposals.md §6) is read from the rules' changes, and a book that set none is at these. */
 export const NO_RULES: AiRules = { web: "on", draft: "on", phrase: "on", note: "on", wiki: "on", glossary: "on" }
 
+/** Something that came into Triage, left as it is (docs/triage.md §3): an author's note with no place, by its number —
+ *  left so wherever it is; or what a check found in a paragraph (shared/checks.ts: a glossary term, or a note whose words
+ *  are gone), at the paragraph's version it was found at — the paragraph changed, it is open again. */
+export const KeepIssue = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("note"), ref: z.string().regex(/^note:[1-9]\d*$/) }),
+  z.strictObject({ kind: z.literal("check"), segmentId: z.int(), ref: z.string().regex(/^(term:.+|note:[1-9]\d*)$/), version: z.int() }),
+])
+export type KeepIssue = z.infer<typeof KeepIssue>
+
 /** What a work item is for (docs/cycles.md §2): a first translation, a polish of it, or the chapter's guide for readers. */
 export const WORK_KINDS = ["draft", "polish", "guide"] as const
 /** Where a work item is (docs/states.md §1): waiting, finished (a guide), or dropped from the plan. A draft or a polish
@@ -390,8 +399,14 @@ export const REQUESTS = {
   /** Keep what is being typed into one side of a paragraph. Saving that side drops it. */
   saveDraft: { params: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES), doc: Doc, baseVersion: z.int() }), result: z.null() },
   dropDraft: { params: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES) }), result: z.null() },
-  /** The translator has looked at how a paragraph's source changed under its translation. Not a change to the book. */
+  /** The translator has looked at how a paragraph's source changed under its translation: a change, taken back as any. */
   seenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
+  /** A source change looked at is to be looked at again. */
+  reopenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
+  /** Leave something that came into Triage as it is (docs/triage.md §3). */
+  keepIssue: { params: KeepIssue, result: z.null() },
+  /** Open again something left as it is. */
+  reopenIssue: { params: z.strictObject({ id: z.int() }), result: z.null() },
   /** Cut a paragraph at an offset of its source text: it and the new paragraph after it. */
   splitSegment: { params: z.strictObject({ id: z.int(), offset: z.int(), expectVersion: z.int() }), result: z.tuple([Segment, Segment]) },
   /** Join the chapter's next paragraph to this one: the merged paragraph. */
