@@ -6,8 +6,11 @@ import { DatabaseSync } from "node:sqlite"
 
 import { z } from "zod"
 
-import { termPattern } from "../shared/glossary-rule.ts"
-import { AiRules, Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { Checks } from "../shared/checks.ts"
+import { diffWords } from "../shared/diff-text.ts"
+import { docText } from "../shared/doc.ts"
+import { acceptedForms, missingForms, termPattern } from "../shared/glossary-rule.ts"
+import { AiRules, Book, Chapter, Cycle, Doc, EarlierTranslation, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, TriageItem, Uses, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { KeptInboxItem, WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -253,6 +256,23 @@ export function readCycle(db: DatabaseSync, today: string): Cycle {
   }))
 }
 
+/** What is in the wiki's inbox (docs/wiki-inbox.md §2), open and closed — of one chapter, or of all — in the order of the
+ *  book: by chapter, in a chapter what is of the chapter as a whole first, then by paragraph and by where the words are. */
+export function readInbox(db: DatabaseSync, chapterId?: number): KeptInboxItem[] {
+  return db.prepare(
+    `SELECT w.*, coalesce(w.chapter_id, s.chapter_id) AS chapter FROM wiki_inbox w
+     LEFT JOIN segment s ON s.id = w.segment_id JOIN chapter c ON c.id = coalesce(w.chapter_id, s.chapter_id)
+     ${chapterId === undefined ? "" : "WHERE c.id = ?"}
+     ORDER BY c.idx, s.idx IS NOT NULL, s.idx, w.src_start, w.id`,
+  ).all(...(chapterId === undefined ? [] : [chapterId])).map((r) =>
+    checked(KeptInboxItem, `inbox ${String(r.id)}`, () => {
+      const common = { id: r.id, chapterId: r.chapter, segmentId: r.segment_id, parentId: r.parent_id, state: r.state, resolution: r.resolution, closedAt: r.closed_at, factId: r.fact_id, createdAt: r.created_at }
+      if (r.kind === "note") return { kind: "note", ...common, anchor: { exact: r.src_exact, prefix: r.src_prefix ?? "", suffix: r.src_suffix ?? "", start: r.src_start, end: r.src_end }, version: r.version, body: r.body }
+      return r.kind === "fact" ? { kind: "fact", ...common, fact: JSON.parse(String(r.payload)) } : { kind: "source", ...common, source: JSON.parse(String(r.payload)) }
+    }),
+  )
+}
+
 /** Where something waiting in the wiki's inbox may be taken (docs/wiki-inbox.md §3): the entries it is of — whose
  *  glossary terms are in the words chosen, that Claude's fact is about, of a source's fact — and their facts, a source's
  *  own fact first. */
@@ -269,6 +289,102 @@ export function matchInbox(db: DatabaseSync, id: number): { entryIds: number[]; 
   const factsOf = db.prepare("SELECT fact_id FROM wiki_fact_entry WHERE entry_id = ? ORDER BY fact_id")
   const unique = [...new Set(entryIds)]
   return { entryIds: unique, factIds: [...new Set([...first, ...unique.flatMap((entryId) => factsOf.all(entryId).map((r) => Number(r.fact_id)))])] }
+}
+
+/** Whether something that came into Triage is left as it is (docs/triage.md §3), by the last row of `issue` of it: a
+ *  note's at any version, a check's at the version of its paragraph it was left at — the paragraph changed, the same
+ *  thing found in it again is open again. Read so, never kept: the row says what was decided, at what. */
+export const isKept = (last: Record<string, unknown> | undefined, version: number | null): boolean =>
+  last?.state === "canceled" && last.version === version
+
+/** A source's change in a line: each change as it was → as it is. Words only taken out or only put in are shown with the
+ *  words beside them, so that the line reads. */
+export function changeTitle(before: string, after: string): string {
+  const parts = diffWords(before, after)
+  const squash = (text: string) => text.replace(/\s+/g, " ").trim()
+  const changes: string[] = []
+  for (let i = 0; i < parts.length; ) {
+    if (parts[i]!.kind === "same") {
+      i++
+      continue
+    }
+    const start = i
+    let [was, now] = ["", ""]
+    for (; i < parts.length && parts[i]!.kind !== "same"; i++) {
+      if (parts[i]!.kind === "del") was += parts[i]!.text
+      else now += parts[i]!.text
+    }
+    const beside = !squash(was) || !squash(now)
+    const left = beside ? (parts[start - 1]?.text.match(/\S+\s*$/)?.[0] ?? "") : ""
+    const right = beside ? (parts[i]?.text.match(/^\s*\S+/)?.[0] ?? "") : ""
+    changes.push(`${squash(left + was + right)} → ${squash(left + now + right)}`)
+  }
+  return changes.join(" · ") || "The source changed since this was translated"
+}
+
+/** What came into the book (docs/triage.md §1, §4), read where it is, open and closed, in the order of the book: by
+ *  chapter and paragraph, and in a paragraph its source's change, its notes, then what the checks found. A check's result
+ *  is of the turn's verdict, and stands while its paragraph is at the version it was found at: one changed since is
+ *  gone, as it is fixed or looked at again. Verdicts from before 2026-12-20 say no version, and are not read. */
+export function readTriage(db: DatabaseSync): TriageItem[] {
+  const place = new Map(db.prepare("SELECT s.id, s.chapter_id, s.version, c.idx AS chapter, s.idx FROM segment s JOIN chapter c ON c.id = s.chapter_id").all()
+    .map((r) => [Number(r.id), { chapterId: Number(r.chapter_id), version: Number(r.version), order: [Number(r.chapter), Number(r.idx)] }]))
+  const last = new Map(db.prepare("SELECT * FROM issue ORDER BY id").all().map((r) => [r.kind === "note" ? String(r.ref) : `${String(r.segment_id)}:${String(r.ref)}`, r]))
+  const found: { order: (number | string)[]; item: TriageItem }[] = []
+  const add = (segmentId: number, rank: number, then: number | string, item: Omit<TriageItem, "segmentId" | "chapterId">) => {
+    const at = place.get(segmentId)!
+    found.push({ order: [...at.order, rank, then], item: checked(TriageItem, item.key, () => ({ ...item, segmentId, chapterId: at.chapterId })) })
+  }
+  const kept = (row: Record<string, unknown> | undefined, version: number | null) =>
+    isKept(row, version)
+      ? { state: "canceled" as const, resolution: "kept" as const, closedAt: String(row!.closed_at), issueId: Number(row!.id) }
+      : { state: "open" as const, resolution: null, closedAt: null, issueId: null }
+
+  for (const r of db.prepare("SELECT b.segment_id, b.source_text AS was, b.seen_at, s.source_text AS now FROM source_before b JOIN segment s ON s.id = b.segment_id WHERE b.flagged = 1").all()) {
+    const seen = r.seen_at !== null
+    add(Number(r.segment_id), 0, 0, {
+      key: `source:${String(r.segment_id)}`, kind: "source", title: changeTitle(String(r.was), String(r.now)), words: null, ref: null, version: null,
+      state: seen ? "done" : "open", resolution: seen ? "seen" : null, at: null, closedAt: seen ? String(r.seen_at) : null, issueId: null,
+    })
+  }
+  for (const r of db.prepare("SELECT id, segment_id, body_source, created_at FROM note WHERE kind = 'author' AND anchored = 0").all()) {
+    const ref = `note:${String(r.id)}`
+    const line = String(r.body_source ?? "").split("\n").map((l) => l.trim()).find(Boolean)
+    add(Number(r.segment_id), 1, Number(r.id), {
+      key: ref, kind: "note", title: `Author's note ${String(r.id)} has no place${line ? `: “${line}”` : ""}`, words: null, ref, version: null,
+      at: String(r.created_at), ...kept(last.get(ref), null),
+    })
+  }
+  const keys = new Set<string>()
+  for (const r of db.prepare("SELECT checks FROM agent_turn WHERE checks IS NOT NULL ORDER BY rowid").all()) {
+    let verdict: Checks
+    try {
+      verdict = Checks.parse(JSON.parse(String(r.checks)))
+    } catch {
+      continue // a verdict that cannot be read says nothing found
+    }
+    if (verdict.error !== undefined || !verdict.versions) continue
+    for (const failure of verdict.rounds.at(-1) ?? []) {
+      const version = place.get(failure.segmentId)?.version
+      if (version === undefined || verdict.versions[String(failure.segmentId)] !== version) continue
+      const ref = failure.kind === "term" ? `term:${failure.term}` : `note:${failure.noteId}`
+      const key = `check:${failure.segmentId}:${ref}`
+      if (keys.has(key)) continue
+      keys.add(key)
+      add(failure.segmentId, 2, ref, {
+        key, kind: "check",
+        title: failure.kind === "term"
+          ? `${failure.term}: the translation has none of ${failure.forms.join(", ")}`
+          : `${failure.noteKind === "author" ? "Author's" : "Translator's"} note ${failure.noteId} lost the words it was at: “${failure.quote}”`,
+        words: failure.kind === "term" ? failure.term : null, ref, version, at: null, ...kept(last.get(`${failure.segmentId}:${ref}`), version),
+      })
+    }
+  }
+  const before = (a: (number | string)[], b: (number | string)[]): number => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1
+    return 0
+  }
+  return found.sort((a, b) => before(a.order, b.order)).map((f) => f.item)
 }
 
 /** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
@@ -336,6 +452,7 @@ export function openBook(path: string) {
     const pageRows = db.prepare("SELECT page_no, pdf_index, image_path FROM page WHERE book_id = ? ORDER BY pdf_index")
     const glossaryRows = db.prepare("SELECT term, translation, aliases, kind FROM glossary WHERE book_id = ? ORDER BY term COLLATE NOCASE")
     const sourceTexts = db.prepare("SELECT s.id, s.chapter_id, s.source_text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY c.idx, s.idx")
+    const usedRows = db.prepare("SELECT s.id, s.chapter_id, s.source_text, s.target_text FROM segment s JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? ORDER BY c.idx, s.idx")
     const notes = (where: string) => db.prepare(`SELECT n.* FROM note n JOIN segment s ON s.id = n.segment_id JOIN chapter c ON c.id = s.chapter_id WHERE c.book_id = ? AND ${where} ORDER BY c.idx, s.idx, n.src_start IS NULL, n.src_start, n.id`)
     const chapterNotes = notes("c.id = ?")
     const oneNote = notes("n.id = ?")
@@ -367,6 +484,9 @@ export function openBook(path: string) {
       /** What the book lets Claude do. */
       aiRules: (): AiRules => readAiRules(db),
 
+      /** What came into the book, open and closed, in the order of the book (docs/triage.md §4). */
+      triage: (): TriageItem[] => readTriage(db),
+
       /** The book's schedule: its deadline, the days of the week worked and the days off. */
       schedule: (): Schedule => readSchedule(db),
 
@@ -378,6 +498,9 @@ export function openBook(path: string) {
 
       /** Where something waiting in the wiki's inbox may be taken. */
       matchInbox: (id: number) => matchInbox(db, id),
+
+      /** What is in the wiki's inbox of a chapter, open and closed, in the order of the book. */
+      inbox: (chapterId: number): KeptInboxItem[] => readInbox(db, chapterId),
 
       /** Chapters in book order with their counts. */
       listChapters(): Chapter[] {
@@ -432,17 +555,7 @@ export function openBook(path: string) {
           sources: db.prepare("SELECT * FROM wiki_source ORDER BY id").all().map((r) =>
             checked(WikiSource, `source ${String(r.id)}`, () => ({ id: r.id, tier: r.tier, title: r.title, publisher: r.publisher, url: r.url, citesThisBook: r.cites_this_book === 1 })),
           ),
-          inbox: db.prepare(
-            `SELECT w.*, coalesce(w.chapter_id, s.chapter_id) AS chapter FROM wiki_inbox w
-             LEFT JOIN segment s ON s.id = w.segment_id JOIN chapter c ON c.id = coalesce(w.chapter_id, s.chapter_id)
-             ORDER BY c.idx, s.idx IS NOT NULL, s.idx, w.src_start, w.id`,
-          ).all().map((r) =>
-            checked(KeptInboxItem, `inbox ${String(r.id)}`, () => {
-              const common = { id: r.id, chapterId: r.chapter, segmentId: r.segment_id, parentId: r.parent_id, state: r.state, resolution: r.resolution, closedAt: r.closed_at, factId: r.fact_id, createdAt: r.created_at }
-              if (r.kind === "note") return { kind: "note", ...common, anchor: { exact: r.src_exact, prefix: r.src_prefix ?? "", suffix: r.src_suffix ?? "", start: r.src_start, end: r.src_end }, version: r.version, body: r.body }
-              return r.kind === "fact" ? { kind: "fact", ...common, fact: JSON.parse(String(r.payload)) } : { kind: "source", ...common, source: JSON.parse(String(r.payload)) }
-            }),
-          ),
+          inbox: readInbox(db),
         }
       },
 
@@ -457,6 +570,31 @@ export function openBook(path: string) {
         const replaced = db.prepare("SELECT target_doc FROM segment_version WHERE segment_id = ? AND version >= ? ORDER BY version, id LIMIT 1").get(segmentId, version)
         if (!replaced) return segment.targetDoc
         return replaced.target_doc === null ? null : checked(Doc, `a translation ¶${segmentId} had`, () => JSON.parse(String(replaced.target_doc)))
+      },
+
+      /** Where the book has these words in its source, in the order of the book, and whether each place's translation has
+       *  the glossary's form for them — found and judged as the checks do (shared/glossary-rule.ts), so that every
+       *  paragraph a check names is here, and judged as the check judged it (docs/triage.md §4). */
+      usesOf(words: string): Uses {
+        const entry = db.prepare("SELECT term, translation, aliases FROM glossary WHERE book_id = ? AND term = ? COLLATE NOCASE").get(bookId, words)
+        const glossed = entry && String(entry.translation).trim() ? { term: String(entry.term), translation: String(entry.translation), aliases: entry.aliases === null ? null : String(entry.aliases) } : null
+        const pattern = termPattern(words)
+        const places = usedRows.all(bookId).filter((r) => pattern.test(String(r.source_text))).map((r) => {
+          const target = r.target_text === null ? null : String(r.target_text)
+          return {
+            segmentId: r.id, chapterId: r.chapter_id, source: r.source_text, target,
+            asGlossary: glossed && target?.trim() ? missingForms([glossed], target).length === 0 : null,
+          }
+        })
+        return checked(Uses, `where the book has “${words}”`, () => ({ words, forms: glossed ? acceptedForms(glossed) : [], places }))
+      },
+
+      /** The translations a paragraph had before the one it has, the last replaced first: each as a record of what was
+       *  replaced kept it, those of paragraphs joined to it with them. A time with no translation is none of them. */
+      earlierTranslations(segmentId: number): EarlierTranslation[] {
+        if (!db.prepare("SELECT 1 FROM segment WHERE id = ?").get(segmentId)) throw new RequestError(404, `paragraph ${segmentId} not found`)
+        return db.prepare("SELECT target_doc, saved_at FROM segment_version WHERE segment_id = ? AND target_doc IS NOT NULL ORDER BY id DESC").all(segmentId)
+          .map((r) => checked(EarlierTranslation, `a translation ¶${segmentId} had`, () => ({ text: docText(Doc.parse(JSON.parse(String(r.target_doc)))), replacedAt: r.saved_at })))
       },
 
       /** The version each of these paragraphs is at, by id; one that is not there any more has none. */

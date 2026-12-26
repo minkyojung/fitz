@@ -980,6 +980,29 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
+  test("what Claude finds goes into the wiki's inbox unasked, kept as no answer — unless the rules turn the inbox off or the conversation is read-only", async () => {
+    const { host, writer, sessions, asks, decisions } = await make("write")
+    await host.start("c")
+    await host.send("c", "¶3을 옮겨서 넣어 줘.")
+    await settle()
+    host.answer("c", asks()[0]!.toolUseId, "deny")
+    await settle()
+    const signal = new AbortController().signal
+    const use = (id: string) => sessions.opened[0]!.config.ask!("mcp__fitz__add_finding", { text: "마라는 장부를 맡았다.", evidence: [{ kind: "book", segmentId: 3, quote: "Mara kept the ledger." }], segmentId: 3, chapterId: null, parentId: null }, { signal, toolUseID: id, requestId: id })
+    assert.equal((await use("toolu_f1"))?.behavior, "allow")
+    writer.execute("setAiRules", { wiki: "off" })
+    const off = await use("toolu_f2")
+    assert.ok(off?.behavior === "deny" && /put anything in the wiki's inbox/.test(off.message))
+    writer.execute("setAiRules", { wiki: "on" })
+    host.mode("c", "read")
+    const read = await use("toolu_f3")
+    assert.ok(read?.behavior === "deny" && /read-only/.test(read.message))
+    // nobody was asked: only the recording's write, declined, is an answer
+    assert.equal(asks().length, 1)
+    assert.deepEqual(decisions().map((d) => d.decision), ["deny"])
+    await host.close()
+  })
+
   test("a translation is checked before the translator is asked: what the checks would find goes with the question, and nothing when they find nothing", async () => {
     const { host, sessions, asks } = await make("write")
     await host.start("c")

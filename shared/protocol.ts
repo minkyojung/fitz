@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 45
+export const PROTOCOL_VERSION = 48
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -223,6 +223,72 @@ export type AiRules = z.infer<typeof AiRules>
  *  let when (docs/proposals.md §6) is read from the rules' changes, and a book that set none is at these. */
 export const NO_RULES: AiRules = { web: "on", draft: "on", phrase: "on", note: "on", wiki: "on", glossary: "on" }
 
+/** Something that came into Triage, left as it is (docs/triage.md §3): an author's note with no place, by its number —
+ *  left so wherever it is; or what a check found in a paragraph (shared/checks.ts: a glossary term, or a note whose words
+ *  are gone), at the paragraph's version it was found at — the paragraph changed, it is open again. */
+export const KeepIssue = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("note"), ref: z.string().regex(/^note:[1-9]\d*$/) }),
+  z.strictObject({ kind: z.literal("check"), segmentId: z.int(), ref: z.string().regex(/^(term:.+|note:[1-9]\d*)$/), version: z.int() }),
+])
+export type KeepIssue = z.infer<typeof KeepIssue>
+
+/** What comes into Triage (docs/triage.md §1): a paragraph's source changed by another edition, an author's note with no
+ *  place, what a check found in Claude's translation. */
+export const TRIAGE_KINDS = ["source", "note", "check"] as const
+/** Something that came into the book, read where it is (docs/triage.md §4). Closed by what it points to being fixed, it
+ *  is gone from the list; closed from the list, it is here closed. */
+export const TriageItem = z.strictObject({
+  /** Its name: source:120, note:37, check:88:term:inspector. */
+  key: z.string(),
+  kind: z.enum(TRIAGE_KINDS),
+  segmentId: z.int(),
+  chapterId: z.int(),
+  /** One line: what changed in the source, the note's first line, the term and its forms. */
+  title: z.string(),
+  /** The source's words it points to — a check's term — to find where else the book has them. */
+  words: z.string().nullable(),
+  /** A note's or a check's: what it is, of its kind, as keepIssue is sent it. */
+  ref: z.string().nullable(),
+  /** A check's: the paragraph's version it was found at, which the paragraph is at now. */
+  version: z.int().nullable(),
+  state: z.enum(["open", "done", "canceled"]),
+  /** A source change looked at, or something left as it is. */
+  resolution: z.enum(["seen", "kept"]).nullable(),
+  /** When it came in, where the book keeps that: an author's note's. A source change and a check's result have none. */
+  at: z.string().nullable(),
+  closedAt: z.string().nullable(),
+  /** One left as it is: what reopenIssue is sent. */
+  issueId: z.int().nullable(),
+})
+export type TriageItem = z.infer<typeof TriageItem>
+
+/** A paragraph whose source has some words, as Triage's evidence shows it (docs/triage.md §4). */
+export const Use = z.strictObject({
+  segmentId: z.int(),
+  chapterId: z.int(),
+  source: z.string(),
+  /** Its translation; null where it has none yet. */
+  target: z.string().nullable(),
+  /** Whether the translation has one of the glossary's forms for the words, judged as the checks judge it
+   *  (shared/glossary-rule.ts); null where nothing is judged: the glossary has no form for them, or the paragraph no
+   *  translation. What it has instead is not guessed at. */
+  asGlossary: z.boolean().nullable(),
+})
+export type Use = z.infer<typeof Use>
+/** Where the book has some words in its source, in the order of the book: found as the checks find a glossary term — a
+ *  whole word in any case, with a possessive or plural tail — so that every paragraph a check names is among them. */
+export const Uses = z.strictObject({
+  words: z.string(),
+  /** The glossary's forms for the words — its agreed translation, then the others it takes; none where it has no entry
+   *  for them, or one with no agreed form yet. */
+  forms: z.array(z.string()),
+  places: z.array(Use),
+})
+export type Uses = z.infer<typeof Uses>
+/** A translation a paragraph had, and when it was replaced. */
+export const EarlierTranslation = z.strictObject({ text: z.string(), replacedAt: z.string() })
+export type EarlierTranslation = z.infer<typeof EarlierTranslation>
+
 /** What a work item is for (docs/cycles.md §2): a first translation, a polish of it, or the chapter's guide for readers. */
 export const WORK_KINDS = ["draft", "polish", "guide"] as const
 /** Where a work item is (docs/states.md §1): waiting, finished (a guide), or dropped from the plan. A draft or a polish
@@ -390,8 +456,20 @@ export const REQUESTS = {
   /** Keep what is being typed into one side of a paragraph. Saving that side drops it. */
   saveDraft: { params: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES), doc: Doc, baseVersion: z.int() }), result: z.null() },
   dropDraft: { params: z.strictObject({ segmentId: z.int(), side: z.enum(SIDES) }), result: z.null() },
-  /** The translator has looked at how a paragraph's source changed under its translation. Not a change to the book. */
+  /** The translator has looked at how a paragraph's source changed under its translation: a change, taken back as any. */
   seenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
+  /** A source change looked at is to be looked at again. */
+  reopenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
+  /** What came into the book, open and closed, in the order of the book (docs/triage.md §4). */
+  listTriage: { params: none, result: z.array(TriageItem) },
+  /** Where the book has these words in its source, and whether each place has the glossary's form for them. */
+  usesOf: { params: z.strictObject({ words: z.string().trim().min(1) }), result: Uses },
+  /** The translations a paragraph had before the one it has, the last replaced first. */
+  earlierTranslations: { params: z.strictObject({ segmentId: z.int() }), result: z.array(EarlierTranslation) },
+  /** Leave something that came into Triage as it is (docs/triage.md §3). */
+  keepIssue: { params: KeepIssue, result: z.null() },
+  /** Open again something left as it is. */
+  reopenIssue: { params: z.strictObject({ id: z.int() }), result: z.null() },
   /** Cut a paragraph at an offset of its source text: it and the new paragraph after it. */
   splitSegment: { params: z.strictObject({ id: z.int(), offset: z.int(), expectVersion: z.int() }), result: z.tuple([Segment, Segment]) },
   /** Join the chapter's next paragraph to this one: the merged paragraph. */

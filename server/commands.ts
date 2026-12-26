@@ -19,6 +19,7 @@ import { LATEST } from "./migrate.ts"
 import { MEMOS } from "./memos.ts"
 import { NOTES } from "./notes.ts"
 import { STRUCTURE } from "./structure.ts"
+import { TRIAGE } from "./triage.ts"
 import { WIKI } from "./wiki.ts"
 import { WIKI_INBOX } from "./wiki-inbox.ts"
 import { POLICY } from "./policy.ts"
@@ -106,6 +107,7 @@ const COMMANDS: Record<string, Command> = {
   ...CYCLES,
   ...WIKI_INBOX,
   ...POLICY,
+  ...TRIAGE,
 }
 
 /** A field of a logged change's command. */
@@ -192,6 +194,15 @@ function touches(row: Row): string[] {
       const parentId = (JSON.parse(String(row.params)) as { parentId?: number | null }).parentId
       return [`inbox:${paramOf(row, "id")}`, ...(parentId == null ? [] : [`inbox:${parentId}`])]
     }
+    case "keepIssue":
+    case "unkeepIssue":
+    case "reopenIssue":
+      // what is left as it is in Triage is changed on its own: what it is of is read, never kept
+      return [`issue:${paramOf(row, "id")}`]
+    case "seeSourceChange":
+    case "reopenSourceChange":
+      // and so is a source change looked at: neither the paragraph's words nor its translation stand in the way
+      return [`seen:${paramOf(row, "segmentId")}`]
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)
@@ -335,12 +346,6 @@ export function openWriter(path: string) {
       saveDraft(segmentId: number, side: Side, doc: Doc, baseVersion: number): void {
         if (!db.prepare("SELECT 1 FROM segment WHERE id = ?").get(segmentId)) throw new RequestError(404, `paragraph ${segmentId} not found`)
         db.prepare("INSERT OR REPLACE INTO draft(segment_id, side, doc, base_version, saved_at) VALUES (?, ?, ?, ?, datetime('now'))").run(segmentId, side, JSON.stringify(doc), baseVersion)
-      },
-      /** The translator has looked at how a paragraph's source changed when the book moved to another edition. Not a
-       *  change to the book: nothing is logged, no version moves. The first look is the one kept. */
-      seeSourceChange(segmentId: number): void {
-        if (!db.prepare("SELECT 1 FROM segment WHERE id = ?").get(segmentId)) throw new RequestError(404, `paragraph ${segmentId} not found`)
-        db.prepare("UPDATE source_before SET seen_at = datetime('now') WHERE segment_id = ? AND seen_at IS NULL").run(segmentId)
       },
       dropDraft(segmentId: number, side: Side): void {
         db.prepare("DELETE FROM draft WHERE segment_id = ? AND side = ?").run(segmentId, side)

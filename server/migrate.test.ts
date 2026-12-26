@@ -291,6 +291,44 @@ describe("migrating a book", () => {
     }
   })
 
+  test("version 10 adds a table for what Triage left as it is and touches nothing else; what is in it can only be as Triage allows", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 9) })
+    const rowsOf = (path: string) => (JSON.parse(dump(path)) as { rows: [string, unknown[]][] }).rows
+    const was = rowsOf(path)
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 10) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 9, to: 10 })
+    const is = rowsOf(path)
+    assert.deepEqual(is.filter(([name]) => name !== "issue"), was)
+    assert.deepEqual(is.find(([name]) => name === "issue"), ["issue", []])
+    const after = new DatabaseSync(path)
+    try {
+      after.exec("PRAGMA foreign_keys = ON")
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      const add = after.prepare("INSERT INTO issue(kind, segment_id, ref, version, state, resolution, closed_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      const at = "2026-12-28 09:00:00"
+      add.run("note", null, "note:37", null, "canceled", "kept", at)
+      add.run("check", segment, "term:inspector", 12, "canceled", "kept", at)
+      add.run("check", segment, "note:4", null, "open", null, null)
+      const wrong: [string, (string | number | null)[]][] = [
+        ["a check is of a paragraph", ["check", null, "term:inspector", 12, "canceled", "kept", at]],
+        ["a note's place is the note's own", ["note", segment, "note:37", null, "canceled", "kept", at]],
+        ["a check left as it is says at which version", ["check", segment, "term:inspector", null, "canceled", "kept", at]],
+        ["one open is at none", ["check", segment, "term:inspector", 12, "open", null, null]],
+        ["a note is at none", ["note", null, "note:37", 12, "canceled", "kept", at]],
+        ["a note is named by its number", ["note", null, "term:inspector", null, "canceled", "kept", at]],
+        ["a check by its rule", ["check", segment, "inspector", 12, "canceled", "kept", at]],
+        ["one closed is left as it is", ["note", null, "note:37", null, "done", "kept", at]],
+        ["and says when", ["note", null, "note:37", null, "canceled", "kept", null]],
+        ["one open has no reason", ["note", null, "note:37", null, "open", "kept", null]],
+      ]
+      for (const [why, row] of wrong) assert.throws(() => add.run(...row), /CHECK/, why)
+      assert.throws(() => add.run("check", 999_999_999, "term:inspector", 12, "canceled", "kept", at), /FOREIGN KEY/)
+    } finally {
+      after.close()
+    }
+  })
+
   test("a book already migrated is left alone, and no backup is made", async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir })

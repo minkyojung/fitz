@@ -60,7 +60,7 @@
 ## 5. 화면
 
 - 번역 화면에서 `sourceBefore`가 있는 문단의 원문 아래에 `Source changed`가 붙는다. 누르면 옛 원문과 지금 원문의 차이를 단어 단위로 보인다.
-- `Seen`을 누르면 `seenSourceChange {id}`가 `seen_at`을 적고 표시가 사라진다. 책의 변경이 아니므로 `ops`에 넣지 않는다(임시본과 같다).
+- `Seen`을 누르면 `seenSourceChange {id}`가 `seen_at`을 적고 표시가 사라진다. 처음에는 책의 변경이 아니라고 보아 `ops`에 넣지 않았다. 2026-12-26부터는 명령(`seeSourceChange`)이라 `ops`에 남고 ⌘Z로 되돌린다: Triage에서 닫은 것은 모두 되돌릴 수 있어야 한다(`docs/triage.md` §2).
 - 사이드바의 장 옆에 아직 보지 않은 수(`sourceChangedCount`)가 나온다.
 
 ## 6. 이 책을 옮긴 결과 (개발 사본, 2026-11-30)

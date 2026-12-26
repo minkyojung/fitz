@@ -1,6 +1,6 @@
 import { Fragment } from "react"
 
-import { diffWords } from "@/lib/diff-text"
+import { diffWords } from "@shared/diff-text.ts"
 
 const MARKED = { del: "bg-destructive/10 text-destructive", ins: "bg-primary/10 no-underline" } as const
 

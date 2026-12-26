@@ -68,7 +68,8 @@ export const MIGRATIONS: Migration[] = [
     // The source a paragraph had before another edition of the book took its place (server/resync): the book began
     // from a scan of an uncorrected proof, and moved to the publisher's final PDF. Kept so that what changed under a
     // translation can be shown. `flagged`: the words changed and the paragraph was translated; `seen_at`: when the
-    // translator looked at it. Not a change to the book: never in `ops`, never undone.
+    // translator looked at it. The source kept is not a change to the book, never in `ops`; looking at it is a command
+    // since 2026-12-26 (server/triage.ts), taken back as any other.
     to: 4,
     name: "the source before another edition",
     changes: { source_before: 0 },
@@ -254,6 +255,34 @@ export const MIGRATIONS: Migration[] = [
             OR (state = 'canceled' AND resolution IN ('dropped', 'duplicate') AND closed_at IS NOT NULL))
       );
       CREATE INDEX wiki_inbox_segment ON wiki_inbox(segment_id);`)
+    },
+  },
+  {
+    // Triage (docs/triage.md §3): what came into the book is read where it is, and only what the translator did with it
+    // in the list is kept here — left as it is. A check's result is kept at its paragraph's version: the same thing found
+    // again in the paragraph changed is open again. An author's note is its own: where it is, is the note's. Never
+    // deleted: one opened again is open (docs/states.md §4).
+    to: 10,
+    name: "what Triage left as it is",
+    changes: { issue: 0 },
+    up(db) {
+      db.exec(`CREATE TABLE issue (
+        id         INTEGER PRIMARY KEY,
+        kind       TEXT NOT NULL CHECK (kind IN ('note', 'check')),
+        segment_id INTEGER REFERENCES segment(id),  -- a check's paragraph; an author's note's is the note's own
+        ref        TEXT NOT NULL,                   -- what it is, of its kind: note:37, term:inspector
+        version    INTEGER,                         -- a check left as it is: its paragraph's version then
+        state      TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'canceled')),
+        resolution TEXT,
+        closed_at  TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((kind = 'check') = (segment_id IS NOT NULL)),
+        CHECK ((version IS NOT NULL) = (kind = 'check' AND state = 'canceled')),
+        CHECK (ref GLOB 'note:[1-9]*' OR (kind = 'check' AND ref GLOB 'term:?*')),
+        CHECK ((state = 'open' AND resolution IS NULL AND closed_at IS NULL)
+            OR (state = 'canceled' AND resolution = 'kept' AND closed_at IS NOT NULL))
+      );
+      CREATE INDEX issue_segment ON issue(segment_id);`)
     },
   },
 ]

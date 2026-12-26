@@ -21,7 +21,7 @@ import { describePlace } from "./place.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, TRANSLATOR_PRINCIPLES, askModels as askClaudeCode, askPlan as askClaudeCodePlan, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
 import { planOf, type Plan } from "./usage.ts"
-import { previewWrite } from "./tools.ts"
+import { INBOX_TOOLS, previewWrite } from "./tools.ts"
 import { WEB_TOOLS, webRefusal } from "./web.ts"
 
 /** A conversation as it stands. */
@@ -98,7 +98,7 @@ const targetOf = (preview: WritePreview): "draft" | "phrase" | "note" | "glossar
   preview.kind === "translation" ? (preview.before.trim() ? "phrase" : "draft") : preview.kind === "note" ? "note" : "glossary"
 /** What Claude is told of what the book's rules, or the conversation's mode, do not let it do: nobody was asked, and it
  *  is not to be tried another way. */
-const OFF = { web: "use the web", draft: "write a translation where a paragraph has none", phrase: "change a translation", note: "write notes", glossary: "change the glossary" }
+const OFF = { web: "use the web", draft: "write a translation where a paragraph has none", phrase: "change a translation", note: "write notes", wiki: "put anything in the wiki's inbox", glossary: "change the glossary" }
 const ruledOut = (target: keyof typeof OFF) =>
   `The book's rules do not let Claude ${OFF[target]}: the translator turned it off. Do not try it another way; say what you would have done, or carry on without it.`
 export const READ_ONLY = "This conversation is read-only: Claude reads and answers, and writes nothing to the book. Do not try it another way; say what you would write, or carry on without it."
@@ -236,8 +236,10 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
    *  this resolves to. What the write would do is worked out first — one that cannot be made is refused here, with the
    *  reason, and nobody is asked. Then what the book's rules do not let Claude do, and any write in a read-only
    *  conversation, are refused unasked; a glossary term the rules let in unasked goes in; anything else is put to the
-   *  translator. A search or a page of the web is not put to anyone: it goes once it is recorded, unless it is refused
-   *  (web.ts). The rules are read at each use: one changed mid-conversation holds from its next. */
+   *  translator. What Claude puts in the wiki's inbox is not put to anyone — the inbox is itself what waits for the
+   *  translator — unless the rules or a read-only conversation refuse it. A search or a page of the web is not put to
+   *  anyone: it goes once it is recorded, unless it is refused (web.ts). The rules are read at each use: one changed
+   *  mid-conversation holds from its next. */
   const asking = (convId: string, held: Held): CanUseTool => async (toolName, input, { signal, toolUseID }) => {
     if (WEB_TOOLS.includes(toolName)) {
       if (book.aiRules().web === "off") return { behavior: "deny", message: ruledOut("web") }
@@ -250,6 +252,12 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
         console.error("a use of the web could not be recorded, and does not go:", e)
         return { behavior: "deny", message: "fitz could not record this use of the web, so it did not go." }
       }
+      return permission("allow", input)
+    }
+    if (INBOX_TOOLS.includes(toolName)) {
+      if (book.aiRules().wiki === "off") return { behavior: "deny", message: ruledOut("wiki") }
+      if (held.mode === "read") return { behavior: "deny", message: READ_ONLY }
+      // the inbox is a list of what waits to be taken or left: put there unasked, and nothing of the book or its wiki changes
       return permission("allow", input)
     }
     const tool = WRITE_TOOL_NAMES.find((name) => toolName === `mcp__fitz__${name}`)

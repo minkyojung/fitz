@@ -11,7 +11,7 @@ import { docText } from "../shared/doc.ts"
 import { type Command, type Row, checkVersion, getSegment, segmentOut, sent, textDoc } from "./command-kit.ts"
 
 /** Tables whose rows belong to one paragraph (each has `segment_id`). The source-side ones carry offsets into its text. */
-export const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence", "work_item", "wiki_inbox"] as const
+export const BELONGING = ["note", "comment", "relation", "segment_version", "agent_suggestion", "drill_card", "drill_pick", "wiki_evidence", "work_item", "wiki_inbox", "issue"] as const
 type Moved = Partial<Record<(typeof BELONGING)[number], number[]>>
 
 type TextNode = { type: "text"; text: string; marks?: { type: string }[] }
@@ -94,6 +94,8 @@ const MOVE: Record<(typeof BELONGING)[number], string> = {
   // a cut point: on a merge it moves to the merged paragraph; a split leaves it on the head, and the tail stays in its item
   work_item: "UPDATE work_item SET segment_id = ? WHERE id = ?",
   wiki_inbox: "UPDATE wiki_inbox SET segment_id = ?, src_start = src_start + ?, src_end = src_end + ? WHERE id = ?",
+  // a check left as it is, at its paragraph's version then: one moved stays as it was, and the paragraph's is another now
+  issue: "UPDATE issue SET segment_id = ? WHERE id = ?",
 }
 
 /** Move what belongs to paragraph `from` — or only the rows named in `only` — to `to`, offsets into the source by
@@ -136,6 +138,9 @@ const Unmerge = z.strictObject({
   nextBoxes: z.array(z.any()),
   moved: z.record(z.string(), z.array(z.int())),
   shift: z.int(),
+  // the source the next paragraph had before another edition, gone with it: put back with it. Not in merges logged
+  // before 2026-12-26
+  nextBefore: z.strictObject({ sourceText: z.string(), flagged: z.int(), seenAt: z.string().nullable() }).nullable().optional(),
 })
 
 const Insert = z.strictObject({ id: z.int().optional(), chapterId: z.int(), afterIdx: z.int(), kind: z.enum(SEGMENT_KINDS), text: z.string(), pageNo: z.int() })
@@ -215,6 +220,7 @@ export const STRUCTURE: Record<string, Command> = {
     const nextBoxes = boxesOf(db, Number(next.id))
 
     const moved = moveBelonging(db, Number(next.id), p.id, shift)
+    const before = db.prepare("SELECT source_text, flagged, seen_at FROM source_before WHERE segment_id = ?").get(Number(next.id))
     // what was being typed into the next paragraph has nowhere to go: a draft is not part of the book
     db.prepare("DELETE FROM draft WHERE segment_id = ?").run(Number(next.id))
     db.prepare("DELETE FROM segment WHERE id = ?").run(Number(next.id))
@@ -237,6 +243,7 @@ export const STRUCTURE: Record<string, Command> = {
           nextBoxes,
           moved,
           shift,
+          nextBefore: before ? { sourceText: String(before.source_text), flagged: Number(before.flagged), seenAt: before.seen_at as string | null } : null,
         },
       },
       segmentIds: [p.id, Number(next.id)],
@@ -252,6 +259,7 @@ export const STRUCTURE: Record<string, Command> = {
     const columns = Object.keys(p.next)
     db.prepare(`INSERT INTO segment(${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`)
       .run(...columns.map((c) => p.next[c] as string | number | null))
+    if (p.nextBefore) db.prepare("INSERT INTO source_before(segment_id, source_text, flagged, seen_at) VALUES (?, ?, ?, ?)").run(nextId, p.nextBefore.sourceText, p.nextBefore.flagged, p.nextBefore.seenAt)
     db.prepare(
       `UPDATE segment SET source_doc = ?, source_text = ?, page_end = ?, verified = ?, target_doc = ?, target_text = ?, status = ?,
                           updated_at = datetime('now') WHERE id = ?`,

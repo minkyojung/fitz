@@ -345,4 +345,21 @@ describe("the book's wiki", () => {
     assert.ok(taken?.kind === "note" && taken.anchor.exact === "the ledger" && taken.body === "장부")
     assert.ok(fact?.kind === "fact" && fact.fact.text === "저울은 항구보다 오래됐다.")
   })
+
+  test("a fact Claude found on a page of the web is taken with the page made a source of the wiki — the one at its address, if the wiki has one — and taken back with it", async () => {
+    const { writer, book } = await library()
+    const page = { url: "https://example.org/harbor", title: "Harbor records", publisher: "Port office", tier: 2 }
+    const find = (text: string, quote: string) =>
+      writer.execute("addInboxFinding", { kind: "fact", segmentId: 3, chapterId: null, parentId: null, payload: { text, tags: [], entryIds: [], evidence: [{ kind: "web", page, quote }] } }, { actor: "agent", toolUseId: `toolu_${quote}` }) as { id: number }
+    const take = (id: number, name: string) => writer.execute("takeInbox", { id, into: { to: "new", entry: { kind: "other", name } } })
+    take(find("항구에는 장부가 있었다.", "the harbor kept a ledger").id, "항구")
+    take(find("장부는 마라가 썼다.", "Mara wrote it").id, "장부")
+    const wiki = book.getWiki()
+    assert.deepEqual(wiki.sources.map((s) => [s.url, s.title, s.publisher, s.tier]), [[page.url, page.title, page.publisher, 2]])
+    const sourceId = wiki.sources[0]!.id
+    assert.deepEqual(wiki.facts.map((f) => f.evidence), [[{ kind: "source", sourceId, quote: "the harbor kept a ledger" }], [{ kind: "source", sourceId, quote: "Mara wrote it" }]])
+    writer.undo()
+    writer.undo()
+    assert.deepEqual([book.getWiki().sources, book.getWiki().facts], [[], []])
+  })
 })

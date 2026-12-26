@@ -82,8 +82,19 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return null
     }
     case "seenSourceChange":
-      writer.seeSourceChange(sent(name).id)
-      return null
+      return writer.execute("seeSourceChange", { segmentId: sent(name).id })
+    case "reopenSourceChange":
+      return writer.execute("reopenSourceChange", { segmentId: sent(name).id })
+    case "listTriage":
+      return book.triage()
+    case "usesOf":
+      return book.usesOf(sent(name).words)
+    case "earlierTranslations":
+      return book.earlierTranslations(sent(name).segmentId)
+    case "keepIssue":
+      return writer.execute("keepIssue", sent(name))
+    case "reopenIssue":
+      return writer.execute("reopenIssue", sent(name))
     case "listGlossary":
       return book.glossaryInBook()
     case "setGlossaryTerm":

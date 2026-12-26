@@ -72,6 +72,8 @@ function describe(name: string, input: unknown): { icon: Icon; running: string; 
     }
     case "set_note":
       return { icon: NoteEditIcon, running: "Writing a note", done: "Wrote a note", deed: "write a note" }
+    case "add_finding":
+      return { icon: NoteEditIcon, running: "Putting a fact in the wiki's inbox", done: "Put a fact in the wiki's inbox", deed: "put a fact in the wiki's inbox" }
     case "WebSearch": {
       const query = field(input, "query")
       const what = `“${typeof query === "string" ? query : ""}”`
