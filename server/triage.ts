@@ -7,7 +7,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 import { KeepIssue } from "../shared/protocol.ts"
-import { RequestError } from "./book.ts"
+import { RequestError, isKept } from "./book.ts"
 import { type Command, type Row, getSegment, sent } from "./command-kit.ts"
 
 /** As logged: done again, or put back by taking back its opening again — the row as it was left. */
@@ -55,7 +55,7 @@ function toKeep(db: DatabaseSync, p: KeepIssue): Kept {
   } else if (getSegment(db, p.segmentId).version !== p.version) throw new RequestError(409, `paragraph ${p.segmentId} changed since it was read`)
   const last = lastOf(db, p)
   const version = p.kind === "check" ? p.version : null
-  if (last?.state === "canceled" && last.version === version) throw new RequestError(400, `keepIssue: ${p.ref} is left as it is already; open it again first`)
+  if (isKept(last, version)) throw new RequestError(400, `keepIssue: ${p.ref} is left as it is already; open it again first`)
   const now = timeNow(db)
   // one opened again is left again; one left at another version of its paragraph stays as it was, and this is another
   const [id, createdAt] = last?.state === "open" ? [Number(last.id), String(last.created_at)] : [nextId(db), now]

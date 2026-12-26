@@ -6,7 +6,7 @@ import { z } from "zod"
 import { KeptWiki, TakeInto } from "./wiki.ts"
 
 /** Said by both ends when they first meet; a mismatch is an error, never a guess. Raised whenever a shape here changes. */
-export const PROTOCOL_VERSION = 46
+export const PROTOCOL_VERSION = 47
 
 // A paragraph's text as the editor keeps it (ProseMirror JSON): doc → paragraph → text, nothing else.
 // A text node may carry marks (the prototype's review editor can set italic); they are passed on as they are.
@@ -232,6 +232,36 @@ export const KeepIssue = z.discriminatedUnion("kind", [
 ])
 export type KeepIssue = z.infer<typeof KeepIssue>
 
+/** What comes into Triage (docs/triage.md §1): a paragraph's source changed by another edition, an author's note with no
+ *  place, what a check found in Claude's translation. */
+export const TRIAGE_KINDS = ["source", "note", "check"] as const
+/** Something that came into the book, read where it is (docs/triage.md §4). Closed by what it points to being fixed, it
+ *  is gone from the list; closed from the list, it is here closed. */
+export const TriageItem = z.strictObject({
+  /** Its name: source:120, note:37, check:88:term:inspector. */
+  key: z.string(),
+  kind: z.enum(TRIAGE_KINDS),
+  segmentId: z.int(),
+  chapterId: z.int(),
+  /** One line: what changed in the source, the note's first line, the term and its forms. */
+  title: z.string(),
+  /** The source's words it points to — a check's term — to find where else the book has them. */
+  words: z.string().nullable(),
+  /** A note's or a check's: what it is, of its kind, as keepIssue is sent it. */
+  ref: z.string().nullable(),
+  /** A check's: the paragraph's version it was found at, which the paragraph is at now. */
+  version: z.int().nullable(),
+  state: z.enum(["open", "done", "canceled"]),
+  /** A source change looked at, or something left as it is. */
+  resolution: z.enum(["seen", "kept"]).nullable(),
+  /** When it came in, where the book keeps that: an author's note's. A source change and a check's result have none. */
+  at: z.string().nullable(),
+  closedAt: z.string().nullable(),
+  /** One left as it is: what reopenIssue is sent. */
+  issueId: z.int().nullable(),
+})
+export type TriageItem = z.infer<typeof TriageItem>
+
 /** What a work item is for (docs/cycles.md §2): a first translation, a polish of it, or the chapter's guide for readers. */
 export const WORK_KINDS = ["draft", "polish", "guide"] as const
 /** Where a work item is (docs/states.md §1): waiting, finished (a guide), or dropped from the plan. A draft or a polish
@@ -403,6 +433,8 @@ export const REQUESTS = {
   seenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
   /** A source change looked at is to be looked at again. */
   reopenSourceChange: { params: z.strictObject({ id: z.int() }), result: z.null() },
+  /** What came into the book, open and closed, in the order of the book (docs/triage.md §4). */
+  listTriage: { params: none, result: z.array(TriageItem) },
   /** Leave something that came into Triage as it is (docs/triage.md §3). */
   keepIssue: { params: KeepIssue, result: z.null() },
   /** Open again something left as it is. */

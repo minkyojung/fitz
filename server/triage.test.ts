@@ -1,6 +1,7 @@
-// Triage (docs/triage.md): what the translator leaves as it is is kept by a command, logged, opened again and taken back
-// exactly; what is no longer as it was read, or no way between states, is refused; a check left as it is goes with its
-// paragraph, an author's note's is the note's own.
+// Triage (docs/triage.md): what came into the book is read where it is, in the order of the book, and is gone once what
+// it points to is fixed; what the translator leaves as it is is kept by a command, logged, opened again and taken back
+// exactly — a check's only at the version it was found at; what is no longer as it was read, or no way between states,
+// is refused; a check left as it is goes with its paragraph, an author's note's is the note's own.
 import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -8,7 +9,8 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
-import { openBook, RequestError } from "./book.ts"
+import type { TriageItem } from "../shared/protocol.ts"
+import { changeTitle, openBook, RequestError } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { newBook } from "./testing.ts"
 
@@ -43,6 +45,76 @@ describe("Triage", () => {
     const refused = (status: number, name: string, params: Record<string, unknown>) => assert.throws(() => writer.execute(name, params), refusedWith(status), `${name} ${JSON.stringify(params)}`)
     return { writer, book, sql, rows, ops, version, refused }
   }
+  /** A turn's verdict, as the app keeps it: what each check found, the last the verdict, at the versions given. */
+  const verdict = (sql: DatabaseSync, checks: unknown) =>
+    sql.prepare("INSERT INTO agent_turn(session_id, user_uuid, reason, checks) VALUES ('s', ?, 'completed', ?)").run(`u${Math.random()}`, typeof checks === "string" ? checks : JSON.stringify(checks))
+  const term = (segmentId: number) => ({ segmentId, kind: "term", term: "inspector", forms: ["감찰관"] })
+  /** The list as a line each: key, state, resolution, and what the screen sends back with it. */
+  const listed = (items: TriageItem[]) => items.map((i) => [i.key, i.state, i.resolution, i.issueId === null ? null : "issue"].filter((v) => v !== null).join(" "))
+
+  test("what came into the book is read where it is, in the order of the book: a source changed, an author's note with no place, what the last check of a turn found at the paragraph's version now", async () => {
+    const { book, sql, version } = await fixture()
+    sql.exec(`INSERT INTO source_before(segment_id, source_text, flagged) VALUES (2, 'He has seen the pier.', 1), (3, 'Night falls.', 0)`)
+    const [v1, v3] = [version(1), version(3)]
+    const lost = { segmentId: 3, kind: "note", noteId: 39, noteKind: "translator", quote: "역주" }
+    verdict(sql, { checked: [1, 3], rounds: [[term(1), lost], [term(1), lost]], versions: { 1: v1, 3: v3 } })
+    // the same found again in another turn is one; what was sent back but not in the verdict is not there
+    verdict(sql, { checked: [1], rounds: [[{ ...term(1), term: "pier" }], [term(1)]], versions: { 1: v1 } })
+    // what cannot be said to stand: a verdict from before versions, one at another version, one that could not check,
+    // one that cannot be read
+    verdict(sql, { checked: [2], rounds: [[term(2)]] })
+    verdict(sql, { checked: [3], rounds: [[term(3)]], versions: { 3: v3 - 1 } })
+    verdict(sql, { checked: [2], rounds: [[term(2)]], versions: { 2: version(2) }, error: "the turn ended before it could be checked" })
+    verdict(sql, "not a verdict")
+
+    const items = book.triage()
+    assert.deepEqual(listed(items), ["check:1:term:inspector open", "source:2 open", "note:37 open", "check:3:note:39 open"])
+    assert.deepEqual(items.map((i) => [i.kind, i.segmentId, i.chapterId, i.title, i.words, i.ref, i.version, i.at === null]), [
+      ["check", 1, 1, "inspector: the translation has none of 감찰관", "inspector", "term:inspector", v1, true],
+      ["source", 2, 1, "has seen → saw", null, null, null, true],
+      ["note", 2, 1, "Author's note 37 has no place: “See the port records.”", null, "note:37", null, false],
+      ["check", 3, 1, "Translator's note 39 lost the words it was at: “역주”", null, "note:39", v3, true],
+    ])
+  })
+
+  test("what came in is gone once what it points to is fixed, and is closed from the list; a check left as it is is open again once the same is found in the paragraph changed", async () => {
+    const { writer, book, sql, version } = await fixture()
+    sql.exec("INSERT INTO source_before(segment_id, source_text, flagged) VALUES (2, 'He has seen the pier.', 1)")
+    verdict(sql, { checked: [1], rounds: [[term(1)]], versions: { 1: version(1) } })
+    assert.deepEqual(listed(book.triage()), ["check:1:term:inspector open", "source:2 open", "note:37 open"])
+
+    // closed from the list: looked at, left as it is
+    writer.execute("seeSourceChange", { segmentId: 2 })
+    writer.execute("keepIssue", { kind: "note", ref: "note:37" })
+    writer.execute("keepIssue", { kind: "check", segmentId: 1, ref: "term:inspector", version: version(1) })
+    const closed = book.triage()
+    assert.deepEqual(listed(closed), ["check:1:term:inspector canceled kept issue", "source:2 done seen", "note:37 canceled kept issue"])
+    assert.ok(closed.every((i) => typeof i.closedAt === "string"))
+    // opened again, open; taken back, as it was
+    writer.execute("reopenIssue", { id: closed[2]!.issueId! })
+    assert.equal(listed(book.triage())[2], "note:37 open")
+    writer.undo()
+    assert.equal(listed(book.triage())[2], "note:37 canceled kept issue")
+
+    // the paragraph changed: its check is gone, left as it is or not; found again in it as it is now, it is open again
+    writer.execute("updateSegment", { id: 1, targetDoc: JSON.parse(docOf("감독관이 왔다.")) })
+    assert.deepEqual(listed(book.triage()), ["source:2 done seen", "note:37 canceled kept issue"])
+    verdict(sql, { checked: [1], rounds: [[term(1)]], versions: { 1: version(1) } })
+    assert.deepEqual(listed(book.triage())[0], "check:1:term:inspector open")
+    writer.execute("keepIssue", { kind: "check", segmentId: 1, ref: "term:inspector", version: version(1) })
+    assert.deepEqual(listed(book.triage())[0], "check:1:term:inspector canceled kept issue")
+
+    // the note given its place is gone, left as it is or not
+    writer.execute("setNoteAnchor", { noteId: 37, segmentId: 2, anchored: true })
+    assert.deepEqual(listed(book.triage()), ["check:1:term:inspector canceled kept issue", "source:2 done seen"])
+  })
+
+  test("a source's change is told in a line: each change as it was → as it is, words only put in or taken out with the words beside them", () => {
+    assert.equal(changeTitle("He has forty men.", "He had forty men."), "has → had")
+    assert.equal(changeTitle("Nobody remembered who first hung fish there.", "Nobody remembered who had first hung the fish there."), "who first → who had first · hung fish → hung the fish")
+    assert.equal(changeTitle("She wrote in pencil, for the damp.", "She wrote in pencil."), "pencil, for the damp. → pencil.")
+    assert.equal(changeTitle("The same  words.", "The same words."), "The source changed since this was translated")
+  })
 
   test("something left as it is is kept by a command, opened again and left again; what is no way between them is refused; all of it is taken back and done again exactly", async () => {
     const { writer, rows, ops, version, refused } = await fixture()

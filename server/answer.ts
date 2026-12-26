@@ -85,6 +85,8 @@ export function answer({ book, writer, settings, claude, appearance, about }: De
       return writer.execute("seeSourceChange", { segmentId: sent(name).id })
     case "reopenSourceChange":
       return writer.execute("reopenSourceChange", { segmentId: sent(name).id })
+    case "listTriage":
+      return book.triage()
     case "keepIssue":
       return writer.execute("keepIssue", sent(name))
     case "reopenIssue":

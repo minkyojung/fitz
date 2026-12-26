@@ -6,8 +6,10 @@ import { DatabaseSync } from "node:sqlite"
 
 import { z } from "zod"
 
+import { Checks } from "../shared/checks.ts"
+import { diffWords } from "../shared/diff-text.ts"
 import { termPattern } from "../shared/glossary-rule.ts"
-import { AiRules, Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { AiRules, Book, Chapter, Cycle, Doc, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, TriageItem, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { KeptInboxItem, WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -288,6 +290,102 @@ export function matchInbox(db: DatabaseSync, id: number): { entryIds: number[]; 
   return { entryIds: unique, factIds: [...new Set([...first, ...unique.flatMap((entryId) => factsOf.all(entryId).map((r) => Number(r.fact_id)))])] }
 }
 
+/** Whether something that came into Triage is left as it is (docs/triage.md §3), by the last row of `issue` of it: a
+ *  note's at any version, a check's at the version of its paragraph it was left at — the paragraph changed, the same
+ *  thing found in it again is open again. Read so, never kept: the row says what was decided, at what. */
+export const isKept = (last: Record<string, unknown> | undefined, version: number | null): boolean =>
+  last?.state === "canceled" && last.version === version
+
+/** A source's change in a line: each change as it was → as it is. Words only taken out or only put in are shown with the
+ *  words beside them, so that the line reads. */
+export function changeTitle(before: string, after: string): string {
+  const parts = diffWords(before, after)
+  const squash = (text: string) => text.replace(/\s+/g, " ").trim()
+  const changes: string[] = []
+  for (let i = 0; i < parts.length; ) {
+    if (parts[i]!.kind === "same") {
+      i++
+      continue
+    }
+    const start = i
+    let [was, now] = ["", ""]
+    for (; i < parts.length && parts[i]!.kind !== "same"; i++) {
+      if (parts[i]!.kind === "del") was += parts[i]!.text
+      else now += parts[i]!.text
+    }
+    const beside = !squash(was) || !squash(now)
+    const left = beside ? (parts[start - 1]?.text.match(/\S+\s*$/)?.[0] ?? "") : ""
+    const right = beside ? (parts[i]?.text.match(/^\s*\S+/)?.[0] ?? "") : ""
+    changes.push(`${squash(left + was + right)} → ${squash(left + now + right)}`)
+  }
+  return changes.join(" · ") || "The source changed since this was translated"
+}
+
+/** What came into the book (docs/triage.md §1, §4), read where it is, open and closed, in the order of the book: by
+ *  chapter and paragraph, and in a paragraph its source's change, its notes, then what the checks found. A check's result
+ *  is of the turn's verdict, and stands while its paragraph is at the version it was found at: one changed since is
+ *  gone, as it is fixed or looked at again. Verdicts from before 2026-12-20 say no version, and are not read. */
+export function readTriage(db: DatabaseSync): TriageItem[] {
+  const place = new Map(db.prepare("SELECT s.id, s.chapter_id, s.version, c.idx AS chapter, s.idx FROM segment s JOIN chapter c ON c.id = s.chapter_id").all()
+    .map((r) => [Number(r.id), { chapterId: Number(r.chapter_id), version: Number(r.version), order: [Number(r.chapter), Number(r.idx)] }]))
+  const last = new Map(db.prepare("SELECT * FROM issue ORDER BY id").all().map((r) => [r.kind === "note" ? String(r.ref) : `${String(r.segment_id)}:${String(r.ref)}`, r]))
+  const found: { order: (number | string)[]; item: TriageItem }[] = []
+  const add = (segmentId: number, rank: number, then: number | string, item: Omit<TriageItem, "segmentId" | "chapterId">) => {
+    const at = place.get(segmentId)!
+    found.push({ order: [...at.order, rank, then], item: checked(TriageItem, item.key, () => ({ ...item, segmentId, chapterId: at.chapterId })) })
+  }
+  const kept = (row: Record<string, unknown> | undefined, version: number | null) =>
+    isKept(row, version)
+      ? { state: "canceled" as const, resolution: "kept" as const, closedAt: String(row!.closed_at), issueId: Number(row!.id) }
+      : { state: "open" as const, resolution: null, closedAt: null, issueId: null }
+
+  for (const r of db.prepare("SELECT b.segment_id, b.source_text AS was, b.seen_at, s.source_text AS now FROM source_before b JOIN segment s ON s.id = b.segment_id WHERE b.flagged = 1").all()) {
+    const seen = r.seen_at !== null
+    add(Number(r.segment_id), 0, 0, {
+      key: `source:${String(r.segment_id)}`, kind: "source", title: changeTitle(String(r.was), String(r.now)), words: null, ref: null, version: null,
+      state: seen ? "done" : "open", resolution: seen ? "seen" : null, at: null, closedAt: seen ? String(r.seen_at) : null, issueId: null,
+    })
+  }
+  for (const r of db.prepare("SELECT id, segment_id, body_source, created_at FROM note WHERE kind = 'author' AND anchored = 0").all()) {
+    const ref = `note:${String(r.id)}`
+    const line = String(r.body_source ?? "").split("\n").map((l) => l.trim()).find(Boolean)
+    add(Number(r.segment_id), 1, Number(r.id), {
+      key: ref, kind: "note", title: `Author's note ${String(r.id)} has no place${line ? `: “${line}”` : ""}`, words: null, ref, version: null,
+      at: String(r.created_at), ...kept(last.get(ref), null),
+    })
+  }
+  const keys = new Set<string>()
+  for (const r of db.prepare("SELECT checks FROM agent_turn WHERE checks IS NOT NULL ORDER BY rowid").all()) {
+    let verdict: Checks
+    try {
+      verdict = Checks.parse(JSON.parse(String(r.checks)))
+    } catch {
+      continue // a verdict that cannot be read says nothing found
+    }
+    if (verdict.error !== undefined || !verdict.versions) continue
+    for (const failure of verdict.rounds.at(-1) ?? []) {
+      const version = place.get(failure.segmentId)?.version
+      if (version === undefined || verdict.versions[String(failure.segmentId)] !== version) continue
+      const ref = failure.kind === "term" ? `term:${failure.term}` : `note:${failure.noteId}`
+      const key = `check:${failure.segmentId}:${ref}`
+      if (keys.has(key)) continue
+      keys.add(key)
+      add(failure.segmentId, 2, ref, {
+        key, kind: "check",
+        title: failure.kind === "term"
+          ? `${failure.term}: the translation has none of ${failure.forms.join(", ")}`
+          : `${failure.noteKind === "author" ? "Author's" : "Translator's"} note ${failure.noteId} lost the words it was at: “${failure.quote}”`,
+        words: failure.kind === "term" ? failure.term : null, ref, version, at: null, ...kept(last.get(`${failure.segmentId}:${ref}`), version),
+      })
+    }
+  }
+  const before = (a: (number | string)[], b: (number | string)[]): number => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1
+    return 0
+  }
+  return found.sort((a, b) => before(a.order, b.order)).map((f) => f.item)
+}
+
 /** A note placed in a translation, and the words it is placed at (data contract §4: the place is the text itself). */
 const PlacedNote = z.strictObject({ id: z.int(), kind: z.enum(["author", "translator"]), quote: z.string().min(1) })
 export type PlacedNote = z.infer<typeof PlacedNote>
@@ -383,6 +481,9 @@ export function openBook(path: string) {
 
       /** What the book lets Claude do. */
       aiRules: (): AiRules => readAiRules(db),
+
+      /** What came into the book, open and closed, in the order of the book (docs/triage.md §4). */
+      triage: (): TriageItem[] => readTriage(db),
 
       /** The book's schedule: its deadline, the days of the week worked and the days off. */
       schedule: (): Schedule => readSchedule(db),
