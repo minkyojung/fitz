@@ -21,7 +21,7 @@ import { describePlace } from "./place.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, TRANSLATOR_PRINCIPLES, askModels as askClaudeCode, askPlan as askClaudeCodePlan, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
 import { planOf, type Plan } from "./usage.ts"
-import { INBOX_TOOLS, previewWrite } from "./tools.ts"
+import { INBOX_TOOLS, previewWrite, proposeWrite } from "./tools.ts"
 import { WEB_TOOLS, webRefusal } from "./web.ts"
 
 /** A conversation as it stands. */
@@ -236,7 +236,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
    *  this resolves to. What the write would do is worked out first — one that cannot be made is refused here, with the
    *  reason, and nobody is asked. Then what the book's rules do not let Claude do, and any write in a read-only
    *  conversation, are refused unasked; a glossary term the rules let in unasked goes in; anything else is put to the
-   *  translator. What Claude puts in the wiki's inbox is not put to anyone — the inbox is itself what waits for the
+   *  translator. A text of the book is proposed as it is put to them: the card is the proposal (§4) — allowed, it is
+   *  taken as theirs; declined, turned down; left unanswered, it waits for them still. What Claude puts in the wiki's inbox is not put to anyone — the inbox is itself what waits for the
    *  translator — unless the rules or a read-only conversation refuse it. A search or a page of the web is not put to
    *  anyone: it goes once it is recorded, unless it is refused (web.ts). The rules are read at each use: one changed
    *  mid-conversation holds from its next. */
@@ -291,11 +292,26 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
     } catch (e) {
       console.error("a write Claude asks to make could not be checked:", e)
     }
+    let proposal: number | null
+    try {
+      proposal = proposeWrite({ book, writer, by: () => ({ conversationId: convId, model: held.choice.model }) }, tool, input, toolUseID)
+    } catch (e) {
+      if (e instanceof RequestError) return { behavior: "deny", message: e.message }
+      throw e
+    }
     return new Promise((resolve) => {
       const ask: Ask = { toolUseId: toolUseID, tool, preview, ...(findings.length > 0 && { findings }) }
       const settle = (decision: Decision) => {
         if (!held.asks.delete(toolUseID)) return
         decided(decision, true)
+        // declined, it is turned down as the translator's answer on this card; allowed, the tool takes it as it goes on
+        if (decision === "deny" && proposal !== null) {
+          try {
+            writer.execute("rejectProposal", { id: proposal }, { actor: "translator", toolUseId: toolUseID })
+          } catch (e) {
+            console.error(`proposal ${proposal} could not be turned down: it waits for the translator`, e)
+          }
+        }
         say({ type: "asked", convId, toolUseId: toolUseID, decision })
         resolve(permission(decision, input))
       }

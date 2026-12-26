@@ -597,6 +597,12 @@ export function openBook(path: string) {
           .map((r) => checked(EarlierTranslation, `a translation ¶${segmentId} had`, () => ({ text: docText(Doc.parse(JSON.parse(String(r.target_doc)))), replacedAt: r.saved_at })))
       },
 
+      /** The proposal a tool call of Claude's made, standing: its number, or null for none (docs/proposals.md §4). */
+      proposalOf(toolUseId: string): number | null {
+        const row = db.prepare("SELECT json_extract(params, '$.id') AS id FROM ops WHERE name = 'propose' AND tool_use_id = ? AND undone = 0 ORDER BY id DESC LIMIT 1").get(toolUseId)
+        return row ? Number(row.id) : null
+      },
+
       /** The version each of these paragraphs is at, by id; one that is not there any more has none. */
       segmentVersions(ids: number[]): Record<number, number> {
         if (!ids.length) return {}

@@ -15,6 +15,7 @@ import { fixtureBook } from "./fixture-book.ts"
 import { permission } from "./host.ts"
 import type { SessionConfig } from "./session.ts"
 import { recording, stubSessions } from "./stub-session.ts"
+import { proposeWrite } from "./tools.ts"
 
 describe("the stand-in for Claude Code, at the end of a turn", () => {
   let dir: string
@@ -25,7 +26,8 @@ describe("the stand-in for Claude Code, at the end of a turn", () => {
     for (const o of open) o.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  /** Replay a recording's first turn on the invented book, every write allowed: what happened, in order. */
+  /** Replay a recording's first turn on the invented book, every write allowed — proposed as its card is shown, as the
+   *  app does: what happened, in order. */
   const replay = async (name: string, more: (happened: string[], was: Map<number, string>, book: ReturnType<typeof openBook>) => Partial<SessionConfig>, onMessage?: (session: { interrupt: () => Promise<unknown> }, message: SDKMessage) => void) => {
     const path = await fixtureBook(join(dir, `book-${n++}.db`))
     const book = openBook(path)
@@ -35,7 +37,10 @@ describe("the stand-in for Claude Code, at the end of a turn", () => {
     const was = new Map<number, string>()
     const session = stubSessions(name).open({
       cwd: dir, book, writer,
-      ask: async (_tool, input) => permission("allow", input),
+      ask: async (tool, input, { toolUseID }) => {
+        proposeWrite({ book, writer }, tool.replace("mcp__fitz__", ""), input, toolUseID)
+        return permission("allow", input)
+      },
       wrote: (id, text) => { happened.push(`wrote ${id}`); if (!was.has(id)) was.set(id, text) },
       ...more(happened, was, book),
     })

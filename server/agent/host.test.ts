@@ -22,7 +22,13 @@ import { openRecords, type Records } from "./records.ts"
 import { DEFAULTS, TRANSLATOR_PRINCIPLES, type Session, type SessionConfig } from "./session.ts"
 import type { Plan } from "./usage.ts"
 import { STUB_CONTEXT, STUB_MODELS, STUB_PLAN, recording, stubSessions, stubStore } from "./stub-session.ts"
-import { makeWrite } from "./tools.ts"
+import { makeWrite, proposeWrite, type AgentLibrary } from "./tools.ts"
+
+/** A write as its card, allowed, makes it: proposed as the card is shown, then made. */
+const allowed = (library: AgentLibrary, name: string, input: Record<string, unknown>, toolUseId: string) => {
+  proposeWrite(library, name, input, toolUseId)
+  return makeWrite(library, name, input, toolUseId)
+}
 
 /** The preview of a write of a translation, as these tests expect it to be. */
 const translationOf = (ask: Ask) => {
@@ -833,18 +839,20 @@ describe("the writes Claude asks to make", () => {
     const decisions = () => sql.prepare("SELECT tool_use_id, conversation_id, model, tool, decision, asked, input, preview, segment_id, base_version FROM agent_decision ORDER BY id").all()
       .map(({ tool_use_id, conversation_id, model, tool, decision, asked, input, preview, segment_id, base_version }) => ({ tool_use_id, conversation_id, model, tool, decision, asked, segment_id, base_version, input: JSON.parse(String(input)) as Record<string, unknown>, preview: JSON.parse(String(preview)) as Ask["preview"] }))
     const target = (id: number) => sql.prepare("SELECT target_text FROM segment WHERE id = ?").get(id)?.target_text
-    const ops = () => sql.prepare("SELECT actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
+    const ops = () => sql.prepare("SELECT name, actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
+    /** What Claude proposed, and what became of it (docs/proposals.md §4). */
+    const proposals = () => sql.prepare("SELECT target, segment_id, note_id, after, quote, origin, state, resolution FROM proposal ORDER BY id").all().map((r) => ({ ...r }))
     const whose = () => sql.prepare("SELECT tool_use_id, conversation_id, model FROM ops ORDER BY id").all().map((r) => ({ ...r }))
     const asks = () => heard.flatMap((e) => (e.type === "ask" ? [e.ask] : []))
     const tools = async (convId: string) => (await host.open(convId))!.state.items.flatMap((i) => (i.type === "tool" && WRITE_TOOLS.includes(i.name) ? [i] : []))
     const glossary = (term: string) => ({ ...sql.prepare("SELECT translation, aliases, kind FROM glossary WHERE term = ?").get(term) })
     const note = (id: number) => ({ ...sql.prepare("SELECT segment_id, kind, tgt_exact, body_target FROM note WHERE id = ?").get(id) })
     const notesOf = (segmentId: number) => sql.prepare("SELECT id, kind, tgt_exact, body_target FROM note WHERE segment_id = ? ORDER BY id").all(segmentId).map((r) => ({ ...r }))
-    return { host, writer, sessions, heard, target, ops, whose, decisions, asks, tools, glossary, note, notesOf }
+    return { host, writer, sessions, heard, target, ops, proposals, whose, decisions, asks, tools, glossary, note, notesOf }
   }
 
-  test("a write waits for the translator: what it would do is shown, nothing is written, and Claude Code hears nothing until the answer", async () => {
-    const { host, heard, target, ops, asks, tools } = await make("write")
+  test("a write waits for the translator: what it would do is shown and proposed, nothing is written, and Claude Code hears nothing until the answer; allowed, it is taken as the translator's", async () => {
+    const { host, heard, target, ops, proposals, asks, tools } = await make("write")
     await host.start("c")
     await host.send("c", "¶3을 옮겨서 넣어 줘.")
     await settle()
@@ -858,14 +866,21 @@ describe("the writes Claude asks to make", () => {
     assert.deepEqual((await host.open("c"))!.asks, [ask])
     assert.equal((await host.open("c"))!.working, true)
     assert.equal(target(3), null)
-    assert.deepEqual(ops(), [])
+    // the card is the proposal: Claude's, under the tool call, waiting
+    assert.deepEqual(ops(), [{ name: "propose", actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[3]" }])
+    assert.deepEqual(proposals().map((p) => [p.target, p.segment_id, p.origin, p.state]), [["translation", 3, "chat", "open"]])
     assert.deepEqual(heard.filter((e) => e.type === "asked"), [])
 
     assert.equal(host.answer("c", ask.toolUseId, "allow"), true)
     await settle()
     assert.deepEqual(heard.filter((e) => e.type === "asked"), [{ type: "asked", convId: "c", toolUseId: ask.toolUseId, decision: "allow" }])
     assert.equal(target(3), translationOf(ask).after)
-    assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[3]" }])
+    // taken as the translator's answer on the card, under its tool call: the conversation's to take back
+    assert.deepEqual(ops(), [
+      { name: "propose", actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[3]" },
+      { name: "acceptProposal", actor: "translator", tool_use_id: ask.toolUseId, segment_ids: "[3]" },
+    ])
+    assert.deepEqual(proposals().map((p) => [p.state, p.resolution]), [["done", "accepted"]])
     assert.deepEqual((await tools("c")).map((t) => t.status), ["done"])
     assert.deepEqual((await host.open("c"))!.asks, [])
     assert.equal((await host.open("c"))!.working, false)
@@ -881,16 +896,18 @@ describe("the writes Claude asks to make", () => {
     const first = asks()[0]!.toolUseId
     host.answer("c", first, "allow")
     await settle()
-    assert.deepEqual(whose(), [{ tool_use_id: first, conversation_id: "c", model: DEFAULTS.model }])
+    // the proposal is Claude's, in its conversation at its model; the taking is the translator's
+    const taken = (id: string) => ({ tool_use_id: id, conversation_id: null, model: null })
+    assert.deepEqual(whose(), [{ tool_use_id: first, conversation_id: "c", model: DEFAULTS.model }, taken(first)])
     await host.choose("c", { model: "claude-haiku-5-5", effort: "low" })
     const { config } = sessions.opened[0]!
-    makeWrite({ book: config.book, writer: config.writer, by: config.by }, "set_translation", { id: 4, text: "번역", expectVersion: 4 }, "toolu_later")
-    assert.deepEqual(whose(), [{ tool_use_id: first, conversation_id: "c", model: DEFAULTS.model }, { tool_use_id: "toolu_later", conversation_id: "c", model: "claude-haiku-5-5" }])
+    allowed({ book: config.book, writer: config.writer, by: config.by }, "set_translation", { id: 4, text: "번역", expectVersion: 4 }, "toolu_later")
+    assert.deepEqual(whose(), [{ tool_use_id: first, conversation_id: "c", model: DEFAULTS.model }, taken(first), { tool_use_id: "toolu_later", conversation_id: "c", model: "claude-haiku-5-5" }, taken("toolu_later")])
     await host.close()
   })
 
   test("some words changed: the question shows the translation before and after, and what is written is that", async () => {
-    const { host, target, ops, asks, tools } = await make("edit")
+    const { host, target, ops, proposals, asks, tools } = await make("edit")
     const before = String(FIXTURE_PARAGRAPHS[1]!.target)
     await host.start("c")
     await host.send("c", "¶2에서 '등불'을 '가로등'으로만 바꿔 줘.")
@@ -901,7 +918,9 @@ describe("the writes Claude asks to make", () => {
     host.answer("c", ask.toolUseId, "allow")
     await settle()
     assert.equal(target(2), translationOf(ask).after)
-    assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[2]" }])
+    assert.deepEqual(ops().map((o) => [o.name, o.actor, o.tool_use_id]), [["propose", "agent", ask.toolUseId], ["acceptProposal", "translator", ask.toolUseId]])
+    // the words the edit put in, to be shown
+    assert.deepEqual(proposals().map((p) => [p.quote, p.resolution]), [["가로등", "accepted"]])
     assert.deepEqual((await tools("c")).map((t) => [t.name, t.status]), [["mcp__fitz__edit_translation", "done"]])
     await host.close()
   })
@@ -948,7 +967,7 @@ describe("the writes Claude asks to make", () => {
     await settle()
     assert.deepEqual(asks(), [])
     assert.equal(glossary("inspector").translation, "감독관")
-    assert.deepEqual(ops().at(-1), { actor: "agent", tool_use_id: decisions()[0]!.tool_use_id, segment_ids: "[]" })
+    assert.deepEqual(ops().at(-1), { name: "setGlossaryTerm", actor: "agent", tool_use_id: decisions()[0]!.tool_use_id, segment_ids: "[]" })
     assert.deepEqual(decisions().map((d) => [d.tool, d.decision, d.asked]), [["set_glossary_term", "allow", 0]])
     await host.close()
   })
@@ -1031,12 +1050,12 @@ describe("the writes Claude asks to make", () => {
     host.answer("t", ask.toolUseId, "allow")
     await settle()
     assert.equal(glossary("inspector").translation, "감독관")
-    assert.deepEqual(ops(), [{ actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[]" }])
+    assert.deepEqual(ops(), [{ name: "setGlossaryTerm", actor: "agent", tool_use_id: ask.toolUseId, segment_ids: "[]" }])
     await host.close()
   })
 
-  test("notes Claude would write wait for the translator one by one, each shown as it would be; allowed, each is made as Claude's", async () => {
-    const { host, ops, asks, note, notesOf } = await make("note")
+  test("notes Claude would write wait for the translator one by one, each shown as it would be; allowed, a note's text is taken as the translator's, a new note made as Claude's", async () => {
+    const { host, ops, proposals, asks, note, notesOf } = await make("note")
     await host.start("n")
     await host.send("n", "¶2의 저자 주를 옮기고, '등불'에 역주를 달아 줘.")
     await settle()
@@ -1051,7 +1070,8 @@ describe("the writes Claude asks to make", () => {
     host.answer("n", add.toolUseId, "allow")
     await settle()
     assert.deepEqual(notesOf(2).at(-1), { id: notesOf(2).at(-1)!.id, kind: "translator", tgt_exact: "등불", body_target: "이 시절 부두의 등불은 가스등이었다." })
-    assert.deepEqual(ops().map((o) => o.tool_use_id), [translate!.toolUseId, add.toolUseId])
+    assert.deepEqual(ops().map((o) => [o.name, o.actor, o.tool_use_id]), [["propose", "agent", translate!.toolUseId], ["acceptProposal", "translator", translate!.toolUseId], ["addNote", "agent", add.toolUseId]])
+    assert.deepEqual(proposals().map((p) => [p.target, p.note_id, p.segment_id, p.state]), [["note", 1, null, "done"]])
     await host.close()
   })
 
@@ -1067,8 +1087,8 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
-  test("a write the translator declines is not made, and Claude is told so", async () => {
-    const { host, heard, target, ops, asks, tools } = await make("refuse")
+  test("a write the translator declines is not made, and Claude is told so; what it proposed is turned down, as their answer on the card", async () => {
+    const { host, heard, target, ops, proposals, asks, tools } = await make("refuse")
     await host.start("c")
     await host.send("c", "¶5를 옮겨서 넣어 줘.")
     await settle()
@@ -1078,7 +1098,8 @@ describe("the writes Claude asks to make", () => {
     await settle()
     assert.deepEqual(heard.filter((e) => e.type === "asked").map((e) => e.type === "asked" && e.decision), ["deny"])
     assert.equal(target(5), null)
-    assert.deepEqual(ops(), [])
+    assert.deepEqual(ops().map((o) => [o.name, o.actor, o.tool_use_id]), [["propose", "agent", ask.toolUseId], ["rejectProposal", "translator", ask.toolUseId]])
+    assert.deepEqual(proposals().map((p) => [p.state, p.resolution]), [["canceled", "rejected"]])
     const [tool] = await tools("c")
     assert.deepEqual([tool!.status, tool!.result], ["error", "The translator declined this. Do not try it another way; ask, or carry on without it."])
     assert.equal((await host.open("c"))!.working, false)
@@ -1086,7 +1107,7 @@ describe("the writes Claude asks to make", () => {
   })
 
   test("a declined write stays in the book: what Claude proposed, on which version of the paragraph, in which conversation and by which model", async () => {
-    const { host, target, ops, asks, decisions } = await make("refuse")
+    const { host, target, ops, proposals, asks, decisions } = await make("refuse")
     await host.start("c")
     await host.send("c", "¶5를 옮겨서 넣어 줘.")
     await settle()
@@ -1095,7 +1116,9 @@ describe("the writes Claude asks to make", () => {
     host.answer("c", ask.toolUseId, "deny")
     await settle()
     assert.equal(target(5), null)
-    assert.deepEqual(ops(), [])
+    assert.deepEqual(ops().map((o) => o.name), ["propose", "rejectProposal"])
+    // and as a proposal turned down, its whole text
+    assert.deepEqual(proposals().map((p) => [p.segment_id, p.state, JSON.parse(String(p.after)).content.map((b: { content: { text: string }[] }) => b.content[0]!.text).join("\n")]), [[5, "canceled", translationOf(ask).after]])
     const [kept] = decisions()
     assert.equal(decisions().length, 1)
     assert.deepEqual({ ...kept, input: null, preview: null }, { tool_use_id: ask.toolUseId, conversation_id: "c", model: DEFAULTS.model, tool: "set_translation", decision: "deny", asked: 1, input: null, preview: null, segment_id: 5, base_version: 5 })
@@ -1154,8 +1177,8 @@ describe("the writes Claude asks to make", () => {
     await host.close()
   })
 
-  test("a turn stopped while a write waits: the question is withdrawn and nothing is written", async () => {
-    const { host, sessions, heard, target, ops, asks } = await make("write")
+  test("a turn stopped while a write waits: the question is withdrawn and nothing is written; what Claude proposed waits for the translator", async () => {
+    const { host, sessions, heard, target, ops, proposals, asks } = await make("write")
     await host.start("c")
     await host.send("c", "¶3을 옮겨서 넣어 줘.")
     await settle()
@@ -1165,7 +1188,8 @@ describe("the writes Claude asks to make", () => {
     assert.deepEqual(heard.filter((e) => e.type === "asked"), [{ type: "asked", convId: "c", toolUseId: ask.toolUseId, decision: "cancelled" }])
     assert.equal(sessions.opened[0]!.interrupted, 1)
     assert.equal(target(3), null)
-    assert.deepEqual(ops(), [])
+    assert.deepEqual(ops().map((o) => o.name), ["propose"])
+    assert.deepEqual(proposals().map((p) => p.state), ["open"])
     assert.deepEqual((await host.open("c"))!.asks, [])
     assert.equal(host.answer("c", ask.toolUseId, "allow"), false, "too late to allow")
     await host.close()
@@ -1346,7 +1370,7 @@ describe("the checks of a turn, and its verdict", () => {
         sessions.push({
           config,
           // a write as its tool makes it, then the same over the paragraph as it is
-          write: (id, text) => void makeWrite({ ...lib, wrote: config.wrote }, "set_translation", { id, text, expectVersion: lib.book.getSegments([id])[0]!.version }, `toolu_${turns}_${Math.random()}`),
+          write: (id, text) => void allowed({ ...lib, wrote: config.wrote }, "set_translation", { id, text, expectVersion: lib.book.getSegments([id])[0]!.version }, `toolu_${turns}_${Math.random()}`),
           stop: () => config.stop!(new AbortController().signal),
           end: async (reason = "completed") => {
             push({ ...recording("talk").find((m) => m.type === "result"), terminal_reason: reason, is_error: reason !== "completed", user_message_uuid: `u${++turns}`, total_cost_usd: 0 })

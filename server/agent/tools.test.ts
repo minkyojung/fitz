@@ -11,7 +11,7 @@ import { RequestError, openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { bookCopy } from "../testing.ts"
 import { FIXTURE_NOTE, fixtureBook } from "./fixture-book.ts"
-import { INBOX_TOOL_NAMES, OUTPUTS, READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, readParagraphs, searchBook, addFinding } from "./tools.ts"
+import { INBOX_TOOL_NAMES, OUTPUTS, READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, proposeWrite, readParagraphs, searchBook, addFinding, type AgentLibrary } from "./tools.ts"
 
 describe("what Claude reads of the book", () => {
   let dir: string
@@ -215,24 +215,32 @@ describe("what Claude writes to the book", () => {
     const ops = () => sql.prepare("SELECT name, actor, tool_use_id, segment_ids FROM ops ORDER BY id").all().map((r) => ({ ...r }))
     return { book, writer, sql, row, ops }
   }
+  /** A write as its card, allowed, makes it: proposed as the card is shown (where it is a text of the book), then made. */
+  const allowed = (library: AgentLibrary, name: string, input: Record<string, unknown>, toolUseId: string) => {
+    proposeWrite(library, name, input, toolUseId)
+    return makeWrite(library, name, input, toolUseId)
+  }
 
-  test("a translation is written as Claude's, as a draft, under the tool call that made it", async () => {
+  test("a translation is proposed as Claude's and, allowed, taken as a draft — the translator's answer — under the tool call that made it", async () => {
     const { book, writer, row, ops } = await library()
     const version = Number(row(3).version)
-    const wrote = makeWrite({ book, writer }, "set_translation", { id: 3, text: "마라가 장부를 맡았다.", expectVersion: version }, "toolu_1")
+    const input = { id: 3, text: "마라가 장부를 맡았다.", expectVersion: version }
+    assert.equal(typeof proposeWrite({ book, writer }, "set_translation", input, "toolu_1"), "number")
+    assert.equal(row(3).target_doc, null, "proposed, not written")
+    const wrote = makeWrite({ book, writer }, "set_translation", input, "toolu_1")
     assert.deepEqual(wrote, { id: 3, status: "draft", version: row(3).version, targetText: "마라가 장부를 맡았다." })
     assert.ok(Number(row(3).version) > version)
     assert.equal(row(3).target_doc, JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "마라가 장부를 맡았다." }] }] }))
-    assert.deepEqual(ops(), [{ name: "updateSegment", actor: "agent", tool_use_id: "toolu_1", segment_ids: "[3]" }])
-    // and it is taken back by that tool call
-    assert.equal(writer.undoAgent(["toolu_1"]).length, 1)
+    assert.deepEqual(ops(), [{ name: "propose", actor: "agent", tool_use_id: "toolu_1", segment_ids: "[3]" }, { name: "acceptProposal", actor: "translator", tool_use_id: "toolu_1", segment_ids: "[3]" }])
+    // and it is taken back by that tool call: the taking and the proposing
+    assert.equal(writer.undoAgent(["toolu_1"]).length, 2)
     assert.equal(row(3).target_doc, null)
     assert.equal(row(3).status, "untranslated")
   })
 
   test("each line is a block of the translation; blank lines and the space around a line are dropped", async () => {
     const { book, writer, row } = await library()
-    const wrote = makeWrite({ book, writer }, "set_translation", { id: 3, text: "  첫 줄  \n\n둘째 줄\n", expectVersion: Number(row(3).version) }, "toolu_1")
+    const wrote = allowed({ book, writer }, "set_translation", { id: 3, text: "  첫 줄  \n\n둘째 줄\n", expectVersion: Number(row(3).version) }, "toolu_1")
     assert.equal(wrote.targetText, "첫 줄\n둘째 줄")
     assert.equal(JSON.parse(String(row(3).target_doc)).content.length, 2)
   })
@@ -242,7 +250,7 @@ describe("what Claude writes to the book", () => {
     writer.execute("updateSegment", { id: 2, status: "final" })
     const preview = previewWrite(book, "set_translation", { id: 2, text: "항구가 먼저 깼다.", expectVersion: Number(row(2).version) })
     assert.deepEqual(preview, { kind: "translation", segmentId: 2, before: String(row(2).target_text), after: "항구가 먼저 깼다.", status: "final", demoted: true })
-    assert.equal(makeWrite({ book, writer }, "set_translation", { id: 2, text: "항구가 먼저 깼다.", expectVersion: Number(row(2).version) }, "toolu_1").status, "draft")
+    assert.equal(allowed({ book, writer }, "set_translation", { id: 2, text: "항구가 먼저 깼다.", expectVersion: Number(row(2).version) }, "toolu_1").status, "draft")
   })
 
   test("what a write would do is worked out before anyone is asked, and changes nothing", async () => {
@@ -267,17 +275,21 @@ describe("what Claude writes to the book", () => {
     ]
     for (const [input, status, message] of cases) {
       assert.throws(() => previewWrite(book, "set_translation", input), refused(status, message), JSON.stringify(input))
+      assert.throws(() => proposeWrite({ book, writer }, "set_translation", input, "toolu_1"), refused(status, message), JSON.stringify(input))
       assert.throws(() => makeWrite({ book, writer }, "set_translation", input, "toolu_1"), refused(status, message), JSON.stringify(input))
     }
     assert.throws(() => previewWrite(book, "delete_everything", {}), refused(404))
-    assert.throws(() => makeWrite({ book, writer }, "set_translation", { id: 3, text: "번역", expectVersion: v(3) }, ""), /tool call/, "a change with no tool call to its name could not be taken back by it")
+    assert.throws(() => proposeWrite({ book, writer }, "set_translation", { id: 3, text: "번역", expectVersion: v(3) }, ""), /tool call/, "a change with no tool call to its name could not be taken back by it")
+    assert.throws(() => makeWrite({ book, writer }, "set_translation", { id: 3, text: "번역", expectVersion: v(3) }, ""), /tool call/)
+    // a text of the book is written only through its card
+    assert.throws(() => makeWrite({ book, writer }, "set_translation", { id: 3, text: "번역", expectVersion: v(3) }, "toolu_1"), /proposed nothing/)
     assert.deepEqual(ops(), [])
   })
 
   test("a paragraph changed between the asking and the writing is not overwritten", async () => {
     const { book, writer, row } = await library()
     const input = { id: 3, text: "Claude의 번역", expectVersion: Number(row(3).version) }
-    previewWrite(book, "set_translation", input)
+    proposeWrite({ book, writer }, "set_translation", input, "toolu_1")
     writer.execute("updateSegment", { id: 3, targetDoc: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "번역자의 번역" }] }] } })
     assert.throws(() => makeWrite({ book, writer }, "set_translation", input, "toolu_1"), refused(409, /read it again/))
     assert.equal(row(3).target_text, "번역자의 번역")
@@ -295,15 +307,15 @@ describe("what Claude writes to the book", () => {
     const input = { id: 3, quote: "노란", replacement: "초록", expectVersion: Number(was.version) }
     assert.deepEqual(previewWrite(book, "edit_translation", input), { kind: "translation", segmentId: 3, before: "노란 바나나를 샀다.\n두 번째 블록.", after: "초록 바나나를 샀다.\n두 번째 블록.", status: "reviewed", demoted: true })
     assert.deepEqual(row(3), was, "the preview changes nothing")
-    const wrote = makeWrite({ book, writer }, "edit_translation", input, "toolu_e1")
+    const wrote = allowed({ book, writer }, "edit_translation", input, "toolu_e1")
     assert.deepEqual(wrote, { id: 3, status: "draft", version: row(3).version, targetText: "초록 바나나를 샀다.\n두 번째 블록." })
     assert.deepEqual(JSON.parse(String(row(3).target_doc)), docOf([text("초록 "), ...first.slice(1)], second))
-    assert.deepEqual(ops().at(-1), { name: "updateSegment", actor: "agent", tool_use_id: "toolu_e1", segment_ids: "[3]" })
+    assert.deepEqual(ops().at(-1), { name: "acceptProposal", actor: "translator", tool_use_id: "toolu_e1", segment_ids: "[3]" })
     // an empty replacement takes the words out
-    makeWrite({ book, writer }, "edit_translation", { id: 3, quote: " 블록", replacement: "", expectVersion: Number(row(3).version) }, "toolu_e2")
+    allowed({ book, writer }, "edit_translation", { id: 3, quote: " 블록", replacement: "", expectVersion: Number(row(3).version) }, "toolu_e2")
     assert.equal(row(3).target_text, "초록 바나나를 샀다.\n두 번째.")
     // and both are taken back: the marks, the words and the status as they were
-    assert.equal(writer.undoAgent(["toolu_e1", "toolu_e2"]).length, 2)
+    assert.equal(writer.undoAgent(["toolu_e1", "toolu_e2"]).length, 4)
     assert.deepEqual([row(3).target_doc, row(3).status], [was.target_doc, "reviewed"])
   })
 
@@ -340,7 +352,8 @@ describe("what Claude writes to the book", () => {
   test("words that stand where a block breaks, or run over a mark's edge, are found as they read", async () => {
     const { book, writer, row } = await library()
     writer.execute("updateSegment", { id: 3, targetDoc: docOf([text("앞 "), text("기울인", EM), text(" 뒤")], [text("끝")]) })
-    const edit = (quote: string, replacement: string) => makeWrite({ book, writer }, "edit_translation", { id: 3, quote, replacement, expectVersion: Number(row(3).version) }, "toolu_1")
+    let call = 0
+    const edit = (quote: string, replacement: string) => allowed({ book, writer }, "edit_translation", { id: 3, quote, replacement, expectVersion: Number(row(3).version) }, `toolu_${++call}`)
     edit("앞 기울", "새 ")
     assert.deepEqual(JSON.parse(String(row(3).target_doc)), docOf([text("새 "), text("인", EM), text(" 뒤")], [text("끝")]))
     edit("끝", "마지막")
@@ -366,9 +379,9 @@ describe("what Claude writes to the book", () => {
     previewWrite(book, "edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: Number(row(2).version) })
     assert.throws(() => makeWrite(lib, "edit_translation", { id: 2, quote: "없는 말", replacement: "x", expectVersion: Number(row(2).version) }, "toolu_1"), refused(400))
     assert.deepEqual(wrote, [], "neither a preview nor a refused write")
-    makeWrite(lib, "edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: Number(row(2).version) }, "toolu_1")
-    makeWrite(lib, "set_translation", { id: 3, text: "마라가 장부를 맡았다.", expectVersion: Number(row(3).version) }, "toolu_2")
-    makeWrite(lib, "edit_translation", { id: 3, quote: "마라", replacement: "그녀", expectVersion: Number(row(3).version) }, "toolu_3")
+    allowed(lib, "edit_translation", { id: 2, quote: "등불", replacement: "가로등", expectVersion: Number(row(2).version) }, "toolu_1")
+    allowed(lib, "set_translation", { id: 3, text: "마라가 장부를 맡았다.", expectVersion: Number(row(3).version) }, "toolu_2")
+    allowed(lib, "edit_translation", { id: 3, quote: "마라", replacement: "그녀", expectVersion: Number(row(3).version) }, "toolu_3")
     assert.deepEqual(wrote, [[2, was], [3, ""], [3, "마라가 장부를 맡았다."]])
   })
 
@@ -380,8 +393,11 @@ describe("what Claude writes to the book", () => {
   test("what a write tool says goes out as text, and only once it is what that tool may say", async () => {
     const { book, writer, row } = await library()
     const tools = fitzTools({ book, writer })
-    const extra = { _meta: { "claudecode/toolUseId": "toolu_out" } }
-    const call = (name: string, args: object) => tools.find((t) => t.name === name)!.handler(args as never, extra)
+    // each as its card, allowed, has it: what is a text of the book proposed first
+    const call = (name: string, args: object) => {
+      proposeWrite({ book, writer }, name, args, `toolu_${name}`)
+      return tools.find((t) => t.name === name)!.handler(args as never, { _meta: { "claudecode/toolUseId": `toolu_${name}` } })
+    }
     const v = (id: number) => Number(row(id).version)
     const writes: [string, () => object][] = [
       ["add_translator_note", () => ({ id: 2, quote: "등불", body: "역자 주.", expectVersion: v(2) })],
@@ -492,13 +508,13 @@ describe("what Claude writes to the book", () => {
     assert.throws(() => previewWrite(book, "add_translator_note", { id: 2, quote: "등불", body: "  ", expectVersion: v(2) }), refused(400))
   })
 
-  test("an author's note is translated over its text as Claude read it: shown, then set as Claude's", async () => {
+  test("an author's note is translated over its text as Claude read it: shown and proposed, then, allowed, taken as the translator's", async () => {
     const { book, writer, sql, ops } = await library()
     const input = { noteId: FIXTURE_NOTE.id, body: "부두의 등불은 1912년까지 가스로 켰다.", expectBody: null }
     assert.deepEqual(previewWrite(book, "set_note", input), { kind: "note", segmentId: 2, noteId: FIXTURE_NOTE.id, noteKind: "author", quote: null, source: FIXTURE_NOTE.body, before: null, after: input.body })
-    makeWrite({ book, writer }, "set_note", input, "toolu_n2")
+    allowed({ book, writer }, "set_note", input, "toolu_n2")
     assert.equal(noteRow(sql, FIXTURE_NOTE.id).body_target, input.body)
-    assert.deepEqual(ops().at(-1), { name: "setNote", actor: "agent", tool_use_id: "toolu_n2", segment_ids: "[2]" })
+    assert.deepEqual(ops().slice(-2), [{ name: "propose", actor: "agent", tool_use_id: "toolu_n2", segment_ids: "[2]" }, { name: "acceptProposal", actor: "translator", tool_use_id: "toolu_n2", segment_ids: "[2]" }])
     // read again it says so; set over what was read before, it is refused
     assert.throws(() => previewWrite(book, "set_note", { ...input, body: "다른 번역" }), refused(409, /changed since you read it/))
     assert.throws(() => previewWrite(book, "set_note", { noteId: 99, body: "x", expectBody: null }), refused(404))
