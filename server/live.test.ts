@@ -365,10 +365,11 @@ describe("a write Claude asks to make, over the live channel", () => {
     assert.equal(book.getSegments([3])[0]!.targetDoc, null)
 
     late.tell({ type: "answer", convId: "conv-w", toolUseId: ask.toolUseId, decision: "allow" } satisfies ClientMessage)
-    await until(() => first.heard.some((m) => m.type === "changed"), "the book's change is said")
+    const said = () => first.heard.flatMap((m) => (m.type === "changed" ? [{ name: m.change.name, segmentIds: m.change.segmentIds, kind: m.change.kind, actor: m.change.actor }] : []))
+    await until(() => said().some((c) => c.name === "acceptProposal"), "the book's change is said")
     assert.deepEqual(first.heard.filter((m) => m.type === "asked"), [{ type: "asked", convId: "conv-w", toolUseId: ask.toolUseId, decision: "allow" }])
-    const changed = first.heard.find((m) => m.type === "changed")
-    assert.deepEqual(changed?.type === "changed" && { name: changed.change.name, segmentIds: changed.change.segmentIds, kind: changed.change.kind, actor: changed.change.actor }, { name: "updateSegment", segmentIds: [3], kind: "do", actor: "agent" })
+    // proposed as it was asked about, Claude's; taken as it was allowed, the translator's
+    assert.deepEqual(said(), [{ name: "propose", segmentIds: [3], kind: "do", actor: "agent" }, { name: "acceptProposal", segmentIds: [3], kind: "do", actor: "translator" }])
     assert.equal(book.getSegments([3])[0]!.targetText, translationOf(ask).after)
     await until(() => first.heard.some((m) => m.type === "message" && (m.message as { type?: string }).type === "result"), "the turn ends")
     assert.deepEqual((await host.open("conv-w"))?.asks, [])

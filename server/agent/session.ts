@@ -133,6 +133,9 @@ export interface SessionConfig {
   wrote?: (segmentId: number, before: string, version: number) => void
   /** The conversation this Claude Code is, and the model it runs at now: kept with each of its writes. */
   by?: () => { conversationId: string; model: string }
+  /** Whether a write was put in the translator's proposals unasked (the conversation's `queue` mode), and is not to be
+   *  made: asked once, as the write's tool goes. */
+  queued?: (toolUseId: string) => boolean
   /** Hears each answer a fitz tool gives Claude, exactly as it goes, before it goes (egress.ts). */
   sent?: (tool: string, toolUseId: string, text: string) => void
   /** Asked when Claude would end its turn: what to send back to it, the same turn going on, or null to let it end. The
@@ -165,7 +168,7 @@ function fenced(cwd: string): Options {
   }
 }
 
-export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, principles = TRANSLATOR_PRINCIPLES, resume, ask, wrote, by, sent, stop, context }: SessionConfig): Options {
+export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effort = DEFAULTS.effort, principles = TRANSLATOR_PRINCIPLES, resume, ask, wrote, by, queued, sent, stop, context }: SessionConfig): Options {
   const fences = fenced(cwd)
   return {
     ...fences,
@@ -176,7 +179,7 @@ export function sessionOptions({ cwd, book, writer, model = DEFAULTS.model, effo
     systemPrompt: systemPrompt(principles), // a string replaces Claude Code's coding prompt; one gone on with keeps its own
     // of Claude Code's own tools, only the web's: still none of its files or shell (docs/assistant.md §14)
     tools: WEB_TOOLS,
-    mcpServers: { fitz: fitzServer({ book, writer, wrote, by, sent }) },
+    mcpServers: { fitz: fitzServer({ book, writer, wrote, by, queued, sent }) },
     allowedTools: READ_TOOLS, // reading never asks
     // not bypass: anything that is not a read is put to canUseTool — the web's tools too, left out of allowedTools so
     // that each use is recorded before it goes (measured, 2.1.332: both reach canUseTool in this mode)

@@ -168,11 +168,24 @@ const SET_NOTE = {
 const SetNote = z.strictObject(SET_NOTE)
 
 /** A write as it would be made, worked out from what Claude sent before the translator is asked: what they are shown,
- *  and the making of it once allowed — as Claude's, under the tool call's id, so that its turn can find it again and
- *  take it back. Every tool that writes gives one; asking, the card and Undo from here know nothing else of it. */
+ *  and the making of it once allowed — under the tool call's id, so that its conversation can find it again and take it
+ *  back. Each is proposed as the card is shown, and taken, as the translator's, once they allow it (docs/proposals.md
+ *  §4); a glossary term the book's rules let in unasked is written as Claude's. Every tool that writes gives one;
+ *  asking, the card and Undo from here know nothing else of it. */
 interface Planned {
   preview: WritePreview
+  propose: (library: AgentLibrary, toolUseId: string) => number
   make: (library: AgentLibrary, toolUseId: string) => Record<string, unknown>
+}
+/** Claude's, under its tool call, in its conversation at the model it runs at now. */
+const claudes = (library: AgentLibrary, toolUseId: string) => ({ actor: "agent" as const, toolUseId, ...library.by?.() })
+/** The translator's answer on Claude's card: theirs, under the card's tool call (server/commands.ts `By`). */
+const answered = (toolUseId: string) => ({ actor: "translator" as const, toolUseId })
+/** What a tool call proposed: a write is made only through its card — but a term the rules let in unasked. */
+const proposalOf = (library: AgentLibrary, toolUseId: string): number => {
+  const id = library.book.proposalOf(toolUseId)
+  if (id === null) throw new Error(`tool call ${toolUseId} proposed nothing: a text of the book is written only through its card`)
+  return id
 }
 
 /** What was sent, as the tool expects it, or a 400 saying what is wrong with it. */
@@ -189,20 +202,28 @@ const asRead = (book: BookReader, id: number, expectVersion: number): Segment =>
   return current
 }
 
-/** A paragraph's translation, written always as a draft: confirming is the translator's. Over the version read gave:
- *  checked here, and again by the command inside its transaction, the same check the editor's saves get. */
-function translation(current: Segment, targetDoc: Doc): Planned {
+/** A paragraph's translation, proposed and, allowed, taken always as a draft: confirming is the translator's. Over the
+ *  version read gave: checked here, and again by the commands inside their transactions — the taking over the version
+ *  the card showed, so that what is written is what was shown. `quote`: the words an edit puts in, to show them. */
+function translation(current: Segment, targetDoc: Doc, quote: string | null = null): Planned {
   if (docText(targetDoc) === (current.targetText ?? "")) throw new RequestError(400, `¶${current.id}'s translation is already this text`)
   return {
     preview: { kind: "translation", segmentId: current.id, before: current.targetText ?? "", after: docText(targetDoc), status: current.status, demoted: current.status === "reviewed" || current.status === "final" },
-    make({ writer, wrote, by }, toolUseId) {
-      let saved
+    propose(library, toolUseId) {
       try {
-        saved = writer.execute("updateSegment", { id: current.id, targetDoc, status: "draft", expectVersion: current.version }, { actor: "agent", toolUseId, ...by?.() }) as Segment
+        return (library.writer.execute("propose", { target: "translation", segmentId: current.id, expectVersion: current.version, after: targetDoc, quote, origin: "chat" }, claudes(library, toolUseId)) as { id: number }).id
       } catch (e) {
         throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
       }
-      wrote?.(saved.id, current.targetText ?? "", saved.version)
+    },
+    make(library, toolUseId) {
+      try {
+        library.writer.execute("acceptProposal", { id: proposalOf(library, toolUseId), expectVersion: current.version }, answered(toolUseId))
+      } catch (e) {
+        throw e instanceof RequestError && e.status === 409 ? changedSince(current.id) : e
+      }
+      const saved = library.book.getSegments([current.id])[0]!
+      library.wrote?.(saved.id, current.targetText ?? "", saved.version)
       return { id: saved.id, status: saved.status, version: saved.version, targetText: saved.targetText }
     },
   }
@@ -222,12 +243,21 @@ const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Plann
     if (text.indexOf(quote, at + 1) !== -1) throw new RequestError(400, `“${quote}” is in ¶${id}'s translation more than once; quote more of it`)
     return {
       preview: { kind: "note", segmentId: id, noteId: null, noteKind: "translator", quote, source: null, before: null, after: body },
-      make({ writer, by }, toolUseId) {
+      propose(library, toolUseId) {
         try {
-          return writer.execute("addNote", { segmentId: id, at: { start: at, end: at + quote.length, expectVersion }, body }, { actor: "agent", toolUseId, ...by?.() }) as Record<string, unknown>
+          return (library.writer.execute("propose", { target: "new_note", segmentId: id, expectVersion, quote, after: body, origin: "chat" }, claudes(library, toolUseId)) as { id: number }).id
         } catch (e) {
           throw e instanceof RequestError && e.status === 409 ? changedSince(id) : e
         }
+      },
+      make(library, toolUseId) {
+        const proposal = proposalOf(library, toolUseId)
+        try {
+          library.writer.execute("acceptProposal", { id: proposal, expectVersion }, answered(toolUseId))
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? changedSince(id) : e
+        }
+        return { id: library.book.proposal(proposal).noteId }
       },
     }
   },
@@ -241,12 +271,20 @@ const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Plann
     if (body === note.body) throw new RequestError(400, `note ${noteId} is already this text`)
     return {
       preview: { kind: "note", segmentId: note.segmentId, noteId, noteKind: note.kind, quote: note.targetAnchor?.exact ?? null, source: note.kind === "author" ? note.bodySource : null, before: note.body, after: body },
-      make({ writer, by }, toolUseId) {
+      propose(library, toolUseId) {
         try {
-          return writer.execute("setNote", { id: noteId, body, was: { body: note.body } }, { actor: "agent", toolUseId, ...by?.() }) as Record<string, unknown>
+          return (library.writer.execute("propose", { target: "note", noteId, was: note.body ?? null, after: body, origin: "chat" }, claudes(library, toolUseId)) as { id: number }).id
         } catch (e) {
           throw e instanceof RequestError && e.status === 409 ? read : e
         }
+      },
+      make(library, toolUseId) {
+        try {
+          library.writer.execute("acceptProposal", { id: proposalOf(library, toolUseId), was: note.body ?? null }, answered(toolUseId))
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? read : e
+        }
+        return { id: noteId }
       },
     }
   },
@@ -265,12 +303,24 @@ const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Plann
     if (before && before.translation === after.translation && before.aliases === after.aliases && before.kind === after.kind) throw new RequestError(400, `“${term}” is already so in the glossary`)
     return {
       preview: { kind: "term", term, before, after },
-      make({ writer, by }, toolUseId) {
+      propose(library, toolUseId) {
         try {
-          return writer.execute("setGlossaryTerm", { bookId: book.getBook().id, term, ...after, was: before }, { actor: "agent", toolUseId, ...by?.() }) as Record<string, unknown>
+          return (library.writer.execute("propose", { target: "term", term, was: before, after, origin: "chat" }, claudes(library, toolUseId)) as { id: number }).id
         } catch (e) {
           throw e instanceof RequestError && e.status === 409 ? read : e
         }
+      },
+      make(library, toolUseId) {
+        // proposed as its card was shown: taken, as the translator's answer; or let in unasked by the book's rules (the
+        // glossary's `auto`), which nobody takes: written as Claude's
+        const proposal = library.book.proposalOf(toolUseId)
+        try {
+          if (proposal === null) return library.writer.execute("setGlossaryTerm", { bookId: book.getBook().id, term, ...after, was: before }, claudes(library, toolUseId)) as Record<string, unknown>
+          library.writer.execute("acceptProposal", { id: proposal, was: before }, answered(toolUseId))
+        } catch (e) {
+          throw e instanceof RequestError && e.status === 409 ? read : e
+        }
+        return { term, ...after }
       },
     }
   },
@@ -296,7 +346,7 @@ const WRITERS: Record<WriteToolName, (book: BookReader, input: unknown) => Plann
     // a blank line already there is the translator's; this edit may not make another
     const blanks = (doc: Doc) => docText(doc).split("\n").filter((block) => !block.trim()).length
     if (blanks(targetDoc) > blanks(current.targetDoc)) throw new RequestError(400, "the edit would empty a block; to take a block out, use set_translation")
-    return translation(current, targetDoc)
+    return translation(current, targetDoc, replacement || null)
   },
 }
 
@@ -317,6 +367,8 @@ export interface AgentLibrary extends Library {
   wrote?: (segmentId: number, before: string, version: number) => void
   /** The conversation these tools are Claude's in, and the model it runs at now: kept with each write (docs/records.md §3.1). */
   by?: () => { conversationId: string; model: string }
+  /** Whether a write was put in the translator's proposals unasked (`queue` mode), and is not to be made. */
+  queued?: (toolUseId: string) => boolean
   /** Hears each answer a tool gives Claude, exactly as it goes, before it goes; throws when it cannot keep it. */
   sent?: (tool: string, toolUseId: string, text: string) => void
 }
@@ -347,11 +399,23 @@ export function addFinding(library: AgentLibrary, input: unknown, toolUseId: str
   return library.writer.execute("addInboxFinding", { kind: "fact", segmentId, chapterId, parentId, payload }, { actor: "agent", toolUseId, ...library.by?.() }) as { id: number }
 }
 
-/** Make Claude's write, as it was shown. */
+/** Propose Claude's write as its card is shown: the proposal's number. Refused, with why, where it cannot be made. */
+export function proposeWrite(library: AgentLibrary, name: string, input: unknown, toolUseId: string): number {
+  const plan = planned(library.book, name, input)
+  if (!toolUseId) throw new Error(`${name}: the tool call has no id`)
+  return plan.propose(library, toolUseId)
+}
+
+/** What Claude is told of a write put in the translator's proposals unasked: nothing is written, and it goes on. */
+export const QUEUED = "Put in the translator's proposals: nothing is written to the book until they take it. Go on; the book reads as it did."
+
+/** Make Claude's write, as it was shown: take what it proposed, as the translator's — or a term the rules let in unasked,
+ *  as Claude's. One put in the translator's proposals unasked is not made: Claude is told so, and goes on. */
 export function makeWrite(library: AgentLibrary, name: string, input: unknown, toolUseId: string) {
   const plan = planned(library.book, name, input)
   // without the tool call's id the change could not be found again by its turn, to be taken back
   if (!toolUseId) throw new Error(`${name}: the tool call has no id`)
+  if (library.queued?.(toolUseId)) return { proposed: proposalOf(library, toolUseId), written: false, said: QUEUED }
   return plan.make(library, toolUseId)
 }
 
@@ -359,7 +423,9 @@ export function makeWrite(library: AgentLibrary, name: string, input: unknown, t
 // these fields, and only text and numbers in them: no page image, no path, nothing of where a paragraph is on the scan.
 // An answer with anything else is not sent (docs/assistant.md §12).
 
-const WRITTEN_TRANSLATION = z.strictObject({ id: z.int(), status: z.enum(SEGMENT_STATUSES), version: z.int(), targetText: z.string().nullable() })
+/** A write put in the translator's proposals unasked, not made (`queue` mode): its proposal's number, and so. */
+const QUEUED_WRITE = z.strictObject({ proposed: z.int(), written: z.literal(false), said: z.literal(QUEUED) })
+const WRITTEN_TRANSLATION = z.union([z.strictObject({ id: z.int(), status: z.enum(SEGMENT_STATUSES), version: z.int(), targetText: z.string().nullable() }), QUEUED_WRITE])
 const NOTE_ID = z.strictObject({ id: z.int() })
 export const OUTPUTS: Record<ToolName, z.ZodType> = {
   book: z.strictObject({
@@ -380,9 +446,9 @@ export const OUTPUTS: Record<ToolName, z.ZodType> = {
   search: z.strictObject({ matches: z.array(z.strictObject({ id: z.int(), chapterId: z.int(), chapterTitle: z.string(), count: z.int(), snippet: z.string() })), total: z.int() }),
   set_translation: WRITTEN_TRANSLATION,
   edit_translation: WRITTEN_TRANSLATION,
-  set_glossary_term: z.strictObject({ term: z.string(), translation: z.string(), aliases: z.string(), kind: z.enum(GLOSSARY_KINDS) }),
-  add_translator_note: NOTE_ID,
-  set_note: NOTE_ID,
+  set_glossary_term: z.union([z.strictObject({ term: z.string(), translation: z.string(), aliases: z.string(), kind: z.enum(GLOSSARY_KINDS) }), QUEUED_WRITE]),
+  add_translator_note: z.union([NOTE_ID, QUEUED_WRITE]),
+  set_note: z.union([NOTE_ID, QUEUED_WRITE]),
   add_finding: NOTE_ID,
 }
 type ToolName = (typeof READ_TOOL_NAMES)[number] | WriteToolName | (typeof INBOX_TOOL_NAMES)[number]

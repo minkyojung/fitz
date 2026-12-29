@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
 import { makeAnchor } from "../shared/anchor.ts"
-import { memosOf } from "../shared/memo-marks.ts"
+import { memosOf, memosOver } from "../shared/memo-marks.ts"
 import type { Doc, Memo } from "../shared/protocol.ts"
 
 const doc = (...paragraphs: string[]): Doc => ({ type: "doc", content: paragraphs.map((text) => ({ type: "paragraph" as const, content: text ? [{ type: "text" as const, text }] : [] })) })
@@ -49,5 +49,21 @@ describe("a chapter's memos, as shaded and listed", () => {
     const laid = memosOf([{ id: 1, source: doc("abc"), target: null }], [memo(9, "source", { text: "abc", words: "b" })])
     assert.deepEqual(laid.get(1), { memos: [], source: [], target: [] })
     assert.equal(laid.get(9), undefined)
+  })
+
+  test("the memos a press on some words opens: those of that side over any of them, as listed; none of the other side's, nor one on no words", () => {
+    const source = "When he arrived in America in 1891"
+    const wide = memo(1, "source", { text: source, words: "arrived in America" })
+    const inside = memo(1, "source", { text: source, words: "America" })
+    const other = memo(1, "target", { text: "미국에 도착했을 때", words: "미국에" })
+    const laid = memosOf([{ id: 1, source: doc(source), target: doc("미국에 도착했을 때") }], [inside, other, wide, memo(1, "source")]).get(1)!
+    const over = (start: number, end: number) => memosOver(laid.memos, "source", { start, end }).map((m) => m.memo.id)
+    const at = source.indexOf("America")
+    assert.deepEqual(over(at, at + 7), [wide.id, inside.id])
+    assert.deepEqual(over(source.indexOf("arrived"), at), [wide.id])
+    // the words around them, touching and not over
+    assert.deepEqual(over(0, source.indexOf("arrived")), [])
+    assert.deepEqual(over(at + 7, source.length), [])
+    assert.deepEqual(memosOver(laid.memos, "target", { start: 0, end: 3 }).map((m) => m.memo.id), [other.id])
   })
 })

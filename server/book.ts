@@ -6,11 +6,13 @@ import { DatabaseSync } from "node:sqlite"
 
 import { z } from "zod"
 
-import { Checks } from "../shared/checks.ts"
+import { Checks, type Failure } from "../shared/checks.ts"
 import { diffWords } from "../shared/diff-text.ts"
 import { docText } from "../shared/doc.ts"
-import { acceptedForms, missingForms, termPattern } from "../shared/glossary-rule.ts"
-import { AiRules, Book, Chapter, Cycle, Doc, EarlierTranslation, GlossaryTerm, Memo, Note, NO_RULES, Page, Schedule, Segment, TriageItem, Uses, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
+import { acceptedForms, missingForms, termPattern, tidyAliases } from "../shared/glossary-rule.ts"
+import { mergeDocs, mergeTexts, type Merged } from "../shared/merge-text.ts"
+import { runChecks } from "../shared/rules/index.ts"
+import { AiRules, Book, Chapter, Cycle, Doc, EarlierTranslation, GlossaryTerm, Memo, Note, NO_RULES, Page, ProposalView, Schedule, Segment, TermEntry, TriageItem, Uses, WorkItem, type CycleItem, type GlossaryTermInBook } from "../shared/protocol.ts"
 import { KeptInboxItem, WikiEntry, WikiFact, WikiSource, type Evidence, type KeptWiki } from "../shared/wiki.ts"
 import { LATEST } from "./migrate.ts"
 
@@ -298,8 +300,8 @@ export const isKept = (last: Record<string, unknown> | undefined, version: numbe
   last?.state === "canceled" && last.version === version
 
 /** A source's change in a line: each change as it was → as it is. Words only taken out or only put in are shown with the
- *  words beside them, so that the line reads. */
-export function changeTitle(before: string, after: string): string {
+ *  words beside them, so that the line reads. `same`: what is said where no word changed. */
+export function changeTitle(before: string, after: string, same = "The source changed since this was translated"): string {
   const parts = diffWords(before, after)
   const squash = (text: string) => text.replace(/\s+/g, " ").trim()
   const changes: string[] = []
@@ -319,7 +321,45 @@ export function changeTitle(before: string, after: string): string {
     const right = beside ? (parts[i]?.text.match(/^\s*\S+/)?.[0] ?? "") : ""
     changes.push(`${squash(left + was + right)} → ${squash(left + now + right)}`)
   }
-  return changes.join(" · ") || "The source changed since this was translated"
+  return changes.join(" · ") || same
+}
+
+const docOf = (stored: unknown): Doc | null => (stored === null ? null : Doc.parse(JSON.parse(String(stored))))
+const entryOf = (stored: unknown): TermEntry | null => (stored === null ? null : TermEntry.parse(JSON.parse(String(stored))))
+/** A glossary term's entry as the glossary has it now, as a proposal keeps one (its other forms tidied); null for none. */
+const termNow = (db: DatabaseSync, term: string): TermEntry | null => {
+  const row = db.prepare("SELECT translation, aliases, kind FROM glossary WHERE term = ?").get(term)
+  return row ? TermEntry.parse({ translation: row.translation, aliases: tidyAliases(row.aliases === null ? null : String(row.aliases)), kind: row.kind }) : null
+}
+/** A term's entry in a line: its agreed form and the others, and what it names unless that is nothing in particular. */
+const entryLine = (entry: TermEntry) => [entry.translation || "—", entry.aliases].filter(Boolean).join(", ") + (entry.kind === "other" ? "" : ` · ${entry.kind}`)
+/** Where some words are in a text: the one place they are, or none where they are not there once. */
+const once = (text: string, words: string): number | null => {
+  const at = text.indexOf(words)
+  return at !== -1 && text.indexOf(words, at + 1) === -1 ? at : null
+}
+/** A proposal's texts then and proposed, as they read: a translation's; a note's; a new note's — the translation it was
+ *  proposed over, and the note; a term's entry, in a line. */
+function proposedTexts(r: Record<string, unknown>): { before: string | null; after: string } {
+  switch (r.target) {
+    case "translation": return { before: docOf(r.before) && docText(docOf(r.before)!), after: docText(docOf(r.after)!) }
+    case "new_note": return { before: docText(docOf(r.before)!), after: String(r.after) }
+    case "term": return { before: entryOf(r.before) && entryLine(entryOf(r.before)!), after: entryLine(entryOf(r.after)!) }
+    default: return { before: r.before === null ? null : String(r.before), after: String(r.after) }
+  }
+}
+const firstLine = (text: string) => text.split("\n").map((line) => line.trim()).find(Boolean) ?? ""
+/** What a proposal changes, in a line: a translation's change, or a draft where there was none; a note's; a new note at
+ *  its words; a term's entry. */
+function proposalTitle(r: Record<string, unknown>): string {
+  const { before, after } = proposedTexts(r)
+  const change = before?.trim() ? changeTitle(before, after, "Spacing or marks change") : firstLine(after)
+  switch (r.target) {
+    case "note": return `Note ${String(r.note_id)}: ${change}`
+    case "new_note": return `New note at “${String(r.quote)}”: ${firstLine(after)}`
+    case "term": return before ? `${String(r.term)}: ${before} → ${after}` : `${String(r.term)}: ${after} (new)`
+    default: return before?.trim() ? change : `Draft: ${change}`
+  }
 }
 
 /** What came into the book (docs/triage.md §1, §4), read where it is, open and closed, in the order of the book: by
@@ -331,8 +371,9 @@ export function readTriage(db: DatabaseSync): TriageItem[] {
     .map((r) => [Number(r.id), { chapterId: Number(r.chapter_id), version: Number(r.version), order: [Number(r.chapter), Number(r.idx)] }]))
   const last = new Map(db.prepare("SELECT * FROM issue ORDER BY id").all().map((r) => [r.kind === "note" ? String(r.ref) : `${String(r.segment_id)}:${String(r.ref)}`, r]))
   const found: { order: (number | string)[]; item: TriageItem }[] = []
-  const add = (segmentId: number, rank: number, then: number | string, item: Omit<TriageItem, "segmentId" | "chapterId">) => {
-    const at = place.get(segmentId)!
+  // what is of no paragraph — a glossary term proposed — comes before the book's
+  const add = (segmentId: number | null, rank: number, then: number | string, item: Omit<TriageItem, "segmentId" | "chapterId">) => {
+    const at = segmentId === null ? { order: [-1, -1], chapterId: null } : place.get(segmentId)!
     found.push({ order: [...at.order, rank, then], item: checked(TriageItem, item.key, () => ({ ...item, segmentId, chapterId: at.chapterId })) })
   }
   const kept = (row: Record<string, unknown> | undefined, version: number | null) =>
@@ -344,7 +385,7 @@ export function readTriage(db: DatabaseSync): TriageItem[] {
     const seen = r.seen_at !== null
     add(Number(r.segment_id), 0, 0, {
       key: `source:${String(r.segment_id)}`, kind: "source", title: changeTitle(String(r.was), String(r.now)), words: null, ref: null, version: null,
-      state: seen ? "done" : "open", resolution: seen ? "seen" : null, at: null, closedAt: seen ? String(r.seen_at) : null, issueId: null,
+      state: seen ? "done" : "open", resolution: seen ? "seen" : null, at: null, closedAt: seen ? String(r.seen_at) : null, issueId: null, proposalId: null,
     })
   }
   for (const r of db.prepare("SELECT id, segment_id, body_source, created_at FROM note WHERE kind = 'author' AND anchored = 0").all()) {
@@ -352,7 +393,7 @@ export function readTriage(db: DatabaseSync): TriageItem[] {
     const line = String(r.body_source ?? "").split("\n").map((l) => l.trim()).find(Boolean)
     add(Number(r.segment_id), 1, Number(r.id), {
       key: ref, kind: "note", title: `Author's note ${String(r.id)} has no place${line ? `: “${line}”` : ""}`, words: null, ref, version: null,
-      at: String(r.created_at), ...kept(last.get(ref), null),
+      at: String(r.created_at), proposalId: null, ...kept(last.get(ref), null),
     })
   }
   const keys = new Set<string>()
@@ -376,9 +417,18 @@ export function readTriage(db: DatabaseSync): TriageItem[] {
         title: failure.kind === "term"
           ? `${failure.term}: the translation has none of ${failure.forms.join(", ")}`
           : `${failure.noteKind === "author" ? "Author's" : "Translator's"} note ${failure.noteId} lost the words it was at: “${failure.quote}”`,
-        words: failure.kind === "term" ? failure.term : null, ref, version, at: null, ...kept(last.get(`${failure.segmentId}:${ref}`), version),
+        words: failure.kind === "term" ? failure.term : null, ref, version, at: null, proposalId: null, ...kept(last.get(`${failure.segmentId}:${ref}`), version),
       })
     }
+  }
+  // a proposal, at its paragraph — a note's where the note is now; a term's, of none; one of a note taken away has
+  // none to be at, and is not listed
+  for (const r of db.prepare("SELECT p.*, coalesce(p.segment_id, n.segment_id) AS paragraph FROM proposal p LEFT JOIN note n ON n.id = p.note_id").all()) {
+    if (r.paragraph === null && r.target !== "term") continue
+    add(r.paragraph === null ? null : Number(r.paragraph), 3, Number(r.id), {
+      key: `proposal:${String(r.id)}`, kind: "proposal", title: proposalTitle(r), words: null, ref: null, version: null,
+      state: r.state as TriageItem["state"], resolution: r.resolution as TriageItem["resolution"], at: String(r.created_at), closedAt: r.closed_at === null ? null : String(r.closed_at), issueId: null, proposalId: Number(r.id),
+    })
   }
   const before = (a: (number | string)[], b: (number | string)[]): number => {
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1
@@ -595,6 +645,74 @@ export function openBook(path: string) {
         if (!db.prepare("SELECT 1 FROM segment WHERE id = ?").get(segmentId)) throw new RequestError(404, `paragraph ${segmentId} not found`)
         return db.prepare("SELECT target_doc, saved_at FROM segment_version WHERE segment_id = ? AND target_doc IS NOT NULL ORDER BY id DESC").all(segmentId)
           .map((r) => checked(EarlierTranslation, `a translation ¶${segmentId} had`, () => ({ text: docText(Doc.parse(JSON.parse(String(r.target_doc)))), replacedAt: r.saved_at })))
+      },
+
+      /** A proposal as Triage shows it (docs/proposals.md §4): who proposed it, the texts then, proposed and now, and —
+       *  open — what taking it as it is would write now, worked out as the taking works it out (shared/merge-text.ts). */
+      proposal(id: number): ProposalView {
+        const r = db.prepare("SELECT * FROM proposal WHERE id = ?").get(id)
+        if (!r) throw new RequestError(404, `proposal ${id} not found`)
+        const op = db.prepare("SELECT actor, model, conversation_id FROM ops WHERE name = 'propose' AND json_extract(params, '$.id') = ? AND undone = 0 ORDER BY id DESC LIMIT 1").get(id)
+        const { before, after } = proposedTexts(r)
+        const open = r.state === "open"
+        // where it is, what there is now, and — open — what taking it as it is would do: as acceptProposal works it out
+        let where: { segmentId: unknown; chapterId: unknown } | null = null
+        let now: string | null = null
+        let outcome: Merged<unknown>["kind"] | null = null
+        let result: string | null = null
+        let findings: Failure[] | null = null
+        if (r.target === "translation" || r.target === "new_note") {
+          const s = db.prepare("SELECT id, chapter_id, source_text, target_doc FROM segment WHERE id = ?").get(Number(r.segment_id))!
+          where = { segmentId: s.id, chapterId: s.chapter_id }
+          const current = docOf(s.target_doc)
+          now = current && docText(current)
+          if (open && r.target === "translation") {
+            const merged: Merged<Doc> = mergeDocs(docOf(r.before), docOf(r.after)!, current)
+            outcome = merged.kind
+            result = merged.kind === "clean" ? after : merged.kind === "merged" ? docText(merged.value) : null
+            // what taking it now would make wrong, as Claude's turns are checked: from what there is now to what it writes
+            if (result !== null) {
+              const placedNotes = (segmentId: number) => noteRows.all(segmentId).map((n) => checked(PlacedNote, `note ${String(n.id)}`, () => ({ ...n })))
+              findings = runChecks([{ segmentId: Number(s.id), source: String(s.source_text), before: now ?? "", after: result }], { glossary: glossary(), placedNotes })
+            }
+          } else if (open) {
+            // a new note: at its words where they are once in the translation now
+            const placed = once(now ?? "", String(r.quote)) !== null
+            outcome = !placed ? "conflict" : JSON.stringify(docOf(r.before)) === JSON.stringify(current) ? "clean" : "merged"
+            result = placed ? after : null
+          }
+        } else if (r.target === "note") {
+          // a note taken away has neither a place nor a text, and is taken no more
+          const n = db.prepare("SELECT n.segment_id, s.chapter_id, n.body_target FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.id = ?").get(Number(r.note_id))
+          if (n) {
+            where = { segmentId: n.segment_id, chapterId: n.chapter_id }
+            now = n.body_target === null ? null : String(n.body_target)
+            if (open) {
+              const merged = mergeTexts(r.before === null ? null : String(r.before), after, now)
+              outcome = merged.kind
+              result = merged.kind === "clean" ? after : merged.kind === "merged" ? merged.value : null
+            }
+          }
+        } else {
+          // a term's entry is set whole: over the entry it was proposed over, or not at all
+          const current = termNow(db, String(r.term))
+          now = current && entryLine(current)
+          if (open) {
+            outcome = JSON.stringify(current) === JSON.stringify(entryOf(r.before)) ? "clean" : "conflict"
+            result = outcome === "clean" ? after : null
+          }
+        }
+        return checked(ProposalView, `proposal ${id}`, () => ({
+          id: r.id, target: r.target, segmentId: where?.segmentId ?? null, chapterId: where?.chapterId ?? null, noteId: r.note_id, term: r.term, origin: r.origin,
+          by: op?.actor ?? null, model: op?.model ?? null, conversationId: op?.conversation_id ?? null, why: r.why, quote: r.quote,
+          before, after, now, baseVersion: r.base_version, state: r.state, resolution: r.resolution, createdAt: r.created_at, closedAt: r.closed_at, outcome, result, findings,
+        }))
+      },
+
+      /** The proposal a tool call of Claude's made, standing: its number, or null for none (docs/proposals.md §4). */
+      proposalOf(toolUseId: string): number | null {
+        const row = db.prepare("SELECT json_extract(params, '$.id') AS id FROM ops WHERE name = 'propose' AND tool_use_id = ? AND undone = 0 ORDER BY id DESC LIMIT 1").get(toolUseId)
+        return row ? Number(row.id) : null
       },
 
       /** The version each of these paragraphs is at, by id; one that is not there any more has none. */

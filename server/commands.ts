@@ -4,30 +4,31 @@
 // changes logged before this app (ops.id ≤ meta.undo_floor) are history only.
 import { existsSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
-import { isDeepStrictEqual } from "node:util"
-
-import { z } from "zod"
 
 import type { BookChange } from "../shared/live-protocol.ts"
-import { Doc, SEGMENT_KINDS, SEGMENT_STATUSES, type Change, type Side } from "../shared/protocol.ts"
+import { Doc, type Change, type Side } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
-import { docText } from "../shared/doc.ts"
-import { type Command, type Done, type Row, segmentOut, sent, textDoc } from "./command-kit.ts"
+import { type Command, type Done, type Row } from "./command-kit.ts"
 import { CYCLES } from "./cycles.ts"
 import { GLOSSARY } from "./glossary.ts"
 import { LATEST } from "./migrate.ts"
 import { MEMOS } from "./memos.ts"
 import { NOTES } from "./notes.ts"
+import { SEGMENTS } from "./segments.ts"
 import { STRUCTURE } from "./structure.ts"
 import { TRIAGE } from "./triage.ts"
 import { WIKI } from "./wiki.ts"
 import { WIKI_INBOX } from "./wiki-inbox.ts"
 import { POLICY } from "./policy.ts"
+import { PROPOSALS } from "./proposals.ts"
 
-/** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the agent's. */
+/** Who made a change: known by the door it came in through — the page's requests are the translator's, Claude's tools the
+ *  agent's, what comes back in the editor's Word file the editor's (docs/proposals.md §5). */
 export interface By {
-  actor: "translator" | "agent"
-  /** Claude's change carries the id of the tool call that made it. */
+  actor: "translator" | "agent" | "editor"
+  /** Claude's change carries the id of the tool call that made it, and so does the translator's answer on that call's
+   *  card — taking or turning down what it proposed (docs/proposals.md §4): both are the conversation's, taken back
+   *  from it, and not by the translator's own undo. */
   toolUseId?: string
   /** And the conversation it was made in, with the model that conversation ran at then (docs/records.md §3.1). */
   conversationId?: string
@@ -35,70 +36,8 @@ export interface By {
 }
 export const TRANSLATOR: By = Object.freeze({ actor: "translator" })
 
-const UpdateSegment = z.strictObject({
-  id: z.int(),
-  /** The source as plain text; `doc` wins when both are sent. */
-  text: z.string().optional(),
-  doc: Doc.optional(),
-  kind: z.enum(SEGMENT_KINDS).optional(),
-  verified: z.boolean().optional(),
-  /** null takes the translation away. */
-  targetDoc: Doc.nullable().optional(),
-  status: z.enum(SEGMENT_STATUSES).optional(),
-  /** The version the writer last saw. Not part of the logged command: redo must not depend on it. */
-  expectVersion: z.int().optional(),
-})
-
 const COMMANDS: Record<string, Command> = {
-  updateSegment(db, params) {
-    const p = sent(UpdateSegment, "updateSegment", params)
-    const cur = db.prepare("SELECT * FROM segment WHERE id = ?").get(p.id)
-    if (!cur) throw new RequestError(404, `paragraph ${p.id} not found`)
-    // the translator and Claude both write: neither overwrites what the other wrote unseen
-    if (p.expectVersion !== undefined && p.expectVersion !== cur.version) throw new RequestError(409, `paragraph ${p.id} changed since it was read`)
-    if (p.doc && p.doc.content.length !== 1) throw new RequestError(400, "updateSegment: the source must be a single paragraph")
-
-    const curDoc = JSON.parse(String(cur.source_doc)) as Doc
-    const curTarget = cur.target_doc === null ? null : (JSON.parse(String(cur.target_doc)) as Doc)
-    // what is sent the same as what is there is kept as it is stored: the same text keeps its marks
-    const nextDoc = p.doc !== undefined ? (isDeepStrictEqual(p.doc, curDoc) ? curDoc : p.doc) : p.text !== undefined && p.text !== cur.source_text ? textDoc(p.text) : curDoc
-    if ((p.doc !== undefined || p.text !== undefined) && !docText(nextDoc).trim()) throw new RequestError(400, `updateSegment: a paragraph's source cannot be empty (merge it instead)`)
-    const nextTarget = p.targetDoc === undefined || isDeepStrictEqual(p.targetDoc, curTarget) ? curTarget : p.targetDoc
-    const nextTargetText = nextTarget ? docText(nextTarget) : null
-    let nextStatus = p.status ?? String(cur.status)
-    if (p.targetDoc !== undefined && p.status === undefined) {
-      // a first translation moves untranslated → draft; clearing it moves back
-      if (nextTargetText?.trim() && cur.status === "untranslated") nextStatus = "draft"
-      if (!nextTargetText?.trim()) nextStatus = "untranslated"
-    }
-    const nextKind = p.kind ?? String(cur.kind)
-    const nextVerified = p.verified ?? cur.verified === 1
-
-    const unchanged = nextDoc === curDoc && nextTarget === curTarget && nextStatus === cur.status && nextKind === cur.kind && nextVerified === (cur.verified === 1)
-    if (unchanged) return { result: segmentOut(db, p.id), unchanged: true }
-
-    // the translation that is replaced is kept, with the version the paragraph had with it — "none" too, where a first
-    // translation is written: a version then finds the translation of its time (docs/records.md §3.4)
-    if (nextTarget !== curTarget) db.prepare("INSERT INTO segment_version(segment_id, target_doc, version) VALUES (?, ?, ?)").run(p.id, cur.target_doc as string | null, Number(cur.version))
-    // one UPDATE: the trigger gives the paragraph its new version (data contract §3)
-    db.prepare(
-      `UPDATE segment SET source_text = ?, source_doc = ?, kind = ?, verified = ?, target_doc = ?, target_text = ?, status = ?,
-                          updated_at = datetime('now') WHERE id = ?`,
-    ).run(
-      docText(nextDoc), nextDoc === curDoc ? String(cur.source_doc) : JSON.stringify(nextDoc), nextKind, nextVerified ? 1 : 0,
-      // no translation is NULL, never the text "null": the chapter's count of translated paragraphs reads it
-      nextTarget === curTarget ? (cur.target_doc as string | null) : nextTarget === null ? null : JSON.stringify(nextTarget), nextTargetText, nextStatus, p.id,
-    )
-    return {
-      result: segmentOut(db, p.id),
-      forward: { id: p.id, doc: nextDoc, text: docText(nextDoc), kind: nextKind, verified: nextVerified, targetDoc: nextTarget, status: nextStatus },
-      inverse: {
-        name: "updateSegment",
-        params: { id: p.id, doc: curDoc, text: cur.source_text, kind: cur.kind, verified: cur.verified === 1, targetDoc: curTarget, status: cur.status },
-      },
-      segmentIds: [p.id],
-    }
-  },
+  ...SEGMENTS,
   ...STRUCTURE,
   ...GLOSSARY,
   ...NOTES,
@@ -108,12 +47,14 @@ const COMMANDS: Record<string, Command> = {
   ...WIKI_INBOX,
   ...POLICY,
   ...TRIAGE,
+  ...PROPOSALS,
 }
 
 /** A field of a logged change's command. */
 const paramOf = (row: Row, name: string) => String((JSON.parse(String(row.params)) as Record<string, unknown>)[name])
 
-/** A change to the wiki a taking from the wiki's inbox made (wiki-inbox.ts). */
+/** A change a taking made: to the wiki, from the wiki's inbox (wiki-inbox.ts); to a translation or a note, from a
+ *  proposal (proposals.ts). */
 type TakeStep = { name: string; params: unknown; segmentIds: number[] }
 
 /** What a logged change touched, as keys two changes can share. A later change to the same key stands in the way of undo. */
@@ -203,17 +144,40 @@ function touches(row: Row): string[] {
     case "reopenSourceChange":
       // and so is a source change looked at: neither the paragraph's words nor its translation stand in the way
       return [`seen:${paramOf(row, "segmentId")}`]
+    case "propose":
+    case "unpropose":
+    case "rejectProposal":
+    case "reopenProposal":
+      // a proposal is changed on its own: the text it is for may change under it, which its taking looks at
+      return [`proposal:${paramOf(row, "id")}`]
+    case "acceptProposal":
+    case "unacceptProposal": {
+      // a taking is the write it made, and the proposal's: whatever those touch
+      const p = JSON.parse(String(row.params)) as { id: number; step: TakeStep }
+      return [`proposal:${p.id}`, ...touches({ name: p.step.name, params: JSON.stringify(p.step.params), segment_ids: JSON.stringify(p.step.segmentIds) })]
+    }
     default:
       // never guessed: a command added here says what it touches
       throw new Error(`what ${String(row.name)} touches is not known`)
   }
 }
 
+/** Whose undo and redo a change is in: the translator's own; or a conversation's — Claude's changes, and the translator's
+ *  answers on Claude's cards, each under its tool call — taken back from the conversation (`undoAgent`). The translator's
+ *  undo never takes back what Claude wrote, nor what they let it write. */
+const STACKS = {
+  translator: "actor = 'translator' AND tool_use_id IS NULL",
+  conversation: "(actor = 'agent' OR tool_use_id IS NOT NULL)",
+  /** The editor's: their own, taken back with what came back from them. */
+  editor: "actor = 'editor'",
+}
+const stackOf = (by: By) => (by.actor === "editor" ? STACKS.editor : by.actor === "translator" && by.toolUseId === undefined ? STACKS.translator : STACKS.conversation)
+
 const summary = (row: Row): Change => ({
   id: Number(row.id),
   name: String(row.name),
   segmentIds: JSON.parse(String(row.segment_ids)) as number[],
-  actor: row.actor === "agent" ? "agent" : "translator",
+  actor: row.actor === "agent" || row.actor === "editor" ? row.actor : "translator",
 })
 
 export type Writer = ReturnType<typeof openWriter>
@@ -272,14 +236,14 @@ export function openWriter(path: string) {
         if (together?.has(Number(later.id))) continue
         const key = touches(later).find((k) => mine.has(k))
         if (!key) continue
-        const what = key.startsWith("seg:") ? `¶${key.slice(4)}` : key.startsWith("term:") ? `the glossary term “${paramOf(later, "term")}”` : "the note"
-        throw new RequestError(409, `${later.actor === "agent" ? "Claude" : "You"} changed ${what} after this`)
+        const what = key.startsWith("seg:") ? `¶${key.slice(4)}` : key.startsWith("term:") ? `the glossary term “${paramOf(later, "term")}”` : key.startsWith("proposal:") ? "the proposal" : "the note"
+        throw new RequestError(409, `${later.actor === "agent" ? "Claude" : later.actor === "editor" ? "The editor" : "You"} changed ${what} after this`)
       }
     }
     /** Undo (`to` 1) or redo (`to` 0) `by`'s change: the last standing, or the one taken back last. Never one at or below the floor. */
     const step = (by: By, to: 0 | 1): Change | null => {
       const change = inTransaction(() => {
-        const row = db.prepare(`SELECT * FROM ops WHERE undone = ? AND actor = ? AND id > ? ORDER BY id ${to === 1 ? "DESC" : "ASC"} LIMIT 1`).get(1 - to, by.actor, floor)
+        const row = db.prepare(`SELECT * FROM ops WHERE undone = ? AND ${stackOf(by)} AND id > ? ORDER BY id ${to === 1 ? "DESC" : "ASC"} LIMIT 1`).get(1 - to, floor)
         if (!row) return null
         refuseOverLater(row)
         if (to === 1) run(String(row.inverse_name), JSON.parse(String(row.inverse_params)))
@@ -295,13 +259,13 @@ export function openWriter(path: string) {
     return {
       /** Run a command as a new change by `by`: log it, end that writer's redo, mark the book edited. Returns the command's result. */
       execute(name: string, params: unknown, by: By = TRANSLATOR): unknown {
-        if (by.actor !== "translator" && by.actor !== "agent") throw new Error(`a change is the translator's or the agent's, not ${String(by.actor)}`)
+        if (by.actor !== "translator" && by.actor !== "agent" && by.actor !== "editor") throw new Error(`a change is the translator's, the agent's or the editor's, not ${String(by.actor)}`)
         let change: BookChange | null = null
         const result = inTransaction(() => {
           const done = run(name, params)
           if ("unchanged" in done) return done.result
           // a new change ends only its own writer's redo — and never removes a row from before this app
-          db.prepare("DELETE FROM ops WHERE undone = 1 AND actor = ? AND id > ?").run(by.actor, floor)
+          db.prepare(`DELETE FROM ops WHERE undone = 1 AND ${stackOf(by)} AND id > ?`).run(floor)
           const logged = db.prepare("INSERT INTO ops(name, params, inverse_name, inverse_params, segment_ids, actor, tool_use_id, conversation_id, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .run(name, JSON.stringify(done.forward), done.inverse.name, JSON.stringify(done.inverse.params), JSON.stringify(done.segmentIds), by.actor, by.toolUseId ?? null, by.conversationId ?? null, by.model ?? null)
           touch()
@@ -315,13 +279,14 @@ export function openWriter(path: string) {
       undo: (by: By = TRANSLATOR): Change | null => step(by, 1),
       /** Do again `by`'s change taken back last. null when there is none. */
       redo: (by: By = TRANSLATOR): Change | null => step(by, 0),
-      /** Take back Claude's changes made by these tool calls — a conversation's, from a chosen turn on — newest first,
-       *  as one step. Or none of them: refused (409) if a change logged after one of them, still standing and not among
-       *  them, touched the same thing. Returns the changes taken back. Never one at or below the floor. */
+      /** Take back the changes made by these tool calls — a conversation's, from a chosen turn on: Claude's, and the
+       *  translator's answers on their cards — newest first, as one step. Or none of them: refused (409) if a change
+       *  logged after one of them, still standing and not among them, touched the same thing. Returns the changes taken
+       *  back. Never one at or below the floor. */
       undoAgent(toolUseIds: string[]): Change[] {
         if (!toolUseIds.length) return []
         const changes = inTransaction(() => {
-          const rows = db.prepare(`SELECT * FROM ops WHERE actor = 'agent' AND undone = 0 AND id > ? AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id DESC`).all(floor, ...toolUseIds)
+          const rows = db.prepare(`SELECT * FROM ops WHERE undone = 0 AND id > ? AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id DESC`).all(floor, ...toolUseIds)
           const together = new Set(rows.map((row) => Number(row.id)))
           for (const row of rows) refuseOverLater(row, together)
           for (const row of rows) {
@@ -334,11 +299,12 @@ export function openWriter(path: string) {
         for (const change of changes) announce({ opId: change.id, name: change.name, segmentIds: change.segmentIds, kind: "undo", actor: change.actor })
         return changes
       },
-      /** The change each of these tool calls made, oldest first, and whether it still stands. A call that changed
-       *  nothing has none; nor has one whose change was taken back and then ended by Claude's next change. */
+      /** The change to the book each of these tool calls made, oldest first, and whether it still stands: Claude's write,
+       *  or the taking of what it proposed. What it proposed, and the turning of that down, write nothing. A call that
+       *  changed nothing has none; nor has one whose change was taken back and then ended by the conversation's next. */
       agentChanges(toolUseIds: string[]): { toolUseId: string; opId: number; segmentIds: number[]; undone: boolean }[] {
         if (!toolUseIds.length) return []
-        return db.prepare(`SELECT id, tool_use_id, segment_ids, undone FROM ops WHERE actor = 'agent' AND id > ? AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id`).all(floor, ...toolUseIds)
+        return db.prepare(`SELECT id, tool_use_id, segment_ids, undone FROM ops WHERE id > ? AND name NOT IN ('propose', 'rejectProposal') AND tool_use_id IN (${toolUseIds.map(() => "?").join(",")}) ORDER BY id`).all(floor, ...toolUseIds)
           .map((row) => ({ toolUseId: String(row.tool_use_id), opId: Number(row.id), segmentIds: JSON.parse(String(row.segment_ids)) as number[], undone: row.undone === 1 }))
       },
       /** Keep what is being typed into one side of a paragraph (one draft per paragraph and side, the latest). Not a

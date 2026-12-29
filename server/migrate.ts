@@ -285,7 +285,81 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX issue_segment ON issue(segment_id);`)
     },
   },
+  {
+    // Proposals (docs/proposals.md §4): what anyone but the translator writes is not the book's until the translator takes
+    // it. A proposal is one thing written whole — a paragraph's translation over the version it was proposed at, a note's
+    // text, a new note at some words of a translation, a glossary term's entry — with what was there then, so that what
+    // was proposed and what was taken stay apart. Who proposed it is in `ops`, as for any change. A note's paragraph is
+    // the note's own; a note is named by its number, which is never used again, and a translator's note taken away leaves
+    // its proposals as they were. Never deleted: one turned down is rejected. (Changed on 2026-12-26, before any book
+    // reached this version: a new note and a glossary term were added to what may be proposed.)
+    to: 11,
+    name: "proposals",
+    changes: { proposal: 0 },
+    up(db) {
+      db.exec(`CREATE TABLE proposal (
+        id             INTEGER PRIMARY KEY,
+        target         TEXT NOT NULL CHECK (target IN ('translation', 'note', 'new_note', 'term')),
+        segment_id     INTEGER REFERENCES segment(id),  -- a translation's paragraph, or the one a new note is to be in
+        note_id        INTEGER,                         -- a note's number: the note whose text it is; a new note's, taken
+        term           TEXT,                            -- a glossary term's: the term
+        base_version   INTEGER,                         -- a translation's, a new note's: the paragraph's version it was
+                                                        -- proposed at
+        before         TEXT,                            -- what was there then: a translation as its document (JSON), a
+                                                        -- note as its text, a term's entry (JSON); NULL = none
+        after          TEXT NOT NULL,                   -- what is proposed, whole, as \`before\` is; a new note's text
+        quote          TEXT,                            -- the words a proposal of some words changes, to show them; the
+                                                        -- words a new note is at. NULL = the whole text
+        why            TEXT,                            -- why, in a line
+        origin         TEXT NOT NULL CHECK (origin IN ('chat', 'draft', 'check', 'docx')),
+        state          TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'canceled')),
+        resolution     TEXT,
+        closed_at      TEXT,
+        result_version INTEGER,                         -- a translation taken: the paragraph's version it made
+        created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+        CHECK ((target IN ('translation', 'new_note')) = (segment_id IS NOT NULL) AND (segment_id IS NOT NULL) = (base_version IS NOT NULL)),
+        CHECK (CASE target WHEN 'note' THEN note_id IS NOT NULL WHEN 'new_note' THEN (note_id IS NOT NULL) = (state = 'done') ELSE note_id IS NULL END),
+        CHECK ((target = 'term') = (term IS NOT NULL) AND (term IS NULL OR term <> '')),
+        CHECK (target <> 'new_note' OR quote IS NOT NULL),
+        CHECK (quote IS NULL OR quote <> ''),
+        CHECK ((result_version IS NOT NULL) = (target = 'translation' AND state = 'done')),
+        CHECK ((state = 'open' AND resolution IS NULL AND closed_at IS NULL)
+            OR (state = 'done' AND resolution IN ('accepted', 'edited') AND closed_at IS NOT NULL)
+            OR (state = 'canceled' AND resolution = 'rejected' AND closed_at IS NOT NULL))
+      );
+      CREATE INDEX proposal_segment ON proposal(segment_id);
+      CREATE INDEX proposal_note ON proposal(note_id);`)
+    },
+  },
+  {
+    // The editor is a writer (docs/proposals.md §4, §5): what comes back from them in Word is theirs, kept so — in the
+    // change log (`ops.actor`) and on memos (`comment.author`). SQLite cannot change a CHECK, so each of the two tables is
+    // made again — from its own CREATE statement as this book has it (the prototype added columns as it went, so books
+    // differ), with only that CHECK widened — its rows copied under their ids, its indexes and triggers made again.
+    to: 12,
+    name: "the editor as a writer",
+    up(db) {
+      letTheEditorWrite(db, "ops", "actor")
+      letTheEditorWrite(db, "comment", "author")
+    },
+  },
 ]
+
+/** Let the editor be the writer named in `column` of `table`: the table made again from its own CREATE statement with
+ *  only the CHECK of that column widened. The old table is renamed first: renamed, a memo's reply points at the old
+ *  table's memos, and taking the old table away takes nothing from the new. */
+function letTheEditorWrite(db: DatabaseSync, table: "ops" | "comment", column: "actor" | "author") {
+  const sql = String(one(db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '${table}'`))
+  const check = new RegExp(`CHECK\\s*\\(\\s*${column}\\s+IN\\s*\\(\\s*'translator'\\s*,\\s*'agent'\\s*\\)\\s*\\)`, "g")
+  if (sql.match(check)?.length !== 1) throw new Error(`${table}.${column} is not as this app knows it: its CHECK of who wrote was not found once`)
+  const beside = db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name").all(table).map((r) => String(r.sql))
+  const old = `${table}_before_the_editor`
+  db.exec(`ALTER TABLE ${table} RENAME TO ${old}`)
+  db.exec(sql.replace(check, `CHECK (${column} IN ('translator', 'agent', 'editor'))`))
+  db.exec(`INSERT INTO ${table} SELECT * FROM ${old}`)
+  db.exec(`DROP TABLE ${old}`)
+  for (const made of beside) db.exec(made)
+}
 export const LATEST = MIGRATIONS.length
 
 export interface Migrated {

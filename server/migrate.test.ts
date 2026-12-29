@@ -329,6 +329,106 @@ describe("migrating a book", () => {
     }
   })
 
+  test("version 11 adds a table for proposals and touches nothing else; what is in it can only be as a proposal may be", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 10) })
+    const rowsOf = (path: string) => (JSON.parse(dump(path)) as { rows: [string, unknown[]][] }).rows
+    const was = rowsOf(path)
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 11) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 10, to: 11 })
+    const is = rowsOf(path)
+    assert.deepEqual(is.filter(([name]) => name !== "proposal"), was)
+    assert.deepEqual(is.find(([name]) => name === "proposal"), ["proposal", []])
+    const after = new DatabaseSync(path)
+    try {
+      after.exec("PRAGMA foreign_keys = ON")
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      const add = after.prepare("INSERT INTO proposal(target, segment_id, note_id, term, base_version, before, after, quote, origin, state, resolution, closed_at, result_version) VALUES (?, ?, ?, ?, ?, NULL, 'x', ?, ?, ?, ?, ?, ?)")
+      const at = "2026-12-28 09:00:00"
+      add.run("translation", segment, null, null, 7, "감찰관", "chat", "done", "edited", at, 9)
+      add.run("note", null, 37, null, null, null, "docx", "canceled", "rejected", at, null)
+      // a note's number is no key: a translator's note taken away leaves its proposals as they were
+      add.run("note", null, 999_999_999, null, null, null, "check", "open", null, null, null)
+      // a new note is at words of a paragraph, and is a note once taken; a term is of none
+      add.run("new_note", segment, null, null, 7, "등불", "chat", "open", null, null, null)
+      add.run("new_note", segment, 41, null, 7, "등불", "chat", "done", "accepted", at, null)
+      add.run("term", null, null, "inspector", null, null, "chat", "open", null, null, null)
+      const wrong: [string, (string | number | null)[]][] = [
+        ["a translation is of a paragraph, at its version", ["translation", null, null, null, 7, null, "chat", "open", null, null, null]],
+        ["and says at which", ["translation", segment, null, null, null, null, "chat", "open", null, null, null]],
+        ["a note's paragraph is the note's own", ["note", segment, 37, null, 7, null, "chat", "open", null, null, null]],
+        ["a note is named", ["note", null, null, null, null, null, "chat", "open", null, null, null]],
+        ["a new note is at some words", ["new_note", segment, null, null, 7, null, "chat", "open", null, null, null]],
+        ["of a paragraph", ["new_note", null, null, null, null, "등불", "chat", "open", null, null, null]],
+        ["it is a note only once taken", ["new_note", segment, 41, null, 7, "등불", "chat", "open", null, null, null]],
+        ["and once taken it is one", ["new_note", segment, null, null, 7, "등불", "chat", "done", "accepted", at, null]],
+        ["a term is named", ["term", null, null, null, null, null, "chat", "open", null, null, null]],
+        ["by some words", ["term", null, null, "", null, null, "chat", "open", null, null, null]],
+        ["and is of no paragraph", ["term", segment, null, "inspector", 7, null, "chat", "open", null, null, null]],
+        ["nor note", ["term", null, 37, "inspector", null, null, "chat", "open", null, null, null]],
+        ["only a term is named so", ["translation", segment, null, "inspector", 7, null, "chat", "open", null, null, null]],
+        ["it comes from somewhere known", ["translation", segment, null, null, 7, null, "mail", "open", null, null, null]],
+        ["the words it changes are some words", ["translation", segment, null, null, 7, "", "chat", "open", null, null, null]],
+        ["a translation taken says the version it made", ["translation", segment, null, null, 7, null, "chat", "done", "accepted", at, null]],
+        ["no other does", ["note", null, 37, null, null, null, "chat", "done", "accepted", at, 9]],
+        ["one turned down is rejected", ["note", null, 37, null, null, null, "chat", "canceled", "dropped", at, null]],
+        ["and says when", ["note", null, 37, null, null, null, "chat", "canceled", "rejected", null, null]],
+        ["one open has no reason", ["note", null, 37, null, null, null, "chat", "open", "rejected", null, null]],
+      ]
+      for (const [why, row] of wrong) assert.throws(() => add.run(...row), /CHECK/, why)
+      assert.throws(() => add.run("translation", 999_999_999, null, null, 7, null, "chat", "open", null, null, null), /FOREIGN KEY/)
+    } finally {
+      after.close()
+    }
+  })
+
+  test("version 12 lets the editor be who wrote a change and a memo, and nothing else changes: every row under its id, the indexes, the tables' other rules, a reply's memo", async () => {
+    const { path, backupDir } = await fresh()
+    await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 11) })
+    // a memo with a reply, which points at it: both are to come through
+    const seed = new DatabaseSync(path)
+    const first = Number(one(seed, "SELECT min(id) FROM segment"))
+    const asked = Number(seed.prepare("INSERT INTO comment(segment_id, side, body) VALUES (?, 'target', '물음')").run(first).lastInsertRowid)
+    seed.prepare("INSERT INTO comment(segment_id, side, body, parent_id) VALUES (?, 'target', '답', ?)").run(first, asked)
+    seed.close()
+    const rowsOf = (path: string) => (JSON.parse(dump(path)) as { rows: [string, unknown[]][] }).rows
+    const objects = (db: DatabaseSync) => db.prepare("SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map((r) => ({ ...r }))
+    const was = rowsOf(path)
+    const before = new DatabaseSync(path, { readOnly: true })
+    const wasObjects = objects(before)
+    const [ops, memos] = [Number(one(before, "SELECT count(*) FROM ops")), Number(one(before, "SELECT count(*) FROM comment"))]
+    before.close()
+    assert.ok(ops > 100 && memos > 0, "the development copy's own change log and memos")
+
+    const done = await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 12) })
+    assert.deepEqual({ from: done.from, to: done.to }, { from: 11, to: 12 })
+    assert.deepEqual(rowsOf(path), was, "every row of every table as it was")
+    const after = new DatabaseSync(path)
+    try {
+      after.exec("PRAGMA foreign_keys = ON")
+      assert.deepEqual(objects(after), wasObjects, "the same tables and indexes, and none left over")
+      assert.equal(Number(one(after, `SELECT count(*) FROM comment WHERE parent_id = ${asked}`)), 1, "the reply came through, at its memo")
+      const segment = Number(one(after, "SELECT min(id) FROM segment"))
+      // the editor writes now; nobody else new does
+      const change = after.prepare("INSERT INTO ops(name, params, inverse_name, inverse_params, segment_ids, actor) VALUES ('x', '{}', 'x', '{}', '[]', ?)")
+      change.run("editor")
+      assert.throws(() => change.run("robot"), /CHECK/)
+      const memo = after.prepare("INSERT INTO comment(segment_id, side, body, author, parent_id) VALUES (?, ?, '말', ?, ?)")
+      const editors = Number(memo.run(segment, "target", "editor", null).lastInsertRowid)
+      assert.throws(() => memo.run(segment, "target", "robot", null), /CHECK/)
+      // the tables' other rules stand
+      assert.throws(() => memo.run(segment, "middle", "translator", null), /CHECK/)
+      assert.throws(() => after.prepare("INSERT INTO comment(segment_id, side, body, kind) VALUES (?, 'target', '말', 'gossip')").run(segment), /CHECK/)
+      // a reply points at its memo, and goes with it
+      const reply = Number(memo.run(segment, "target", "translator", editors).lastInsertRowid)
+      assert.throws(() => memo.run(segment, "target", "translator", 999_999_999), /FOREIGN KEY/)
+      after.prepare("DELETE FROM comment WHERE id = ?").run(editors)
+      assert.equal(after.prepare("SELECT 1 FROM comment WHERE id = ?").get(reply), undefined)
+    } finally {
+      after.close()
+    }
+  })
+
   test("a book already migrated is left alone, and no backup is made", async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir })

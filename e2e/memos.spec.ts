@@ -1,11 +1,13 @@
 // Translation memos (docs/understanding.md §2.2): put on words chosen in a paragraph's source or translation, in the bar
-// over them; the words shaded; the memo listed under the paragraph, where what it is about, whether it is done, whom it
-// is for and what it says are changed, and it is taken away. A recording answers in place of Claude Code: its panel is
-// open in one test, for the keys the memo's form takes from it.
+// over them; the words shaded, and what the memo says told when they are pointed at; pressed, they open the memo in a
+// popover, where what it is about, whether it is done, whom it is for and what it says are changed, and it is taken
+// away. A recording answers in place of Claude Code: its panel is open in one test, for the keys the memo's form takes
+// from it.
 import type { DatabaseSync } from "node:sqlite"
 
 import type { Locator, Page } from "@playwright/test"
 
+import { findTerms, type GlossaryEntry } from "../shared/glossary-rule.ts"
 import { expect, test } from "./server.ts"
 
 test.use({ recording: "talk" })
@@ -43,7 +45,7 @@ async function choose(page: Page, side: Locator, of: "latin" | "hangul") {
   return at!.word
 }
 
-test("words chosen in a source or a translation take a memo, written in the bar: shaded there, listed under the paragraph; its keys are its own, not the model's", async ({ page, door, sql }) => {
+test("words chosen in a source or a translation take a memo, written in the bar: shaded there, opened from them; its keys are its own, not the model's", async ({ page, door, sql }) => {
   const s = paragraph(sql)
   const segmentId = Number(s.id)
   await page.goto(door)
@@ -76,10 +78,8 @@ test("words chosen in a source or a translation take a memo, written in the bar:
   await expect(bar).toHaveCount(0)
   expect(memosOf(sql, segmentId)).toEqual([{ id: expect.any(Number), side: "source", exact: word, body: "무슨 뜻일까", kind: "fact", external: 0, done: 0 }])
   await expect(row.locator("[data-side=source] [data-memo-words]")).toHaveText(word)
-  const listed = row.locator("[data-memos] [data-memo-id]")
-  await expect(listed).toHaveCount(1)
-  await expect(listed.locator("[data-memo-place]")).toHaveText(`Source “${word}”`)
-  await expect(listed.getByRole("textbox", { name: "Memo" })).toHaveValue("무슨 뜻일까")
+  // not listed under the paragraph: its words open it
+  await expect(row.locator("[data-memos]")).toHaveCount(0)
   // outside the form the keys are the model's again
   await page.locator("header").click()
   await page.keyboard.press("Shift+Meta+Slash")
@@ -105,8 +105,16 @@ test("words chosen in a source or a translation take a memo, written in the bar:
   await bar.getByRole("button", { name: "Add memo" }).click()
   await expect(bar).toHaveCount(0)
   expect(memosOf(sql, segmentId).at(-1)).toEqual({ id: expect.any(Number), side: "target", exact: korean, body: "직역에 가깝게 둠", kind: "wording", external: 0, done: 0 })
-  await expect(row.locator("[data-side=target] [data-memo-words]")).toHaveText(korean)
-  await expect(listed).toHaveCount(2)
+  const placed = row.locator("[data-side=target] [data-memo-words]")
+  await expect(placed).toHaveText(korean)
+  // pressed, its words open it — not the translation's editor
+  await placed.click()
+  const popover = page.locator("[data-memo-popover]")
+  await expect(popover.locator("[data-memo-place]")).toHaveText(`Translation “${korean}”`)
+  await expect(popover.getByRole("textbox", { name: "Memo" })).toHaveValue("직역에 가깝게 둠")
+  await expect(row.locator("[contenteditable=true]")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(popover).toHaveCount(0)
   // the text is the text: nothing added to either side
   const text = sql.prepare("SELECT source_text, target_text FROM segment WHERE id = ?").get(segmentId)!
   expect(await row.locator("[data-side=source] p").first().textContent()).toBe(text.source_text)
@@ -115,11 +123,12 @@ test("words chosen in a source or a translation take a memo, written in the bar:
   // ⌘Z takes the last away
   await page.locator("header").click()
   await page.keyboard.press("ControlOrMeta+z")
-  await expect(listed).toHaveCount(1)
+  await expect(placed).toHaveCount(0)
+  await expect(row.locator("[data-side=source] [data-memo-words]")).toHaveText(word)
   expect(memosOf(sql, segmentId)).toHaveLength(1)
 })
 
-test("a memo is changed where it is listed — its kind, whether it is done, whom it is for, its words — and taken away; ⌘Z brings it back", async ({ page, door, sql, api }) => {
+test("a memo is told where its words are pointed at, and opened where they are pressed: changed there, saved as the popover closes but not on Escape; taken away, and ⌘Z brings it back", async ({ page, door, sql, api, complaints }) => {
   const s = paragraph(sql)
   const segmentId = Number(s.id)
   const version = Number(sql.prepare("SELECT version FROM segment WHERE id = ?").get(segmentId)!.version)
@@ -127,8 +136,14 @@ test("a memo is changed where it is listed — its kind, whether it is done, who
   const one = () => memosOf(sql, segmentId)[0]
   await page.goto(door)
   await page.locator(`[data-chapter-id="${s.chapter_id}"] button`).click()
-  const memo = page.locator(`[data-segment-id="${segmentId}"] [data-memos] [data-memo-id]`)
+  const words = page.locator(`[data-segment-id="${segmentId}"] [data-side=source] [data-memo-words]`).first()
+  await words.hover()
+  await expect(page.locator("[data-memos-said]")).toHaveText("처음 말")
+  await words.click()
+  const popover = page.locator("[data-memo-popover]")
+  const memo = popover.locator("[data-memo-id]")
   await expect(memo).toHaveCount(1)
+  await expect(page.locator(`[data-segment-id="${segmentId}"] [data-memos]`)).toHaveCount(0)
 
   await memo.getByRole("checkbox", { name: "Done" }).click()
   await expect.poll(() => one()?.done).toBe(1)
@@ -138,6 +153,8 @@ test("a memo is changed where it is listed — its kind, whether it is done, who
   await memo.getByRole("combobox", { name: "For" }).click()
   await page.getByRole("option", { name: "Internal" }).click()
   await expect.poll(() => one()?.external).toBe(0)
+  // its lists chosen in, the popover is open still
+  await expect(popover).toBeVisible()
   const box = memo.getByRole("textbox", { name: "Memo" })
   await box.fill("고친 말")
   // saved, and the page told so: what it knows the memo to say is this now
@@ -151,11 +168,71 @@ test("a memo is changed where it is listed — its kind, whether it is done, who
   await expect(memo.locator("[data-memo-problem]")).toContainText("can't be empty")
   await expect(box).toHaveValue("고친 말")
 
+  // written, and the popover closed by a press elsewhere: saved, as leaving the field does
+  await box.fill("닫으며 저장")
+  await page.locator("header").click()
+  await expect(popover).toHaveCount(0)
+  await expect.poll(() => one()?.body).toBe("닫으며 저장")
+  // written, and let go with Escape: not saved
+  await words.click()
+  await box.fill("버릴 말")
+  await page.keyboard.press("Escape")
+  await expect(popover).toHaveCount(0)
+  await words.click()
+  await expect(box).toHaveValue("닫으며 저장")
+  expect(one()?.body).toBe("닫으며 저장")
+  // changed elsewhere while it is written: the popover is held open, with why and what was written; closed again, what
+  // was written is saved on top
+  await box.fill("내 말")
+  await api("setMemo", { id: Number(one()!.id), body: "다른 곳에서", was: "닫으며 저장" })
+  await page.locator("header").click()
+  await expect(memo.locator("[data-memo-problem]")).toContainText("it is now “다른 곳에서”")
+  await expect(box).toHaveValue("내 말")
+  // the refused save is the point here: the browser logs it, and nothing else
+  expect(complaints.length).toBeGreaterThan(0)
+  expect(complaints.every((c) => c.includes("409"))).toBe(true)
+  complaints.length = 0
+  await page.locator("header").click()
+  await expect(popover).toHaveCount(0)
+  await expect.poll(() => one()?.body).toBe("내 말")
+
+  // taken away: nothing is left to show
+  await words.click()
   await memo.getByRole("button", { name: "Delete memo" }).click()
-  await expect(memo).toHaveCount(0)
+  await expect(popover).toHaveCount(0)
+  await expect(words).toHaveCount(0)
   expect(memosOf(sql, segmentId)).toEqual([])
   await page.locator("header").click()
   await page.keyboard.press("ControlOrMeta+z")
-  await expect(memo).toHaveCount(1)
-  expect(one()).toMatchObject({ body: "고친 말", kind: "wording", external: 0, done: 1 })
+  await words.click()
+  await expect(box).toHaveValue("내 말")
+  expect(one()).toMatchObject({ body: "내 말", kind: "wording", external: 0, done: 1 })
+})
+
+test("a memo on a term's words is told with the term where they are pointed at, and opened, not the term, where they are pressed", async ({ page, door, sql, api }) => {
+  const glossary = sql.prepare("SELECT term, translation, aliases FROM glossary").all().map((r) => ({ ...r }) as unknown as GlossaryEntry)
+  const rows = sql.prepare("SELECT s.id, s.chapter_id, s.source_text, s.version FROM segment s WHERE s.target_text IS NOT NULL AND s.kind = 'paragraph' AND NOT EXISTS (SELECT 1 FROM comment c WHERE c.segment_id = s.id) ORDER BY s.chapter_id, s.idx").all()
+  // a term alone in its mark: no other term over its words
+  const found = rows.flatMap((r) => {
+    const places = findTerms(String(r.source_text), glossary)
+    const place = places.find((p) => !places.some((q) => q !== p && q.start < p.end && p.start < q.end))
+    return place ? [{ id: Number(r.id), chapterId: Number(r.chapter_id), version: Number(r.version), place, said: String(r.source_text).slice(place.start, place.end) }] : []
+  })[0]
+  expect(found, "a paragraph with a term").toBeDefined()
+  const { id, chapterId, version, place, said } = found!
+  await api("addMemo", { segmentId: id, side: "source", at: { start: place.start, end: place.end, expectVersion: version }, body: "용어에 단 메모", kind: "meaning", external: false })
+  await page.goto(door)
+  await page.locator(`[data-chapter-id="${chapterId}"] button`).click()
+  const words = page.locator(`[data-segment-id="${id}"] [data-side=source] [data-memo-words]`)
+  await expect(words).toHaveText(said)
+  await expect(page.locator(`[data-segment-id="${id}"] mark:has([data-memo-words])`)).toHaveAttribute("data-term", place.entry.term)
+  // one tooltip, the term's, saying what the memo says too
+  await words.hover()
+  const tip = page.locator("[data-slot=tooltip-content]")
+  await expect(tip.locator("[data-memos-said]")).toHaveText("용어에 단 메모")
+  await expect(tip).toContainText(place.entry.translation || "Not decided yet")
+  await expect(tip).toHaveCount(1)
+  await words.click()
+  await expect(page.locator("[data-memo-popover] [data-memo-id]")).toHaveCount(1)
+  await expect(page.locator("[data-term-form]")).toHaveCount(0)
 })

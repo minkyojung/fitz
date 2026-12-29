@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { z } from "zod"
 
-import { acceptedForms } from "../shared/glossary-rule.ts"
+import { tidyAliases } from "../shared/glossary-rule.ts"
 import { GLOSSARY_KINDS } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
 import { type Command, type Row, sent } from "./command-kit.ts"
@@ -34,8 +34,9 @@ const RemoveGlossaryWord = z.strictObject({ bookId: z.int(), term: Line.min(1), 
 
 const rowOf = (db: DatabaseSync, bookId: number, term: string) => db.prepare("SELECT * FROM glossary WHERE book_id = ? AND term = ?").get(bookId, term)
 /** Aliases as they are kept: each without the space around it, once. */
-const tidy = (aliases: string | null) => [...new Set(acceptedForms({ term: "", translation: "", aliases }))].join(", ")
-const entryOf = (row: Row) => ({ translation: String(row.translation), aliases: tidy(row.aliases === null ? null : String(row.aliases)), kind: String(row.kind) })
+export const tidy = tidyAliases
+/** A term's entry as it is kept, to compare with one read or proposed. */
+export const entryOf = (row: Row) => ({ translation: String(row.translation), aliases: tidy(row.aliases === null ? null : String(row.aliases)), kind: String(row.kind) })
 
 /** Refuse (409) a writer that says what it saw, if that is not what is there. */
 function checkWas(term: string, cur: Row | undefined, was: z.infer<typeof Was> | null | undefined) {

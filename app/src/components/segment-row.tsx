@@ -1,14 +1,15 @@
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 
 import { docText } from "@shared/doc.ts"
 import type { NoteInPlace, NoteMark } from "@shared/note-marks.ts"
-import type { MemoInPlace } from "@shared/memo-marks.ts"
+import { memosOver, type MemoInPlace } from "@shared/memo-marks.ts"
 import type { Point, Shade, Span } from "@shared/text-layers.ts"
 import { findTerms, missingForms } from "@shared/glossary-rule.ts"
-import type { Doc, GlossaryTerm, Segment } from "@shared/protocol.ts"
+import type { Doc, GlossaryTerm, Memo, Segment } from "@shared/protocol.ts"
 
 import { DocText } from "@/components/doc-text"
 import { MemoList } from "@/components/memo-list"
+import { MemoMark, type MemoHandles } from "@/components/memo-mark"
 import { NoteList } from "@/components/note-list"
 import { NoteMarks } from "@/components/note-mark"
 import { TintedWords } from "@/components/tinted-words"
@@ -34,7 +35,7 @@ const STATUS_DOT: Record<Segment["status"], string> = { untranslated: "bg-border
 const EMPTY: Doc = { type: "doc", content: [{ type: "paragraph" }] }
 
 /** One paragraph: its source, its status, its translation — which a click opens for editing. */
-export function SegmentRow({ segment, target: t, notes, memos, glossary, terms, onSourceSeen, onNotesChanged }: {
+export function SegmentRow({ segment, target: t, notes, memos, glossary, terms, memoHandles, onSourceSeen, onNotesChanged }: {
   segment: Segment
   target: SideEdit
   /** The paragraph's notes, and their marks in the translation shown (shared/note-marks.ts). */
@@ -44,6 +45,8 @@ export function SegmentRow({ segment, target: t, notes, memos, glossary, terms, 
   memos: { memos: MemoInPlace[]; source: Shade[]; target: Shade[] }
   glossary: GlossaryTerm[]
   terms: TermHandles
+  /** The chapter's memo popover and tooltip, opened from the words memos are on. */
+  memoHandles: MemoHandles
   /** Called once the translator has looked at how the paragraph's source changed under its translation. */
   onSourceSeen: () => void
   /** Called once a note of the paragraph was changed, or taken away. */
@@ -57,6 +60,14 @@ export function SegmentRow({ segment, target: t, notes, memos, glossary, terms, 
   // The words of either side, read or edited: one rule for both (.reading), so that an editor opened on them moves no
   // line. Only the words: a button beside them keeps the app's own font.
   const words = cn("reading flex min-w-0 flex-col gap-2", KIND_STYLE[segment.kind])
+  /** The memos of `side` on the words at `at`, as they are listed. */
+  const memosAt = (side: Memo["side"], at: { start: number; end: number }) => memosOver(memos.memos, side, at).map((m) => m.memo)
+  /** Words of `side` that memos are on, at `at`: the memos opened from them; told by the term they are in, if they are. */
+  const memoMark = (side: Memo["side"], at: { start: number; end: number }) => (words: ReactNode) => (
+    <MemoMark memos={memosAt(side, at)} told={side === "source" && places.some((place) => place.start < at.end && at.start < place.end)} handles={memoHandles}>
+      {words}
+    </MemoMark>
+  )
   return (
     <article
       data-segment-id={segment.id}
@@ -70,12 +81,22 @@ export function SegmentRow({ segment, target: t, notes, memos, glossary, terms, 
         <div className={words}>
           <DocText
             doc={segment.sourceDoc}
-            spans={places.map(({ start, end, entry }) => ({ start, end, value: entry }))}
-            mark={(entries, text) => <TermMark entries={entries} missing={missing} handles={terms}>{text}</TermMark>}
+            spans={places.map((place) => ({ start: place.start, end: place.end, value: place }))}
+            // with what the memos on the term's words say: the words of terms that overlap are one mark
+            mark={(here, text) => (
+              <TermMark
+                entries={here.map((place) => place.entry)}
+                missing={missing}
+                memos={memosAt("source", { start: Math.min(...here.map((place) => place.start)), end: Math.max(...here.map((place) => place.end)) })}
+                handles={terms}
+              >
+                {text}
+              </TermMark>
+            )}
             // its author's notes where the book has them: the words they quote shaded, their numbers after them — the
             // numbers they have in the translation, to place them there
             shades={[...notes.sourcePlaces.map((place) => ({ ...place, tint: "note" })), ...memos.source]}
-            shade={(words, tints) => <TintedWords tints={tints}>{words}</TintedWords>}
+            shade={(words, tints, at) => <TintedWords tints={tints} memo={memoMark("source", at)}>{words}</TintedWords>}
             points={notes.sourcePlaces.map((place) => ({ at: place.end, value: place.value }))}
             point={(marks: NoteMark[]) => <NoteMarks marks={marks} />}
           />
@@ -102,7 +123,7 @@ export function SegmentRow({ segment, target: t, notes, memos, glossary, terms, 
             }}
           >
             {/* its notes as in the source: the words each was placed at shaded, its number after them */}
-            {target ? <DocText doc={target} shades={[...notes.targetPlaces.map((place) => ({ ...place, tint: "note" })), ...memos.target]} shade={(words, tints) => <TintedWords tints={tints}>{words}</TintedWords>} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
+            {target ? <DocText doc={target} shades={[...notes.targetPlaces.map((place) => ({ ...place, tint: "note" })), ...memos.target]} shade={(words, tints, at) => <TintedWords tints={tints} memo={memoMark("target", at)}>{words}</TintedWords>} points={notes.points} point={(marks: NoteMark[]) => <NoteMarks marks={marks} />} /> : "Not translated"}
           </div>
         )}
         {!editing && draft && (
@@ -113,7 +134,8 @@ export function SegmentRow({ segment, target: t, notes, memos, glossary, terms, 
           </div>
         )}
         <NoteList segmentId={segment.id} notes={notes.notes} onChanged={onNotesChanged} />
-        <MemoList memos={memos.memos} onChanged={onNotesChanged} />
+        {/* those on words are opened from them */}
+        <MemoList memos={memos.memos.filter((m) => m.at === null)} onChanged={onNotesChanged} />
       </div>
     </article>
   )

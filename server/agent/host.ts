@@ -21,7 +21,7 @@ import { describePlace } from "./place.ts"
 import type { Records } from "./records.ts"
 import { DEFAULTS, TRANSLATOR_PRINCIPLES, askModels as askClaudeCode, askPlan as askClaudeCodePlan, openSession as startClaudeCode, type Session, type SessionConfig } from "./session.ts"
 import { planOf, type Plan } from "./usage.ts"
-import { INBOX_TOOLS, previewWrite } from "./tools.ts"
+import { INBOX_TOOLS, previewWrite, proposeWrite } from "./tools.ts"
 import { WEB_TOOLS, webRefusal } from "./web.ts"
 
 /** A conversation as it stands. */
@@ -158,6 +158,8 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
     asks: Map<string, { ask: Ask; settle: (decision: Decision) => void }>
     /** How the translator has a say in what Claude would write: this run of the server's, `ask` until it is set. */
     mode: Mode
+    /** The writes put in the translator's proposals unasked (`queue`), by tool call, until their tools have gone by. */
+    queued: Set<string>
     /** The turn under way, or the one to come. */
     turn: Turn
     /** What was said before this run of the server has been read back (or there was nothing to read). */
@@ -182,7 +184,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
   /** The model and effort chosen for a conversation, from what is kept: an effort the prototype kept that is no level
    *  now is the default. */
   const choiceOf = (kept: { model: string; effort: string }): Choice => ({ model: kept.model, effort: Effort.catch(DEFAULTS.effort).parse(kept.effort) })
-  const hold = (state: Conversation, read: boolean, choice: Choice, title: string | null): Held => ({ state, session: null, asks: new Map(), mode: "ask", turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [], choice, title })
+  const hold = (state: Conversation, read: boolean, choice: Choice, title: string | null): Held => ({ state, session: null, asks: new Map(), mode: "ask", queued: new Set(), turn: newTurn(), read, reading: null, following: null, idle: null, ending: null, notes: [], choice, title })
   const restless = (held: Held) => {
     if (held.idle) clearTimeout(held.idle)
     held.idle = null
@@ -236,7 +238,9 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
    *  this resolves to. What the write would do is worked out first — one that cannot be made is refused here, with the
    *  reason, and nobody is asked. Then what the book's rules do not let Claude do, and any write in a read-only
    *  conversation, are refused unasked; a glossary term the rules let in unasked goes in; anything else is put to the
-   *  translator. What Claude puts in the wiki's inbox is not put to anyone — the inbox is itself what waits for the
+   *  translator. What it would write is proposed as it is put to them: the card is the proposal (§4) — allowed, it is
+   *  taken as theirs; declined, turned down; left unanswered, it waits for them still. In a conversation that queues
+   *  them, it is proposed and nobody is asked: its tool tells Claude so, and Claude goes on — nothing is written. What Claude puts in the wiki's inbox is not put to anyone — the inbox is itself what waits for the
    *  translator — unless the rules or a read-only conversation refuse it. A search or a page of the web is not put to
    *  anyone: it goes once it is recorded, unless it is refused (web.ts). The rules are read at each use: one changed
    *  mid-conversation holds from its next. */
@@ -291,11 +295,31 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
     } catch (e) {
       console.error("a write Claude asks to make could not be checked:", e)
     }
+    let proposal: number
+    try {
+      proposal = proposeWrite({ book, writer, by: () => ({ conversationId: convId, model: held.choice.model }) }, tool, input, toolUseID)
+    } catch (e) {
+      if (e instanceof RequestError) return { behavior: "deny", message: e.message }
+      throw e
+    }
+    // queued: the proposal is all there is to it — no card, no answer to keep; the translator takes it or not later
+    if (held.mode === "queue") {
+      held.queued.add(toolUseID)
+      return permission("allow", input)
+    }
     return new Promise((resolve) => {
       const ask: Ask = { toolUseId: toolUseID, tool, preview, ...(findings.length > 0 && { findings }) }
       const settle = (decision: Decision) => {
         if (!held.asks.delete(toolUseID)) return
         decided(decision, true)
+        // declined, it is turned down as the translator's answer on this card; allowed, the tool takes it as it goes on
+        if (decision === "deny") {
+          try {
+            writer.execute("rejectProposal", { id: proposal }, { actor: "translator", toolUseId: toolUseID })
+          } catch (e) {
+            console.error(`proposal ${proposal} could not be turned down: it waits for the translator`, e)
+          }
+        }
         say({ type: "asked", convId, toolUseId: toolUseID, decision })
         resolve(permission(decision, input))
       }
@@ -581,6 +605,7 @@ export function createAgentHost({ book, writer, records, store, agentDir, settin
           wrote: (segmentId, before, version) => wrote(conversation, segmentId, before, version),
           // the model as it is when the write is made: one chosen meanwhile, or one answering in a declined one's place
           by: () => ({ conversationId: convId, model: conversation.choice.model }),
+          queued: (toolUseId) => conversation.queued.delete(toolUseId),
           sent: (tool, toolUseId, text) => egress({ convId, kind: "tool", tool, toolUseId, text }),
           stop: (signal) => checkTurn(conversation, signal),
           context: (prompt) => noteFor(convId, conversation, prompt),

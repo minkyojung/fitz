@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import { REQUESTS, type TriageItem } from "../shared/protocol.ts"
+import { checkWrite } from "./agent/checks.ts"
 import { changeTitle, openBook, RequestError } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { newBook } from "./testing.ts"
@@ -108,6 +109,128 @@ describe("Triage", () => {
     // the note given its place is gone, left as it is or not
     writer.execute("setNoteAnchor", { noteId: 37, segmentId: 2, anchored: true })
     assert.deepEqual(listed(book.triage()), ["check:1:term:inspector canceled kept issue", "source:2 done seen"])
+  })
+
+  test("a proposal comes in at its paragraph — a note's where the note is — open, taken or turned down; read, it says what taking it now writes, as the taking writes it", async () => {
+    const { writer, book, version } = await fixture()
+    const CLAUDE = { actor: "agent", toolUseId: "t1", conversationId: "c1", model: "claude-test" } as const
+    const propose = (params: Record<string, unknown>) => (writer.execute("propose", { origin: "chat", ...params }, CLAUDE) as { id: number }).id
+    const text = (s: string) => JSON.parse(docOf(s)) as unknown
+    writer.execute("updateSegment", { id: 1, targetDoc: text("감독관이 왔다.") })
+    writer.execute("updateSegment", { id: 2, targetDoc: null })
+    const word = propose({ target: "translation", segmentId: 1, expectVersion: version(1), after: text("감찰관이 왔다."), why: "The glossary has 감찰관." })
+    const draft = propose({ target: "translation", segmentId: 2, expectVersion: version(2), after: text("그는 부두를 보았다.") })
+    const mine = propose({ target: "note", noteId: 39, was: "역주", after: "새 역주" })
+    const authors = propose({ target: "note", noteId: 38, was: null, after: "기록을 보라." })
+    const other = propose({ target: "translation", segmentId: 3, expectVersion: version(3), after: text("번역 셋") })
+
+    // in the order of the book: in a paragraph after what else came in, by when it was proposed
+    const items = book.triage()
+    assert.deepEqual(listed(items), [`proposal:${word} open`, `proposal:${authors} open`, "note:37 open", `proposal:${draft} open`, `proposal:${mine} open`, `proposal:${other} open`])
+    assert.deepEqual(items.filter((i) => i.kind === "proposal").map((i) => [i.segmentId, i.title, i.proposalId, typeof i.at]), [
+      [1, "감독관이 → 감찰관이", word, "string"], [1, "Note 38: 기록을 보라.", authors, "string"], [2, "Draft: 그는 부두를 보았다.", draft, "string"],
+      [3, "Note 39: 역주 → 새 역주", mine, "string"], [3, "3 → 셋", other, "string"],
+    ])
+
+    // read: who proposed it, why, the texts; taken now, as it was proposed
+    const seen = book.proposal(word)
+    assert.deepEqual({ ...seen, createdAt: typeof seen.createdAt }, {
+      id: word, target: "translation", segmentId: 1, chapterId: 1, noteId: null, term: null, origin: "chat", by: "agent", model: "claude-test", conversationId: "c1",
+      why: "The glossary has 감찰관.", quote: null, before: "감독관이 왔다.", after: "감찰관이 왔다.", now: "감독관이 왔다.", baseVersion: seen.baseVersion,
+      state: "open", resolution: null, createdAt: "string", closedAt: null, outcome: "clean", result: "감찰관이 왔다.", findings: [],
+    })
+    // the translation changed since, in other words: laid on it — and that is what the taking writes
+    writer.execute("updateSegment", { id: 1, targetDoc: text("감독관이 문 앞에 왔다.") })
+    const merged = book.proposal(word)
+    assert.deepEqual([merged.now, merged.outcome, merged.result], ["감독관이 문 앞에 왔다.", "merged", "감찰관이 문 앞에 왔다."])
+    writer.execute("acceptProposal", { id: word, expectVersion: version(1) })
+    assert.equal(book.getSegments([1])[0]!.targetText, merged.result)
+    // changed since in the words it changes: nothing until it is edited
+    writer.execute("updateSegment", { id: 3, targetDoc: text("번역 넷") })
+    assert.deepEqual([book.proposal(other).outcome, book.proposal(other).result], ["conflict", null])
+    assert.deepEqual([book.proposal(authors).outcome, book.proposal(authors).result], ["clean", "기록을 보라."])
+
+    // taken and turned down, they are there closed; closed, nothing is worked out
+    writer.execute("rejectProposal", { id: draft })
+    assert.deepEqual(listed(book.triage()).filter((l) => l.startsWith("proposal")), [`proposal:${word} done accepted`, `proposal:${authors} open`, `proposal:${draft} canceled rejected`, `proposal:${mine} open`, `proposal:${other} open`])
+    assert.deepEqual([book.proposal(draft).outcome, book.proposal(word).outcome, typeof book.proposal(word).closedAt], [null, null, "string"])
+    // a translator's note taken away: its proposal is of no paragraph, and is not listed
+    writer.execute("deleteNote", { id: 39 })
+    assert.equal(book.triage().some((i) => i.proposalId === mine), false)
+    assert.deepEqual([book.proposal(mine).segmentId, book.proposal(mine).now, book.proposal(mine).outcome], [null, null, null])
+    assert.throws(() => book.proposal(99), refusedWith(404))
+  })
+
+  test("a translation proposed says what taking it now would make wrong, as Claude's turns are checked; taken, the check of what it did says the same", async () => {
+    const { writer, book, sql, version } = await fixture()
+    const CLAUDE = { actor: "agent", toolUseId: "t1", conversationId: "c1", model: "claude-test" } as const
+    const propose = (params: Record<string, unknown>) => (writer.execute("propose", { origin: "chat", ...params }, CLAUDE) as { id: number }).id
+    const text = (s: string) => JSON.parse(docOf(s)) as unknown
+    sql.exec("INSERT INTO glossary(book_id, term, translation, aliases, kind) VALUES (1, 'inspector', '감찰관', '', 'person')")
+    writer.execute("updateSegment", { id: 1, targetDoc: text("감찰관이 왔다.") })
+    const { id: noteId } = writer.execute("addNote", { segmentId: 1, at: { start: 5, end: 7, expectVersion: version(1) }, body: "역주" }) as { id: number }
+    const at = version(1)
+    const term = propose({ target: "translation", segmentId: 1, expectVersion: at, after: text("감독관이 왔다.") })
+    const place = propose({ target: "translation", segmentId: 1, expectVersion: at, after: text("감찰관이 도착했다.") })
+    const fine = propose({ target: "translation", segmentId: 1, expectVersion: at, after: text("감찰관이 마침내 왔다.") })
+    const note = propose({ target: "note", noteId, was: "역주", after: "새 역주" })
+
+    const found = book.proposal(term).findings
+    assert.deepEqual(found, [{ segmentId: 1, kind: "term", term: "inspector", forms: ["감찰관"] }])
+    assert.deepEqual(book.proposal(place).findings, [{ segmentId: 1, kind: "note", noteId, noteKind: "translator", quote: "왔다" }])
+    assert.deepEqual(book.proposal(fine).findings, [])
+    // nothing to check: a note's text
+    assert.equal(book.proposal(note).findings, null)
+
+    // taken, the check of the change it made says what the proposal said
+    writer.execute("acceptProposal", { id: term, expectVersion: version(1) })
+    assert.deepEqual(checkWrite(book, 1, "감찰관이 왔다.", String(book.getSegments([1])[0]!.targetText)), found)
+    // closed, nothing is worked out; laid on the text changed since, what it would write now is what is checked
+    assert.equal(book.proposal(term).findings, null)
+    assert.deepEqual([book.proposal(place).outcome, book.proposal(place).result, book.proposal(place).findings], ["merged", "감독관이 도착했다.", [{ segmentId: 1, kind: "note", noteId, noteKind: "translator", quote: "왔다" }]])
+    // changed where it changes: nothing to check
+    writer.execute("updateSegment", { id: 1, targetDoc: text("감독관이 들어왔다.") })
+    assert.deepEqual([book.proposal(place).outcome, book.proposal(place).findings], ["conflict", null])
+  })
+
+  test("a glossary term proposed is of no paragraph, and comes before the book's; a new note, at its paragraph; read, each says what taking it now does", async () => {
+    const { writer, book, sql, version } = await fixture()
+    const CLAUDE = { actor: "agent", toolUseId: "t1", conversationId: "c1", model: "claude-test" } as const
+    const propose = (params: Record<string, unknown>) => (writer.execute("propose", { origin: "chat", ...params }, CLAUDE) as { id: number }).id
+    const text = (s: string) => JSON.parse(docOf(s)) as unknown
+    sql.exec("INSERT INTO glossary(book_id, term, translation, aliases, kind) VALUES (1, 'inspector', '감찰관', '검사관', 'person')")
+    writer.execute("updateSegment", { id: 3, targetDoc: text("밤이 왔다. 등불이 켜졌다.") })
+    const note = propose({ target: "new_note", segmentId: 3, expectVersion: version(3), quote: "등불", after: "가스등이었다.\n1912년까지." })
+    const term = propose({ target: "term", term: "inspector", was: { translation: "감찰관", aliases: "검사관", kind: "person" }, after: { translation: "감독관", aliases: "검사관", kind: "person" } })
+    const fresh = propose({ target: "term", term: "harbour", was: null, after: { translation: "항구", aliases: "", kind: "other" } })
+
+    const items = book.triage()
+    assert.deepEqual(items.filter((i) => i.kind === "proposal").map((i) => [i.proposalId, i.segmentId, i.chapterId, i.title]), [
+      [term, null, null, "inspector: 감찰관, 검사관 · person → 감독관, 검사관 · person"],
+      [fresh, null, null, "harbour: 항구 (new)"],
+      [note, 3, 1, "New note at “등불”: 가스등이었다."],
+    ])
+    assert.equal(items[0]!.proposalId, term, "before the book's")
+
+    // a new note: at its words as they were; the translation changed elsewhere, at them still; gone, nowhere
+    const seen = book.proposal(note)
+    assert.deepEqual([seen.target, seen.quote, seen.before, seen.after, seen.now, seen.outcome, seen.result], ["new_note", "등불", "밤이 왔다. 등불이 켜졌다.", "가스등이었다.\n1912년까지.", "밤이 왔다. 등불이 켜졌다.", "clean", "가스등이었다.\n1912년까지."])
+    writer.execute("updateSegment", { id: 3, targetDoc: text("밤이 깊었다. 등불이 켜졌다.") })
+    assert.deepEqual([book.proposal(note).outcome, book.proposal(note).result], ["merged", "가스등이었다.\n1912년까지."])
+    writer.execute("updateSegment", { id: 3, targetDoc: text("밤이 깊었다. 가스등이 켜졌다.") })
+    assert.deepEqual([book.proposal(note).outcome, book.proposal(note).result], ["conflict", null])
+
+    // a term: over its entry as it was, or not at all
+    const terms = book.proposal(term)
+    assert.deepEqual([terms.term, terms.segmentId, terms.before, terms.after, terms.now, terms.outcome, terms.result], ["inspector", null, "감찰관, 검사관 · person", "감독관, 검사관 · person", "감찰관, 검사관 · person", "clean", "감독관, 검사관 · person"])
+    assert.deepEqual([book.proposal(fresh).before, book.proposal(fresh).now, book.proposal(fresh).outcome], [null, null, "clean"])
+    writer.execute("setGlossaryTerm", { bookId: 1, term: "inspector", translation: "감시관", aliases: "", kind: "person" })
+    assert.deepEqual([book.proposal(term).now, book.proposal(term).outcome, book.proposal(term).result], ["감시관 · person", "conflict", null])
+    // what it says is what the taking does
+    writer.execute("acceptProposal", { id: fresh })
+    assert.deepEqual({ ...sql.prepare("SELECT translation, aliases, kind FROM glossary WHERE term = 'harbour'").get() }, { translation: "항구", aliases: "", kind: "other" })
+    assert.throws(() => writer.execute("acceptProposal", { id: term }), refusedWith(409))
+    assert.throws(() => writer.execute("acceptProposal", { id: note }), refusedWith(409))
   })
 
   test("where the book has some words: found as the checks find a term, in the order of the book; each place judged by the glossary's forms as the checks judge it, or not at all", async () => {
