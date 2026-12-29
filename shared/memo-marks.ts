@@ -37,3 +37,9 @@ export function memosOf(paragraphs: { id: number; source: Doc; target: Doc | nul
   }
   return laid
 }
+
+/** The memos of `side` on some of the words at `at` (offsets into that side's text, as a shade's), as they are listed:
+ *  those a press on the words drawn there opens. */
+export function memosOver(placed: MemoInPlace[], side: Memo["side"], at: { start: number; end: number }): MemoInPlace[] {
+  return placed.filter((m) => m.memo.side === side && m.at !== null && m.at.start < at.end && at.start < m.at.end)
+}

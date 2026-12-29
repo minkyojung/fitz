@@ -12,6 +12,8 @@ import type { Chapter, GlossaryTerm, Memo, Note, Segment } from "@shared/protoco
 
 import { LoadError } from "@/components/load-error"
 import { MemoAction } from "@/components/memo-form"
+import { MemoPopover } from "@/components/memo-list"
+import { MemoTip, type MemoHandles } from "@/components/memo-mark"
 import { NoteActions } from "@/components/note-actions"
 import { SegmentRow } from "@/components/segment-row"
 import { SelectionBar, type BarControl, type Chosen } from "@/components/selection-bar"
@@ -81,6 +83,8 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
   const rows = useRef<HTMLDivElement>(null)
   // one popover and one tooltip for all the terms
   const [terms] = useState<TermHandles>(() => ({ form: PopoverPrimitive.createHandle(), tip: TooltipPrimitive.createHandle() }))
+  // and for all the memos
+  const [memoHandles] = useState<MemoHandles>(() => ({ popover: PopoverPrimitive.createHandle(), tip: TooltipPrimitive.createHandle() }))
 
   const there = goTo !== null && segments.some((s) => s.id === goTo.segmentId)
   useEffect(() => {
@@ -115,7 +119,7 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
   return (
     <div ref={rows} className="flex flex-1 flex-col px-4 pb-8">
       {segments.map((segment) => (
-        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} notes={notes.get(segment.id)!} memos={memos.get(segment.id)!} glossary={glossary} terms={terms} onSourceSeen={onChanged} onNotesChanged={onChanged} />
+        <SegmentRow key={segment.id} segment={segment} target={edits.sideOf(segment)} notes={notes.get(segment.id)!} memos={memos.get(segment.id)!} glossary={glossary} terms={terms} memoHandles={memoHandles} onSourceSeen={onChanged} onNotesChanged={onChanged} />
       ))}
       <SelectionBar
         root={rows}
@@ -137,6 +141,8 @@ export function ChapterView({ chapter, data, glossary, changes, goTo, openAt, on
       />
       <TermPopover handle={terms.form} terms={glossary} onChanged={onChanged} />
       <TermTip handle={terms.tip} />
+      <MemoPopover handle={memoHandles.popover} memos={[...memos.values()].flatMap((laid) => laid.memos)} onChanged={onChanged} />
+      <MemoTip handle={memoHandles.tip} />
     </div>
   )
 }

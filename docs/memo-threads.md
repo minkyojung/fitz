@@ -121,7 +121,7 @@ Claude: 채팅에 한 줄로 마무리한다
 | 1 | 답글 | §3: `addMemoReply`, `deleteMemo` 고침, 읽기의 `replies`, 나누기에서 따라가기. 규약 버전 올림 | `server/memos.test.ts`, `server/structure.test.ts`, `server/resync/plan.test.ts` |
 | 2 | 메모의 대화 | §4, §5: `memo_id`(책 버전 13), `mention`, 쪽지, 읽기 전용, 목록의 `memoId` | `server/migrate.test.ts`, `server/agent/host.test.ts`, `server/live.test.ts` |
 | 3 | `reply_memo` | §6: 도구, `asking`의 통과와 거절, Stop 훅, 나가는 답의 모양. 녹화 `memo`(가장 싼 모델로 한 번) | `server/agent/tools.test.ts`, `server/agent/host.test.ts`, `server/agent/fold.test.ts` |
-| 4 | 화면 | 메모 아래 스레드와 입력창, working, Ask again, 채팅의 "Comment on …" 꼬리표 | `e2e` 하나: 메모에서 부르면 답글이 달리고 채팅 목록에 그 대화가 있다 |
+| 4 | 화면 | 메모의 팝오버(메모가 붙은 말을 누르면 열린다, `docs/understanding.md` §5-2)에 스레드와 입력창, working, Ask again, 채팅의 "Comment on …" 꼬리표 | `e2e` 하나: 메모에서 부르면 답글이 달리고 채팅 목록에 그 대화가 있다 |
 
 1은 Claude 없이도 쓰인다(편집자의 답글). 백엔드(1~3)는 제안 작업(`docs/proposals.md`) 바로 뒤에, 화면(4)은 대화 입력창의 모드 전환과 함께.
 

@@ -1,13 +1,15 @@
 import { Delete02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { useRef, useState } from "react"
+import { useEffect, useImperativeHandle, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import type { MemoInPlace } from "@shared/memo-marks.ts"
 import { MEMO_KINDS, type Memo, type MemoKind } from "@shared/protocol.ts"
 
+import type { MemoPayload, MemoPopoverHandle } from "@/components/memo-mark"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Popover, PopoverContent } from "@/components/ui/popover"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { ApiError, request } from "@/data/api"
@@ -22,9 +24,15 @@ const BELOW = { alignItemWithTrigger: false, align: "end" } as const
 /** A select as small as a line of the list: its words, its ground only as it is pointed at. */
 const SMALL = "h-6 gap-1 rounded-full bg-transparent px-2 text-xs data-[size=sm]:h-6 hover:bg-input/50 [&_svg:not([class*='size-'])]:size-3.5"
 
-/** A paragraph's translation memos under it, beside its notes: what each is about, whether it is decided, whom it is for,
- *  the words it is on, and what it says — each changed in place, saved as it is changed; taken away with the bin (⌘Z
- *  brings it back). */
+/** What a memo's field is asked when the popover it is in would close. */
+interface FieldHandle {
+  dirty: () => boolean
+  /** Save what was written. True once it is saved, or when there was nothing to save. */
+  save: () => Promise<boolean>
+}
+
+/** A paragraph's memos on no words of it — on the paragraph alone, or on words gone — under it, beside its notes; those
+ *  on words are opened from them (MemoPopover). */
 export function MemoList({ memos, onChanged }: { memos: MemoInPlace[]; onChanged: () => void }) {
   if (!memos.length) return null
   return (
@@ -34,7 +42,76 @@ export function MemoList({ memos, onChanged }: { memos: MemoInPlace[]; onChanged
   )
 }
 
-function MemoItem({ placed: { memo, at, gone }, onChanged }: { placed: MemoInPlace; onChanged: () => void }) {
+/** The one popover a chapter's memos are read and changed in, opened from the words they are on (MemoMark): the memos on
+ *  the words pressed, each as it is listed. Closing it saves what was written in it, as leaving a memo's field does;
+ *  Escape does not. One that could not be saved holds it open, with the reason. */
+export function MemoPopover({ handle, memos, onChanged }: {
+  handle: MemoPopoverHandle
+  /** The chapter's memos, as they are listed. */
+  memos: MemoInPlace[]
+  onChanged: () => void
+}) {
+  const fields = useRef(new Map<number, FieldHandle>())
+  return (
+    <Popover
+      handle={handle}
+      onOpenChange={(open, details) => {
+        // Escape lets what was written go; a close of this popover's own is once all is saved, or nothing is left
+        if (details.reason === "escape-key" || details.reason === "imperative-action") return
+        const writing = [...fields.current.values()].filter((field) => field.dirty())
+        if (!writing.length) return
+        // held open until it is saved — or, when other memos are being opened, saved on the way
+        if (!open) details.cancel()
+        void Promise.all(writing.map((field) => field.save())).then((saved) => {
+          if (!open && saved.every(Boolean)) handle.close()
+        })
+      }}
+    >
+      {({ payload }) => {
+        const ids = (payload as MemoPayload | undefined)?.ids ?? []
+        const shown = memos.filter((m) => ids.includes(m.memo.id))
+        if (!shown.length) return null
+        return (
+          <PopoverContent data-memo-popover align="start" className="w-96">
+            <MemosOpen
+              memos={shown}
+              onChanged={onChanged}
+              field={(id) => (field) => {
+                if (field) fields.current.set(id, field)
+                else fields.current.delete(id)
+              }}
+              // the last one taken away: nothing is left to show
+              onTakenAway={shown.length === 1 ? () => handle.close() : undefined}
+            />
+          </PopoverContent>
+        )
+      }}
+    </Popover>
+  )
+}
+
+/** The memos a popover shows, one under another. */
+export function MemosOpen({ memos, onChanged, field, onTakenAway }: {
+  memos: MemoInPlace[]
+  onChanged: () => void
+  /** Where each memo's field is told to, by the memo's number. */
+  field?: (id: number) => React.Ref<FieldHandle>
+  /** Called once one of them is taken away. */
+  onTakenAway?: () => void
+}) {
+  return (
+    <ul data-memos aria-label="Memos" className="flex flex-col gap-3 [&>li+li]:border-t [&>li+li]:pt-3">
+      {memos.map((m) => <MemoItem key={m.memo.id} placed={m} onChanged={onChanged} field={field?.(m.memo.id)} onTakenAway={onTakenAway} />)}
+    </ul>
+  )
+}
+
+function MemoItem({ placed: { memo, at, gone }, onChanged, field, onTakenAway }: {
+  placed: MemoInPlace
+  onChanged: () => void
+  field?: React.Ref<FieldHandle>
+  onTakenAway?: () => void
+}) {
   /** One change of what the memo is, saved at once; refused, said so, and the memo as the server has it again. */
   const set = async (some: { kind?: MemoKind; done?: boolean; external?: boolean }) => {
     try {
@@ -47,6 +124,7 @@ function MemoItem({ placed: { memo, at, gone }, onChanged }: { placed: MemoInPla
   const remove = async () => {
     try {
       await request("deleteMemo", { id: memo.id, was: memo.body })
+      onTakenAway?.()
     } catch (e) {
       toast.error("The memo was not taken away", { description: e instanceof Error ? e.message : String(e) })
     }
@@ -77,15 +155,16 @@ function MemoItem({ placed: { memo, at, gone }, onChanged }: { placed: MemoInPla
           <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
         </Button>
       </div>
-      <MemoField memo={memo} onChanged={onChanged} />
+      <MemoField ref={field} memo={memo} onChanged={onChanged} />
     </li>
   )
 }
 
-/** The memo's words as they are written: the server's while nothing is being written. Left, or ⌘Enter: saved, on top of
- *  what this field last knew the server to hold — changed elsewhere meanwhile, the server refuses, and what was written
- *  stays with the reason, to be saved again on top. Escape: dropped. Never blank: a memo with nothing to say is taken away. */
-function MemoField({ memo, onChanged }: { memo: Memo; onChanged: () => void }) {
+/** The memo's words as they are written: the server's while nothing is being written. Left, or ⌘Enter, or the popover
+ *  it is in closed: saved, on top of what this field last knew the server to hold — changed elsewhere meanwhile, the
+ *  server refuses, and what was written stays with the reason, to be saved again on top. Escape: dropped. Never blank: a
+ *  memo with nothing to say is taken away. */
+function MemoField({ ref, memo, onChanged }: { ref?: React.Ref<FieldHandle>; memo: Memo; onChanged: () => void }) {
   const [text, setText] = useState(memo.body)
   const [writing, setWriting] = useState(false)
   /** What the server holds, as far as this field knows: the save is refused if it is something else. */
@@ -93,6 +172,12 @@ function MemoField({ memo, onChanged }: { memo: Memo; onChanged: () => void }) {
   const [clashed, setClashed] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const dropping = useRef(false)
+  const saving = useRef<Promise<boolean> | null>(null)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => void (mounted.current = false)
+  }, [])
   // what the server holds now, shown while nothing is being written or kept
   const [seen, setSeen] = useState(memo.body)
   if (memo.body !== seen) {
@@ -102,14 +187,21 @@ function MemoField({ memo, onChanged }: { memo: Memo; onChanged: () => void }) {
       setKnown(memo.body)
     }
   }
-  const save = async () => {
+  const dirty = () => !dropping.current && (clashed || text.trim() !== known)
+  /** Why what was written is not saved: said under it — or, once the field is gone (other memos were opened), in a toast
+   *  with what was written, so that it is not lost. */
+  const failed = (problem: string, body: string) => {
+    if (mounted.current) setProblem(problem)
+    else toast.error("The memo was not saved", { description: body ? `${problem} What you wrote: ${body}` : problem })
+  }
+  const write = async () => {
     const body = text.trim()
     const was = clashed ? memo.body : known
-    if (body === was && !clashed) return
+    if (body === was && !clashed) return true
     if (!body) {
       setText(was)
-      setProblem("A memo can't be empty: delete it instead.")
-      return
+      failed("A memo can't be empty: delete it instead.", "")
+      return false
     }
     try {
       await request("setMemo", { id: memo.id, body, was })
@@ -117,14 +209,25 @@ function MemoField({ memo, onChanged }: { memo: Memo; onChanged: () => void }) {
       setClashed(false)
       setProblem(null)
       onChanged()
+      return true
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setClashed(true)
         setProblem(null)
+        if (!mounted.current) failed("It was changed elsewhere meanwhile.", body)
         onChanged()
-      } else setProblem(e instanceof Error ? e.message : String(e))
+      } else failed(e instanceof Error ? e.message : String(e), body)
+      return false
     }
   }
+  // one at a time: closing the popover asks for it as the field is left, and both are on what is written now
+  const save = () => {
+    saving.current ??= write().finally(() => {
+      saving.current = null
+    })
+    return saving.current
+  }
+  useImperativeHandle(ref, () => ({ dirty, save }))
   return (
     <>
       <Textarea

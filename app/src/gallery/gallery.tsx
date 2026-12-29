@@ -34,7 +34,7 @@ import { WriteApproval } from "@/components/agent/write-approval"
 import { WritesLost } from "@/components/agent/writes-lost"
 import { DocText } from "@/components/doc-text"
 import { MemoForm } from "@/components/memo-form"
-import { MemoList } from "@/components/memo-list"
+import { MemoList, MemosOpen } from "@/components/memo-list"
 import { NoteMarks } from "@/components/note-mark"
 import { TintedWords } from "@/components/tinted-words"
 import { PanelButton } from "@/components/panel-button"
@@ -745,8 +745,9 @@ const keithMemo = (id: number, side: Memo["side"], words: string | null, more: P
 }
 
 /** Translation memos (docs/understanding.md §2.2) as the translation's rows will draw them: the words each is on shaded in
- *  the memos' tint, a note's and a memo's together where they meet; the paragraph's memos under it, each in a state it
- *  can be in; and the bar's Memo, closed and written in. */
+ *  the memos' tint (fainter once done), a note's and a memo's together where they meet; under the paragraph those on no
+ *  words; the popover a memo's words open, with each memo in a state it can be in; and the bar's Memo, closed and written
+ *  in. */
 function Memos() {
   const quoted = "This made him a hero in Costa Rica"
   const placedAt = "코스타리카에서 영웅이 되었다"
@@ -777,9 +778,19 @@ function Memos() {
             <div data-side="target" lang="ko" className="reading flex min-w-0 flex-col gap-2">
               <DocText doc={asDoc(KEITH_TARGET)} shades={[...notes.targetPlaces.map((place) => ({ ...place, tint: "note" })), ...memos.target]} shade={shade} points={notes.points} point={marks} />
             </div>
-            <MemoList memos={memos.memos} onChanged={() => {}} />
+            <MemoList memos={memos.memos.filter((m) => m.at === null)} onChanged={() => {}} />
           </div>
         </article>
+      </section>
+      <section className="flex flex-col gap-2">
+        <h3 className="text-xs font-medium text-muted-foreground">The popover a memo&apos;s words open: one memo, and two, as words that two memos are on open them</h3>
+        <div className="flex flex-wrap items-start gap-6 rounded-xl border bg-muted/40 p-6">
+          {[memos.memos.slice(2, 3), memos.memos.slice(0, 2)].map((shown, i) => (
+            <div key={i} className="flex w-96 flex-col gap-4 rounded-3xl bg-popover p-4 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/5 dark:ring-foreground/10">
+              <MemosOpen memos={shown} onChanged={() => {}} />
+            </div>
+          ))}
+        </div>
       </section>
       <section className="flex flex-col gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">The bar over words chosen: in a translation, in a source, and its Memo written in</h3>
