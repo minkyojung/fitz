@@ -20,7 +20,6 @@ import { claudeAccount } from "./agent/auth.ts"
 import { dailyBackups, restoreBook } from "./backup.ts"
 import { openRecords } from "./agent/records.ts"
 import { claudeCodeStore } from "./agent/keep.ts"
-import { stubAccount, stubSessions, stubStore } from "./agent/stub-session.ts"
 import { openBook } from "./book.ts"
 import { openWriter } from "./commands.ts"
 import { createBookServer } from "./http.ts"
@@ -74,16 +73,21 @@ async function start(config: ServerConfig, appearance: Appearance, about: AboutD
   // how long work waited on the server's one thread, said in the log every so often
   const loop = watchLoopDelay()
   const bootId = randomUUID()
+  // In tests a recording answers in place of Claude Code. The stand-in is loaded only then: it and its recordings are
+  // not in an installed app (scripts/build.ts), and a server told to use one there says so and ends.
+  const recorded = config.claudeRecording
+    ? await import("./agent/stub-session.ts").catch((e: unknown) => die(e instanceof Error ? e.message : String(e)))
+    : null
   // Claude Code's sign-in; in tests, a stand-in told whether it is signed in
-  const claude = config.claudeRecording ? stubAccount({ signedIn: config.claudeSignedIn ?? true }) : claudeAccount()
+  const claude = recorded ? recorded.stubAccount({ signedIn: config.claudeSignedIn ?? true }) : claudeAccount()
   // one store of the app's settings, the page's and the host's (what a new conversation starts at)
   const settings = openSettings(config.settingsPath)
   const server = createBookServer({ book, writer, settings, claude, appearance, about, pagesDir: config.pagesDir, token: config.token, clientDir: config.clientDir, bootId })
   const records = openRecords(config.dbPath)
   // the conversations with Claude; in tests, a recording answers and no Claude Code is started
-  const stub = config.claudeRecording ? stubSessions(config.claudeRecording, { pace: 2 }) : null
-  const host = config.claudeRecording && stub
-    ? createAgentHost({ book, writer, records, settings, agentDir: config.agentDir, store: stubStore(config.claudeRecording), openSession: stub.open, askModels: stub.askModels })
+  const stub = recorded && config.claudeRecording ? recorded.stubSessions(config.claudeRecording, { pace: 2 }) : null
+  const host = recorded && config.claudeRecording && stub
+    ? createAgentHost({ book, writer, records, settings, agentDir: config.agentDir, store: recorded.stubStore(config.claudeRecording), openSession: stub.open, askModels: stub.askModels })
     : createAgentHost({ book, writer, records, settings, agentDir: config.agentDir, store: claudeCodeStore({ agentDir: config.agentDir, sessionsDir: config.sessionsDir }) })
   const live = attachLive(server, { writer, host, appearance, token: config.token, bootId })
   server.on("error", (e) => die(`could not listen on 127.0.0.1:${config.port}: ${e.message}`))

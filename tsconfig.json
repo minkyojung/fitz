@@ -8,6 +8,7 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     "noUncheckedIndexedAccess": true,
     "types": [
       "node"
