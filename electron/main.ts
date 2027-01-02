@@ -5,12 +5,13 @@
 import { randomBytes } from "node:crypto"
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
 import { enableCompileCache } from "node:module"
-import { tmpdir } from "node:os"
-import { basename, dirname, join, resolve } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { basename, join, resolve } from "node:path"
 
 import { BrowserWindow, Menu, app, dialog, nativeTheme, screen, session, shell } from "electron"
 
 import type { Revealable, Theme } from "../shared/protocol.ts"
+import { carryOver, places } from "../server/places.ts"
 
 import { crashCounter } from "./crashes.ts"
 import { openLog, type Level } from "./log.ts"
@@ -32,13 +33,14 @@ let quitting = false
 const serverCrashes = crashCounter({ withinMs: RESTART_WINDOW_MS })
 const pageCrashes = crashCounter({ withinMs: RESTART_WINDOW_MS })
 
-const dbPath = process.env.FITZ_DB ?? join(ROOT, "dev-data/out/book.db")
-const backupDir = join(dirname(dbPath), "backups")
+// where everything is kept: an installed app's in ~/.fitz, development's beside the development copy (server/places.ts)
+const where = places({ env: process.env, root: ROOT, homeDir: homedir(), packaged: app.isPackaged })
+const { dbPath, backupDir } = where
 // new on every launch; it goes to the server over the IPC channel, never in the environment or the arguments, and is
 // never written to the log
 const token = randomBytes(32).toString("base64url")
-// the Mac's place for an installed app's logs (~/Library/Logs/fitz); in development, beside the book, as its other folders
-const log = openLog(process.env.FITZ_LOG_DIR ?? (app.isPackaged ? app.getPath("logs") : join(dirname(dbPath), "logs")), { secrets: [token] })
+// the Mac's place for an installed app's logs (~/Library/Logs/fitz); in development, with the app's other folders
+const log = openLog(process.env.FITZ_LOG_DIR ?? (app.isPackaged ? app.getPath("logs") : join(where.appDir, "logs")), { secrets: [token] })
 
 /** What the shell says goes to its own output, for whoever started it, and to the log. */
 function say(level: Level, text: string): void {
@@ -49,8 +51,15 @@ function say(level: Level, text: string): void {
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-// the window as it was left, and the theme chosen: the shell's, beside the book's other folders as the page's settings are
-const windowState = openWindowState(process.env.FITZ_WINDOW_STATE ?? join(dirname(dbPath), "window.json"), (words) => say("warn", words))
+// What the app kept beside the book before it had a home of its own — the page's settings, the window's state — is
+// brought along, once, before either is read. One that cannot be is said, and the app opens as on a first launch.
+try {
+  for (const to of carryOver(where.carried)) say("info", `brought along from beside the book: ${to}`)
+} catch (e) {
+  say("warn", `what was kept beside the book could not be brought along: ${messageOf(e)}`)
+}
+// the window as it was left, and the theme chosen: the shell's, kept where the page's settings are
+const windowState = openWindowState(where.windowStatePath, (words) => say("warn", words))
 /** Keep some of the window's state: a write that fails is said, and the app goes on. */
 function keepWindow(some: Parameters<typeof windowState.save>[0]): void {
   try {
@@ -103,14 +112,14 @@ const server = createServerProcess({
     dbPath,
     backupDir,
     // the scanned pages sit beside the book, as the import left them
-    pagesDir: process.env.FITZ_PAGES_DIR ?? join(dirname(dbPath), "pages"),
+    pagesDir: where.pagesDir,
     // Development keeps Claude's folders beside the development copy. The real ones (~/.fitz/agent, ~/.fitz/sessions)
-    // hold the translator's earlier conversations and are used only once the real book is moved (docs/assistant.md §3).
-    agentDir: process.env.FITZ_AGENT_DIR ?? join(dirname(dbPath), "agent"),
-    sessionsDir: process.env.FITZ_SESSIONS_DIR ?? join(dirname(dbPath), "sessions"),
-    // how the window is laid out, beside the development copy for now, as Claude's folders are
-    settingsPath: process.env.FITZ_SETTINGS ?? join(dirname(dbPath), "settings.json"),
-    clientDir: join(ROOT, "app/dist"),
+    // hold the translator's earlier conversations: an installed app's, and FITZ_HOME's (docs/assistant.md §3).
+    agentDir: where.agentDir,
+    sessionsDir: where.sessionsDir,
+    // how the window is laid out: the app's own, with Claude's folders
+    settingsPath: where.settingsPath,
+    clientDir: where.clientDir,
     logFile: log.file,
   },
   theme: () => theme,

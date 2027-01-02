@@ -65,7 +65,7 @@ SDK의 기본값은 터미널용이라 앱에 맞지 않는 것이 여럿이다.
 | `hooks.Stop` | 함수 하나(SDK 콜백). 되돌려 보낼 글이 있으면 `{decision: "block", reason}`, 없으면 `{}` | §7. 물어볼 곳이 없으면 hook도 없다 |
 | `hooks.UserPromptSubmit` | 함수 하나(SDK 콜백). 앱이 준 메모가 있으면 `additionalContext`로, 없거나 앱이 실패하면 `{}`(메시지는 그대로 간다) | §13. 물어볼 곳이 없으면 hook도 없다 |
 
-**작업 폴더와 대화 파일**: 실제 앱은 `~/.fitz/agent`(작업 폴더)와 `~/.fitz/sessions`(보관)을 쓴다. 옛 대화 29개가 이 경로에 묶여 있다(계약 문서 §7). **개발과 테스트는 이 폴더를 쓰지 않는다**: 셸이 서버에 `agentDir`, `sessionsDir`을 알려 주고, 개발 실행은 `dev-data/agent`, `dev-data/sessions`다. 그래서 개발 중에는 옛 대화를 열 수 없다. 실제 경로로 바꾸는 것은 실제 데이터를 옮길 때다.
+**작업 폴더와 대화 파일**: 실제 앱은 `~/.fitz/agent`(작업 폴더)와 `~/.fitz/sessions`(보관)을 쓴다. 옛 대화 29개가 이 경로에 묶여 있다(계약 문서 §7). **개발과 테스트는 이 폴더를 쓰지 않는다**: 셸이 서버에 `agentDir`, `sessionsDir`을 알려 주고, 개발 실행은 `dev-data/agent`, `dev-data/sessions`다. 그래서 개발 중에는 옛 대화를 열 수 없다. 설치한 앱과 `FITZ_HOME=~/.fitz`로 띄운 앱은 실제 경로를 쓴다(`server/places.ts`).
 
 ## 4. 도구
 

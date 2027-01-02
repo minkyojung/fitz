@@ -6,7 +6,8 @@
 // outlive the app that started it.
 import { randomBytes, randomUUID } from "node:crypto"
 import type { AddressInfo } from "node:net"
-import { dirname, join, resolve } from "node:path"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
 
 import { z } from "zod"
 
@@ -26,6 +27,7 @@ import { createBookServer } from "./http.ts"
 import { attachLive } from "./live.ts"
 import { watchLoopDelay } from "./loop-delay.ts"
 import { LATEST, migrate } from "./migrate.ts"
+import { carryOver, places } from "./places.ts"
 import { openSettings } from "./settings.ts"
 
 /** How long open connections are given to end before the process leaves anyway. */
@@ -149,18 +151,23 @@ if (process.send) {
     appearance.changed(said.data.theme)
   })
 } else {
-  const root = resolve(import.meta.dirname, "..")
-  const dbPath = process.env.FITZ_DB ?? join(root, "dev-data/out/book.db")
+  // the same places the shell would give it (places.ts): never an installed app's here, which has a shell
+  const where = places({ env: process.env, root: resolve(import.meta.dirname, ".."), homeDir: homedir(), packaged: false })
+  try {
+    for (const to of carryOver(where.carried)) console.log(`brought along from beside the book: ${to}`)
+  } catch (e) {
+    console.error(`what was kept beside the book could not be brought along: ${e instanceof Error ? e.message : String(e)}`)
+  }
   const config = ServerConfig.safeParse({
     port: Number(process.env.FITZ_PORT ?? 0),
     token: randomBytes(32).toString("base64url"),
-    dbPath,
-    backupDir: process.env.FITZ_BACKUP_DIR ?? join(dirname(dbPath), "backups"),
-    pagesDir: process.env.FITZ_PAGES_DIR ?? join(dirname(dbPath), "pages"),
-    agentDir: process.env.FITZ_AGENT_DIR ?? join(dirname(dbPath), "agent"),
-    sessionsDir: process.env.FITZ_SESSIONS_DIR ?? join(dirname(dbPath), "sessions"),
-    settingsPath: process.env.FITZ_SETTINGS ?? join(dirname(dbPath), "settings.json"),
-    clientDir: process.env.FITZ_CLIENT_DIR ?? join(root, "app/dist"),
+    dbPath: where.dbPath,
+    backupDir: where.backupDir,
+    pagesDir: where.pagesDir,
+    agentDir: where.agentDir,
+    sessionsDir: where.sessionsDir,
+    settingsPath: where.settingsPath,
+    clientDir: where.clientDir,
   })
   if (!config.success) die(`the settings in the environment are not usable:\n${z.prettifyError(config.error)}`)
   else begin(config.data, openAppearance(null), openAbout({ dbPath: config.data.dbPath, backupDir: config.data.backupDir, logFile: null, shell: null }), (port) => console.log(`fitz server ready: http://127.0.0.1:${port}/?token=${config.data.token}`))

@@ -1,5 +1,5 @@
 // The real app: Electron started as a person starts it, with a profile of its own, on the development copy.
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -19,13 +19,14 @@ const gone = async (pid: number, what: string) => {
 }
 
 /** The app launched, with what it printed and a way to wait for a line of it. `again` launches it on the profile
- *  and the book of an earlier launch: the same person opening the app once more. */
-async function launch(again?: { profile: string; book: { path: string; backupDir: string } }) {
+ *  and the book of an earlier launch: the same person opening the app once more. `home`: told its home and not where
+ *  the book is, as an installed app finds its own (server/places.ts). */
+async function launch(again?: { profile: string; book: { path: string; backupDir: string } }, home?: string) {
   if (!existsSync(join(ROOT, "app/dist/index.html"))) throw new Error("no built page — build it with: pnpm --dir app build")
   const profile = again?.profile ?? mkdtempSync(join(tmpdir(), "fitz-app-"))
   // a book of its own, as the prototype left it: the app migrates it on opening, as it will the real one
   const book = again?.book ?? (await bookCopy(join(profile, "book"), "prototype"))
-  const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, FITZ_DB: book.path, FITZ_PAGES_DIR: PAGES, FITZ_PORT: "0" } })
+  const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, ...(home === undefined ? { FITZ_DB: book.path } : { FITZ_HOME: home }), FITZ_PAGES_DIR: PAGES, FITZ_PORT: "0" } })
   let output = ""
   app.process().stdout?.on("data", (d) => { output += d })
   app.process().stderr?.on("data", (d) => { output += d })
@@ -435,4 +436,26 @@ test("each place About names is shown in Finder by the shell: the book, its back
     `open ${launched.book.backupDir}`,
     `item ${logFile}`,
   ])
+})
+
+test("laid out as an installed app's, the book is in the home's book folder and the app's own in the home: what was kept beside the book is brought along", async () => {
+  const profile = mkdtempSync(join(tmpdir(), "fitz-app-"))
+  const home = join(profile, "home")
+  const book = await bookCopy(join(home, "book"), "prototype")
+  // as an app from before it had a home left it: the window's state beside the book
+  const before = JSON.stringify({ bounds: null, maximized: false, fullScreen: false, theme: "dark" })
+  writeFileSync(join(home, "book", "window.json"), before)
+  const launched = await launch({ profile, book }, home)
+  running = launched
+  const page = await launched.app.firstWindow()
+  await expect(page.locator("[data-chapter-id]").first()).toBeVisible()
+  // the book's beside the book, the app's own in the home
+  expect(readdirSync(join(home, "book", "backups")).filter((name) => name.endsWith(".db"))).toHaveLength(1)
+  expect(existsSync(join(home, "logs", "fitz.log"))).toBe(true)
+  expect(JSON.parse(readFileSync(join(home, "window.json"), "utf8")).theme).toBe("dark")
+  expect(await launched.app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("dark")
+  await launched.app.close()
+  // where the window was is kept in the home; what lay beside the book is as it was, and is read no more
+  expect(JSON.parse(readFileSync(join(home, "window.json"), "utf8")).bounds).not.toBeNull()
+  expect(readFileSync(join(home, "book", "window.json"), "utf8")).toBe(before)
 })

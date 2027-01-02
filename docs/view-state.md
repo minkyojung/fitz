@@ -101,7 +101,7 @@ Settings = {
 - 화면에 preload가 없어도 된다. 셸과 화면 사이에 새 통로가 필요 없다.
 - `theme-provider.tsx`의 `localStorage`, `d` 키, `storage` 이벤트를 걷어낸다. 브라우저에서 화면만 띄우면(`pnpm run server`) 맥의 설정을 따른다.
 
-**파일 자리.** 개발에서는 `settings.json` 옆(`dev-data/out/window.json`), 배포판에서는 앱의 사용자 데이터 폴더다. `FITZ_WINDOW_STATE`로 바꿀 수 있다. 셸만 읽고 쓴다.
+**파일 자리.** 늘 `settings.json` 옆이다: 개발에서는 책 옆(`dev-data/out/window.json`), 설치한 앱에서는 `~/.fitz/window.json`(`server/places.ts`). 책 옆에 두던 것은 새 자리에 없을 때 한 번 복사해 온다. `FITZ_WINDOW_STATE`로 바꿀 수 있다. 셸만 읽고 쓴다.
 
 ### 3.3 쓰다 만 글 (11, 14–16)
 
