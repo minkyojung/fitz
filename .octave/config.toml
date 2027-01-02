@@ -44,17 +44,14 @@ name = "build"
 command = "pnpm --dir app build"
 description = "The page does not type-check or does not build."
 
+# Once, on Electron's own Node, which is what the app runs on. `pnpm test` runs the same on plain Node, for while
+# something is being made; it is not a check of its own.
 [[scripts.check]]
 name = "server"
-command = "pnpm test"
-description = "A server test fails on Node: reading the book, the HTTP server or the server process no longer behaves as pinned down. Needs dev-data/ (scripts/dev-data.sh)."
-
-[[scripts.check]]
-name = "server-electron"
 command = "pnpm test:electron"
-description = "The same server tests fail on Electron's own Node, which is what the app runs on."
+description = "A server, shell or page-logic test fails: reading the book, the HTTP server or the server process no longer behaves as pinned down. Needs dev-data/ (scripts/dev-data.sh)."
 
 [[scripts.check]]
 name = "browser"
-command = "pnpm --dir app build && pnpm test:e2e && pnpm test:app && pnpm test:app:built"
+command = "pnpm --dir app build && pnpm test:e2e && pnpm test:app:built"
 description = "The page in a real browser, or the real Electron app, does not show the book as the database holds it; or the app does not start, restart or stop its server as it should. Needs dev-data/ and Playwright's Chromium."
