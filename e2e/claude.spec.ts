@@ -23,7 +23,31 @@ async function openPanel(page: Page, door: string) {
   return { panel, composer: panel.getByRole("textbox", { name: "Message Claude" }), items: panel.locator("[data-item]") }
 }
 
+/** A turn's end, and all that follows it, held back on its way to the page until let go: what shows only while Claude
+ *  works is seen, not raced — the recording answers in a moment, and a slow machine looks later than that. */
+async function holdTurnEnd(page: Page): Promise<() => void> {
+  let held: string[] | null = []
+  let toPage: ((data: string) => void) | null = null
+  await page.routeWebSocket(/\/live/, (ws) => {
+    const server = ws.connectToServer()
+    toPage = (data) => ws.send(data)
+    server.onMessage((data) => {
+      const said = String(data)
+      const { type, message } = JSON.parse(said)
+      // as the page takes it (shared/fold.ts): Claude Code saying it is idle, or the turn's result
+      const ends = type === "message" && (message?.type === "result" || (message?.type === "system" && message.subtype === "session_state_changed" && message.state === "idle"))
+      if (held && (held.length > 0 || ends)) held.push(said)
+      else ws.send(said)
+    })
+  })
+  return () => {
+    const all = held ?? []
+    held = null
+    for (const said of all) toPage?.(said)
+  }
+}
 test("a question is asked and answered: what was said, the tools Claude used, and its answer as it comes", async ({ page, door }) => {
+  const letTurnEnd = await holdTurnEnd(page)
   const { panel, composer, items } = await openPanel(page, door)
   await expect(items).toHaveCount(0)
   // the head says which conversation this is and what Claude is doing: nothing said yet, nothing doing
@@ -42,6 +66,7 @@ test("a question is asked and answered: what was said, the tools Claude used, an
   await expect(panel.locator("[data-item=tool]")).toHaveCount(2)
   await expect(panel.locator("[data-item=tool]").first()).toHaveAttribute("data-tool", "book")
   await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
+  letTurnEnd()
   await expect(panel.getByRole("button", { name: "Stop" })).toHaveCount(0)
   await expect(panel.locator("[data-live]")).toHaveCount(0)
   await expect(status).toHaveAttribute("title", "Claude is idle")
@@ -233,11 +258,13 @@ test("what is being written to Claude is there after a reload and in another win
 test("Stop asks the server to stop the turn; ⌘L opens and closes the panel, and what was being written is still there", async ({ page, door }) => {
   const sent: string[] = []
   page.on("websocket", (ws) => ws.on("framesent", (frame) => sent.push(String(frame.payload))))
+  const letTurnEnd = await holdTurnEnd(page)
   const { panel, composer } = await openPanel(page, door)
   await composer.fill("첫 장을 읽어 줘.")
   await composer.press("Enter")
   await panel.getByRole("button", { name: "Stop" }).click()
   await expect.poll(() => sent.some((frame) => JSON.parse(frame).type === "stop")).toBe(true)
+  letTurnEnd()
   await expect(panel.locator("[data-item=text]").last()).toHaveText(answers[0]!)
   await composer.fill("쓰다 만 글")
   await page.locator("header").click()
