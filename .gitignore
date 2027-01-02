@@ -1,5 +1,6 @@
 dev-data/
 node_modules/
 dist/
+release/
 test-results/
 playwright-report/

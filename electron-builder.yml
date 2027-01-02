@@ -1,0 +1,35 @@
+# The app as it is installed (docs/stack.md §2). `pnpm dist` builds the page, the shell and the server, then packs them:
+# release/fitz-<version>-arm64.dmg.
+#
+# Not signed with a certificate yet (WIL-518): it is signed ad hoc, which an Apple Silicon Mac asks of anything it runs.
+# That is enough for the Mac it was built on; another Mac's Gatekeeper refuses it.
+appId: com.minkyojung.fitz
+productName: fitz
+directories:
+  output: release
+  # the repository itself: left unsaid, a folder named app/ is taken for the application, and ours is the page
+  app: .
+# what the app runs, and nothing else of the repository: the built shell and server, the built page. The packages the
+# built files leave outside themselves (scripts/build.ts) come from node_modules, as package.json's dependencies say.
+files:
+  - dist/shell.mjs
+  - dist/server.mjs
+  - app/dist/**
+  - package.json
+extraMetadata:
+  # development's is electron/main.ts
+  main: dist/shell.mjs
+# The Claude Code binary cannot be run from inside the archive: the SDK's platform package stays beside it
+# (server/agent/session.ts looks there). Whether it is put in the app at all is WIL-517's to decide.
+asarUnpack:
+  - node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/**
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: arm64
+    # an update is taken from the zip (WIL-519)
+    - target: zip
+      arch: arm64
+  identity: "-"
+  hardenedRuntime: false
