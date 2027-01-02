@@ -3,7 +3,7 @@
 // flash). The book's first chapter, opened with nothing before it, may show one.
 import type { Page } from "@playwright/test"
 
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 /** Every state the chapter's place (`place`, a selector) was in from now on, in order: its paragraphs, a placeholder,
  *  or nothing — with, in review, whether the bar of notes tied to no paragraph is there. */
@@ -36,6 +36,7 @@ test("going from chapter to chapter, the chapter left stays until the one gone t
 })
 
 test("in review too: the chapter left, its list and the notes above it, stay until the one gone to is there", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const ids = sql.prepare("SELECT c.id FROM chapter c WHERE EXISTS (SELECT 1 FROM segment s WHERE s.chapter_id = c.id) ORDER BY c.idx LIMIT 6").all().map((r) => Number(r.id))
   const unlinked = sql.prepare("SELECT 1 FROM note WHERE kind = 'author' AND anchored = 0").get() ? ", unlinked notes" : ""
   await page.goto(door)
@@ -77,6 +78,7 @@ test("the chapter left keeps where it was read until it goes; the one gone to op
 })
 
 test("going on before the last place has come builds on it: to review, then at once to a chapter, is that chapter in review", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const [, id] = sql.prepare("SELECT c.id FROM chapter c WHERE EXISTS (SELECT 1 FROM segment s WHERE s.chapter_id = c.id) ORDER BY c.idx LIMIT 2").all().map((r) => Number(r.id))
   await page.goto(door)
   await expect(page.locator("[data-body] [data-segment-id]").first()).toBeVisible()

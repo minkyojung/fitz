@@ -49,9 +49,9 @@ description = "The page does not type-check or does not build."
 [[scripts.check]]
 name = "server"
 command = "pnpm test:electron"
-description = "A server, shell or page-logic test fails: reading the book, the HTTP server or the server process no longer behaves as pinned down. Needs dev-data/ (scripts/dev-data.sh)."
+description = "A server, shell or page-logic test fails: reading the book, the HTTP server or the server process no longer behaves as pinned down. Without dev-data/ it runs on the demo book, and the tests of the real book are skipped."
 
 [[scripts.check]]
 name = "browser"
 command = "pnpm --dir app build && pnpm test:e2e && pnpm test:app:built"
-description = "The page in a real browser, or the real Electron app, does not show the book as the database holds it; or the app does not start, restart or stop its server as it should. Needs dev-data/ and Playwright's Chromium."
+description = "The page in a real browser, or the real Electron app, does not show the book as the database holds it; or the app does not start, restart or stop its server as it should. Needs Playwright's Chromium; without dev-data/ it runs on the demo book, and the tests of the real book are skipped."

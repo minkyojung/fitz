@@ -8,7 +8,7 @@ import { describe, test } from "node:test"
 
 import { acceptedForms, findTerms, missingForms, termPattern, type GlossaryEntry } from "../shared/glossary-rule.ts"
 import { openBook } from "./book.ts"
-import { bookCopy } from "./testing.ts"
+import { bookCopy, ofTheRealBook } from "./testing.ts"
 
 const entry = (term: string, translation: string, aliases: string | null = null): GlossaryEntry => ({ term, translation, aliases })
 
@@ -79,7 +79,7 @@ describe("the glossary rule", () => {
     assert.equal(findTerms("a crate", [entry("crate", "")]).length, 1)
   })
 
-  test("what is found is what the checks look at, in every paragraph of the real book", async () => {
+  test("what is found is what the checks look at, in every paragraph of the real book", ofTheRealBook, async () => {
     const dir = mkdtempSync(join(tmpdir(), "fitz-terms-"))
     const book = openBook((await bookCopy(dir, "migrated")).path)
     try {

@@ -1,11 +1,12 @@
 // Claude's writes in the browser: asked about first, shown at once when allowed, and taken back from a turn on.
 import { openPanel, target, written } from "./claude-writes.ts"
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 test.use({ recording: "write", inventedBook: true })
 const [third, fourth] = written("write")
 
 test("a write is shown before it is made, appears in the book when allowed, and is taken back from its turn on", async ({ page, door, sql, api, complaints }) => {
+  ofTheRealBook()
   const text = (id: number) => sql.prepare("SELECT target_text FROM segment WHERE id = ?").get(id)?.target_text
   const { panel, composer, ask } = await openPanel(page, door)
   await composer.fill("¶3을 옮겨서 넣어 줘.")

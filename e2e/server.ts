@@ -13,7 +13,7 @@ import type { Theme } from "../shared/protocol.ts"
 import { ToShell, type ShellSays } from "../shared/shellChannel.ts"
 import { fixtureBook } from "../server/agent/fixture-book.ts"
 import { NOTHING_SET } from "../server/settings.ts"
-import { PAGES, bookCopy } from "../server/testing.ts"
+import { PAGES, REAL_BOOK, bookCopy } from "../server/testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
 const CLIENT = join(ROOT, "app/dist")
@@ -49,6 +49,10 @@ interface TestFixtures {
    *  and the workers' tests share a server. */
   freshSettings: void
 }
+
+/** Said first in a test that is of the translator's book itself — its scan, its notes, its length: without that book
+ *  the tests run on the demo book (server/testing.ts), and this one is skipped, saying so. */
+export const ofTheRealBook = () => base.skip(!REAL_BOOK, "of the translator's book, which is not here (dev-data/test/book.db, scripts/test-book.sh)")
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   recording: [undefined, { option: true, scope: "worker" }],

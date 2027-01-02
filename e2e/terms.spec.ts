@@ -7,7 +7,7 @@ import type { Page } from "@playwright/test"
 import { checkTranslations } from "../server/agent/checks.ts"
 import { openBook } from "../server/book.ts"
 import { findTerms, missingForms, type GlossaryEntry } from "../shared/glossary-rule.ts"
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 interface Seg { id: number; chapterId: number; source: string; target: string | null; version: number }
 const glossaryOf = (sql: DatabaseSync): GlossaryEntry[] => sql.prepare("SELECT term, translation, aliases FROM glossary").all().map((r) => ({ ...r }) as unknown as GlossaryEntry)
@@ -50,6 +50,7 @@ async function openChapter(page: Page, door: string, chapterId: number) {
 }
 
 test("every term of a chapter's source is marked, and the text on the screen is the text in the book", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const glossary = glossaryOf(sql)
   const busiest = chapterIds(sql).map((id) => ({ id, marks: segmentsOf(sql, id).reduce((n, s) => n + marksIn(s.source, glossary), 0) })).sort((a, b) => b.marks - a.marks)[0]!
   expect(busiest.marks).toBeGreaterThan(50)
@@ -66,6 +67,7 @@ test("every term of a chapter's source is marked, and the text on the screen is 
 })
 
 test("what is marked as missing is what the checks on Claude's translations would say, paragraph by paragraph", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const file = String(sql.prepare("SELECT file FROM pragma_database_list WHERE name = 'main'").get()?.file)
   const book = openBook(file)
   try {

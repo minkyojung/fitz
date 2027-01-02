@@ -2,7 +2,7 @@
 // (what is a place, what is let go) are tested in app/src/lib/nav-history.test.ts; here, that the window goes there.
 import type { Page } from "@playwright/test"
 
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 const back = (page: Page) => page.keyboard.press("ControlOrMeta+BracketLeft")
 const forward = (page: Page) => page.keyboard.press("ControlOrMeta+BracketRight")
@@ -10,6 +10,7 @@ const forward = (page: Page) => page.keyboard.press("ControlOrMeta+BracketRight"
 const shows = (page: Page, title: string) => expect(page.locator("header [data-slot=breadcrumb-page]")).toHaveText(title)
 
 test("back and forward go through the chapters and the glossary gone to, each where it was left", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const chapters = sql.prepare("SELECT c.id, c.title, count(s.id) n FROM chapter c JOIN segment s ON s.chapter_id = c.id GROUP BY c.id ORDER BY c.idx").all().map((r) => ({ id: Number(r.id), title: String(r.title), n: Number(r.n) }))
   const first = chapters[0]!
   // one long enough to be read some way into
@@ -82,6 +83,7 @@ test("the buttons beside the window's go back and forward as the keys do, and on
 })
 
 test("the stages are places too; the keys work while a paragraph is being written", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const first = sql.prepare("SELECT id, title FROM chapter ORDER BY idx LIMIT 1").get()!
   await page.goto(door)
   await shows(page, String(first.title))

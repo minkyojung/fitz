@@ -10,7 +10,7 @@ import { after, before, describe, test } from "node:test"
 import type { Doc, Segment } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
 import { openWriter, type Writer } from "./commands.ts"
-import { bookCopy, newBook } from "./testing.ts"
+import { bookCopy, newBook, ofTheRealBook } from "./testing.ts"
 
 const doc = (...texts: string[]): Doc => ({ type: "doc", content: [{ type: "paragraph", content: texts.map((text) => ({ type: "text" as const, text })) }] })
 const refused = (status: number, message?: RegExp) => (e: unknown) => e instanceof RequestError && e.status === status && (!message || message.test(e.message))
@@ -233,7 +233,7 @@ describe("split and merge on the real book: undone, nothing has changed", () => 
     rmSync(dir, { recursive: true, force: true })
   })
 
-  test("every paragraph that has notes, comments, relations, earlier translations or quiz cards, merged into the one before it and taken back", () => {
+  test("every paragraph that has notes, comments, relations, earlier translations or quiz cards, merged into the one before it and taken back", ofTheRealBook, () => {
     const before = everything(sql)
     const owners = sql.prepare(
       `SELECT DISTINCT s.id, p.id prev, p.version FROM segment s JOIN segment p ON p.chapter_id = s.chapter_id AND p.idx = s.idx - 1

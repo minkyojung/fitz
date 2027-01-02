@@ -1,7 +1,7 @@
 // The window's frame, in a browser: nothing but the chapter scrolls, and the keys that scroll are the chapter's.
 import type { Page } from "@playwright/test"
 
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 const body = (page: Page) => page.locator("[data-body]")
 const scrolled = (page: Page) => body(page).evaluate((el) => el.scrollTop)
@@ -27,6 +27,7 @@ async function open(page: Page, door: string) {
 }
 
 test("the chapter scrolls under the header; the window does not scroll, and no scrollbar shows", async ({ page, door }) => {
+  ofTheRealBook()
   await open(page, door)
   await page.locator("[data-segment-id]").last().scrollIntoViewIfNeeded()
   await expect.poll(() => scrolled(page)).toBeGreaterThan(0)
@@ -44,6 +45,7 @@ test("the chapter scrolls under the header; the window does not scroll, and no s
 })
 
 test("a chapter opens at its top, and picked again goes back there", async ({ page, door }) => {
+  ofTheRealBook()
   await open(page, door)
   const chapters = page.locator("[data-chapter-id] button")
   await body(page).evaluate((el) => { el.scrollTop = 600 })
@@ -56,6 +58,7 @@ test("a chapter opens at its top, and picked again goes back there", async ({ pa
 })
 
 test("the keys that scroll are the chapter's, wherever nothing else uses them", async ({ page, door }) => {
+  ofTheRealBook()
   await open(page, door)
   for (const key of ["PageDown", "End", "ArrowDown", "Space"]) {
     await page.evaluate(() => (document.activeElement as HTMLElement).blur())

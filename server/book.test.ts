@@ -19,7 +19,7 @@ import { NOTHING_SET, openSettings } from "./settings.ts"
 import { stubAccount } from "./agent/stub-session.ts"
 import { openAbout } from "./about.ts"
 import { openAppearance } from "./appearance.ts"
-import { bookCopy, newBook } from "./testing.ts"
+import { bookCopy, newBook, ofTheRealBook } from "./testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
 const SCHEMA = readFileSync(join(ROOT, "db/schema.sql"), "utf8")
@@ -128,7 +128,7 @@ describe("the development copy of the book", () => {
     assert.equal(segments.filter((s) => s.ocrText === null).length, count("SELECT count(*) FROM segment WHERE ocr_text IS NULL"))
   })
 
-  test("the pages come in the order of the PDF, each with the address of its picture", () => {
+  test("the pages come in the order of the PDF, each with the address of its picture", ofTheRealBook, () => {
     const pages = book.listPages()
     const rows = sql.prepare("SELECT page_no, pdf_index, image_path FROM page ORDER BY pdf_index").all()
     assert.equal(pages.length, rows.length)
@@ -274,7 +274,7 @@ describe("the development copy of the book", () => {
     assert.ok(listed.some((e) => e.mentions > 5))
   })
 
-  test("the notes of a chapter: every note of the book is in one, as the database has it, in the order of the text", () => {
+  test("the notes of a chapter: every note of the book is in one, as the database has it, in the order of the text", ofTheRealBook, () => {
     const anchor = (r: Record<string, unknown>, side: string) =>
       r[`${side}_exact`] === null ? null : { exact: r[`${side}_exact`], prefix: r[`${side}_prefix`], suffix: r[`${side}_suffix`], start: r[`${side}_start`], end: r[`${side}_end`] }
     const listed = book.listChapters().flatMap((c) => {
@@ -294,7 +294,7 @@ describe("the development copy of the book", () => {
     assert.deepEqual(book.listUnlinkedNotes().map((note) => note.id).sort((a, b) => a - b), rows.filter((r) => r.anchored === 0).map((r) => r.id))
   })
 
-  test("the notes placed in a paragraph's translation: which, and the words each is placed at", () => {
+  test("the notes placed in a paragraph's translation: which, and the words each is placed at", ofTheRealBook, () => {
     const rows = sql.prepare("SELECT id, segment_id, kind, tgt_exact FROM note WHERE tgt_exact IS NOT NULL ORDER BY segment_id, id").all()
     assert.ok(rows.length > 10, "the copy has notes placed in translations")
     const bySegment = new Map<number, unknown[]>()

@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test"
 
 import { notesOf } from "../shared/note-marks.ts"
 import type { Note, Segment } from "../shared/protocol.ts"
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 /** The marks of each translated paragraph of the chapter, as the screen shows them, in order. */
 const marksOnScreen = (page: Page) =>
@@ -32,6 +32,7 @@ async function expectedMarks(api: (name: string, params: unknown) => Promise<{ b
 }
 
 test("a chapter's notes are marked in its translations as the book holds them, and the text is the text", async ({ page, door, api, sql }) => {
+  ofTheRealBook()
   // the chapter with the most notes placed in its translations
   const chapterId = Number(sql.prepare("SELECT s.chapter_id c FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.tgt_exact IS NOT NULL GROUP BY c ORDER BY count(*) DESC LIMIT 1").get()!.c)
   const expected = await expectedMarks(api, chapterId)
@@ -90,6 +91,7 @@ test("in the source, each author's note is at the words the book's notes quote, 
 })
 
 test("a note whose words are gone from a rewritten translation is pending at its end, faint; undone, it is back where it was", async ({ page, door, api, sql }) => {
+  ofTheRealBook()
   const placed = sql.prepare("SELECT n.id, n.segment_id, s.chapter_id, n.tgt_exact FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.tgt_exact IS NOT NULL AND n.kind = 'author' AND s.target_doc IS NOT NULL ORDER BY n.id LIMIT 1").get()!
   const segment = ((await api("listSegments", { chapterId: placed.chapter_id })).body as Segment[]).find((s) => s.id === placed.segment_id)!
   await page.goto(door)
@@ -119,6 +121,7 @@ async function openChapterOf(page: Page, door: string, sql: import("node:sqlite"
 }
 
 test("a paragraph's notes are listed under its translation in the order they are marked, each saying where it is", async ({ page, door, api, sql }) => {
+  ofTheRealBook()
   const chapterId = Number(sql.prepare("SELECT s.chapter_id c FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.tgt_exact IS NOT NULL GROUP BY c ORDER BY count(*) DESC LIMIT 1").get()!.c)
   const segments = (await api("listSegments", { chapterId })).body as Segment[]
   const laid = notesOf(segments.map((s) => ({ id: s.id, target: s.targetDoc })), (await api("listNotes", { chapterId })).body as Note[])
@@ -180,6 +183,7 @@ test("an author's note is translated in its box: saved on leaving it and with �
 })
 
 test("a translator's note is changed and taken away, and ⌘Z brings it back; it cannot be emptied — it says so", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { id, body_target } = sql.prepare("SELECT n.id, n.body_target FROM note n WHERE n.kind = 'translator' ORDER BY n.id LIMIT 1").get()!
   const noteId = Number(id)
   const was = String(body_target)
@@ -240,6 +244,7 @@ test("a note changed elsewhere while it is being written loses nothing: the reas
 })
 
 test("the notes of an untranslated paragraph are listed all the same", async ({ page, door, sql }) => {
+  ofTheRealBook()
   // #104 was placed in a translation the paragraph no longer has
   await openChapterOf(page, door, sql, 104)
   const { segment_id } = sql.prepare("SELECT segment_id FROM note WHERE id = 104").get()!
@@ -288,6 +293,7 @@ const multiBlock = (sql: import("node:sqlite").DatabaseSync) =>
   sql.prepare("SELECT id, chapter_id, target_text FROM segment WHERE target_doc IS NOT NULL AND target_text LIKE '%' || char(10) || '%' ORDER BY id LIMIT 1").get()!
 
 test("words chosen in a translation take a translator's note, written in the bar: placed exactly there, marked, listed; ⌘Z takes it away", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const s = multiBlock(sql)
   const segmentId = Number(s.id)
   const before = notesOfSegment(sql, segmentId)
@@ -337,6 +343,7 @@ test("an author's note not placed is placed at words chosen in its paragraph's t
 })
 
 test("a paragraph changed since its words were chosen takes no note: it says so, and nothing is saved", async ({ page, door, api, sql, complaints }) => {
+  ofTheRealBook()
   const s = multiBlock(sql)
   const segmentId = Number(s.id)
   const before = notesOfSegment(sql, segmentId)
@@ -360,6 +367,7 @@ test("a paragraph changed since its words were chosen takes no note: it says so,
 })
 
 test("words chosen across two blocks of a translation offer no note; Escape while one is written saves nothing", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const s = multiBlock(sql)
   const segmentId = Number(s.id)
   const before = notesOfSegment(sql, segmentId)
@@ -433,6 +441,7 @@ async function noteAtChoice(page: Page, sql: import("node:sqlite").DatabaseSync,
 }
 
 test("words dragged to the end of a block and let go past it — below the paragraph, or in the space before the next block — take a note at those words", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const s = multiBlock(sql)
   const segmentId = Number(s.id)
   await page.goto(door)
@@ -460,6 +469,7 @@ test("words dragged to the end of a block and let go past it — below the parag
 })
 
 test("words chosen while a memo is being written in the bar bring the bar over them; words grown with the keys are the words a note takes", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const s = multiBlock(sql)
   const segmentId = Number(s.id)
   const text = String(s.target_text)
@@ -495,6 +505,7 @@ const untranslatedNote = (sql: import("node:sqlite").DatabaseSync, skip: number)
   Number(sql.prepare("SELECT n.id FROM note n JOIN segment s ON s.id = n.segment_id WHERE n.kind = 'author' AND n.body_target IS NULL AND s.target_doc IS NOT NULL ORDER BY n.id LIMIT 1 OFFSET ?").get(skip)!.id)
 
 test("a note written and not saved is there after a reload, said unsaved: saved from there, or let go", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const noteId = untranslatedNote(sql, 3)
   const unsaved = noteRow(page, noteId).locator("[data-draft]")
   await openChapterOf(page, door, sql, noteId)
@@ -528,6 +539,7 @@ test("a note written and not saved is there after a reload, said unsaved: saved 
 })
 
 test("a note written before a reload is saved on top of what it said then: changed elsewhere meanwhile, the reason is said", async ({ page, door, api, sql, complaints }) => {
+  ofTheRealBook()
   const noteId = untranslatedNote(sql, 4)
   await openChapterOf(page, door, sql, noteId)
   await box(page, noteId).click()
@@ -543,6 +555,7 @@ test("a note written before a reload is saved on top of what it said then: chang
 })
 
 test("a translator's note written in the bar and not added waits under its paragraph — after a reload, or a press elsewhere — to be added or let go", async ({ page, door, api, sql }) => {
+  ofTheRealBook()
   const s = multiBlock(sql)
   const segmentId = Number(s.id)
   const before = notesOfSegment(sql, segmentId)

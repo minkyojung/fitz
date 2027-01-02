@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import { LATEST, MIGRATIONS, migrate, type Migration } from "./migrate.ts"
-import { bookCopy } from "./testing.ts"
+import { bookCopy, ofTheRealBook } from "./testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
 const SCHEMA = readFileSync(join(ROOT, "db/schema.sql"), "utf8")
@@ -45,7 +45,7 @@ describe("migrating a book", () => {
   const fresh = () => bookCopy(join(dir, String(n++)), "prototype")
   const backups = (backupDir: string) => (existsSync(backupDir) ? readdirSync(backupDir) : [])
 
-  test("the book becomes version 1: WAL, with the undo floor at its last change, and nothing else touched", async () => {
+  test("the book becomes version 1: WAL, with the undo floor at its last change, and nothing else touched", ofTheRealBook, async () => {
     const { path, backupDir } = await fresh()
     assert.deepEqual(state(path), { version: 0, journal: "delete", integrity: "ok" })
     const before = dump(path)
@@ -151,7 +151,7 @@ describe("migrating a book", () => {
     }
   })
 
-  test("version 5 gives the prototype's comments a kind and whom they are for, and touches nothing else: they are memos of no kind, the translator's own", async () => {
+  test("version 5 gives the prototype's comments a kind and whom they are for, and touches nothing else: they are memos of no kind, the translator's own", ofTheRealBook, async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 4) })
     const before = new DatabaseSync(path, { readOnly: true })
@@ -178,7 +178,7 @@ describe("migrating a book", () => {
     }
   })
 
-  test("version 7 lays the records' ground: every row is as it was, with room for who wrote, what was declined and which version", async () => {
+  test("version 7 lays the records' ground: every row is as it was, with room for who wrote, what was declined and which version", ofTheRealBook, async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 6) })
     const parsed = (text: string) => JSON.parse(text) as { tables: { name: string }[]; rows: [string, Record<string, unknown>[]][] }
@@ -382,7 +382,7 @@ describe("migrating a book", () => {
     }
   })
 
-  test("version 12 lets the editor be who wrote a change and a memo, and nothing else changes: every row under its id, the indexes, the tables' other rules, a reply's memo", async () => {
+  test("version 12 lets the editor be who wrote a change and a memo, and nothing else changes: every row under its id, the indexes, the tables' other rules, a reply's memo", ofTheRealBook, async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 11) })
     // a memo with a reply, which points at it: both are to come through
@@ -449,7 +449,7 @@ describe("migrating a book", () => {
     assert.ok(!existsSync(`${path}-wal`) && !existsSync(`${path}-shm`))
   })
 
-  test("a book already in WAL is put back whole when a later step leaves it unsound", async () => {
+  test("a book already in WAL is put back whole when a later step leaves it unsound", ofTheRealBook, async () => {
     const { path, backupDir } = await fresh()
     await migrate(path, { backupDir, migrations: MIGRATIONS.slice(0, 1) })
     const before = dump(path)
@@ -460,7 +460,7 @@ describe("migrating a book", () => {
     assert.equal(state(path).integrity, "ok")
   })
 
-  test("a step that loses rows is caught, and the book is put back from the backup", async () => {
+  test("a step that loses rows is caught, and the book is put back from the backup", ofTheRealBook, async () => {
     const { path, backupDir } = await fresh()
     const before = dump(path)
     const losing: Migration[] = [{ to: 1, name: "loses a comment", up(db) { db.exec("DELETE FROM comment WHERE id = (SELECT min(id) FROM comment)") } }]

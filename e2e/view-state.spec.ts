@@ -2,7 +2,7 @@
 // that never saw this one — another launch, as far as a browser knows — opens as the window was left.
 import type { Page } from "@playwright/test"
 
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 /** What the window shows: which stage, chapter and middle, whether the sidebar and Claude's panel are open. */
 async function shows(page: Page, { stage, chapterId, title, sidebar, claude }: { stage: "review" | "translate"; chapterId: number; title: string; sidebar: boolean; claude: boolean }) {
@@ -15,6 +15,7 @@ async function shows(page: Page, { stage, chapterId, title, sidebar, claude }: {
 }
 
 test("the stage, the chapter, the sidebar and Claude's panel are as they were left, after a reload and in another window", async ({ page, browser, door, sql }) => {
+  ofTheRealBook()
   const [, , third] = sql.prepare("SELECT id, title FROM chapter ORDER BY idx").all().map((r) => ({ id: Number(r.id), title: String(r.title) }))
   await page.goto(door)
   // as on a first launch
@@ -90,6 +91,7 @@ test("the chapter opens scrolled to the paragraph that was at the top, kept once
 })
 
 test("review opens on the paragraph chosen, the scan on its page and as wide as it was left; translation opens there too", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId, ids } = longest(sql)
   const chosen = ids[Math.floor(ids.length / 2)]!
   const pageStart = Number(sql.prepare("SELECT page_start p FROM segment WHERE id = ?").get(chosen)!.p)

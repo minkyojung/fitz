@@ -11,7 +11,7 @@ import type { Doc, Segment } from "../shared/protocol.ts"
 import { RequestError, openBook } from "./book.ts"
 import { openWriter, type By, type Writer } from "./commands.ts"
 import { LATEST } from "./migrate.ts"
-import { bookCopy, newBook } from "./testing.ts"
+import { bookCopy, newBook, ofTheRealBook } from "./testing.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
 const SCHEMA = readFileSync(join(ROOT, "db/schema.sql"), "utf8")
@@ -505,7 +505,7 @@ describe("the floor under undo: changes made before this app are history only", 
   })
   const old = () => sql.prepare("SELECT count(*) n, sum(undone) undone, max(id) top FROM ops WHERE id <= ?").get(floor)
 
-  test("the real book has a history, and none of it can be undone or redone", () => {
+  test("the real book has a history, and none of it can be undone or redone", ofTheRealBook, () => {
     assert.ok(floor > 0, "the copy has changes from the prototype")
     assert.deepEqual({ ...old() }, { n: floor, undone: 0, top: floor })
     const before = sql.prepare("SELECT id, version, source_text, target_text, status FROM segment ORDER BY id").all()
@@ -517,7 +517,7 @@ describe("the floor under undo: changes made before this app are history only", 
     assert.equal(writer.revision(), 0)
   })
 
-  test("a change made now is undone; the one before it, from the prototype, is not", () => {
+  test("a change made now is undone; the one before it, from the prototype, is not", ofTheRealBook, () => {
     const target = sql.prepare("SELECT id, target_text FROM segment WHERE target_doc IS NOT NULL ORDER BY id LIMIT 1").get()!
     const id = Number(target.id)
     writer.execute("updateSegment", { id, targetDoc: doc("새 앱에서 고친 번역") })

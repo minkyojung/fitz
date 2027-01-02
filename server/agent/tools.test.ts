@@ -9,7 +9,7 @@ import { after, before, describe, test } from "node:test"
 import { WRITE_TOOL_NAMES } from "../../shared/live-protocol.ts"
 import { RequestError, openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
-import { bookCopy } from "../testing.ts"
+import { bookCopy, ofTheRealBook } from "../testing.ts"
 import { FIXTURE_NOTE, fixtureBook } from "./fixture-book.ts"
 import { INBOX_TOOL_NAMES, OUTPUTS, QUEUED, READ_BUDGET, READ_TOOL_NAMES, SEARCH_LIMIT, bookOverview, fitzTools, glossaryEntries, makeWrite, previewWrite, proposeWrite, readParagraphs, searchBook, addFinding, type AgentLibrary } from "./tools.ts"
 
@@ -89,7 +89,7 @@ describe("what Claude reads of the book", () => {
     assert.throws(() => readParagraphs(book, { chapterId: 999_999_999 }), refused(404))
   })
 
-  test("glossary gives every entry: the term, its agreed form, the other accepted forms, its kind", () => {
+  test("glossary gives every entry: the term, its agreed form, the other accepted forms, its kind", ofTheRealBook, () => {
     const { entries } = glossaryEntries(book)
     const rows = sql.prepare("SELECT term, translation, aliases, kind FROM glossary ORDER BY term COLLATE NOCASE").all()
     assert.ok(rows.length > 10, "the copy has a glossary")

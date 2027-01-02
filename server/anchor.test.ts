@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite"
 import { describe, test } from "node:test"
 
 import { locateAnchor, makeAnchor } from "../shared/anchor.ts"
-import { COPY } from "./testing.ts"
+import { COPY, ofTheRealBook } from "./testing.ts"
 
 const TEXT = "항구는 마을보다 먼저 깨어났다. 항구는 조용했다."
 
@@ -48,7 +48,7 @@ describe("text anchors", () => {
     assert.equal(locateAnchor(TEXT, { exact: "", prefix: "", suffix: "", start: 0, end: 0 }), null)
   })
 
-  test("every anchor of the copy is found as the data contract counted: the source's all where they were, the translation's but one", () => {
+  test("every anchor of the copy is found as the data contract counted: the source's all where they were, the translation's but one", ofTheRealBook, () => {
     const db = new DatabaseSync(COPY, { readOnly: true })
     try {
       const of = (side: "src" | "tgt", text: string) =>

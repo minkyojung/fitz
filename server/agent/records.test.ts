@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { after, before, describe, test } from "node:test"
 
 import { Checks } from "../../shared/checks.ts"
-import { COPY } from "../testing.ts"
+import { COPY, ofTheRealBook } from "../testing.ts"
 import { fixtureBook } from "./fixture-book.ts"
 import { openRecords, type Records } from "./records.ts"
 
@@ -60,7 +60,7 @@ describe("the records of the conversations: the turns' verdicts", () => {
     assert.match(String(sql.prepare("SELECT decided_at FROM agent_decision").get()?.decided_at), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
   })
 
-  test("every verdict the prototype kept is of this shape", () => {
+  test("every verdict the prototype kept is of this shape", ofTheRealBook, () => {
     const copy = new DatabaseSync(COPY, { readOnly: true })
     try {
       const kept = copy.prepare("SELECT checks FROM agent_turn WHERE checks IS NOT NULL").all()

@@ -181,6 +181,26 @@ const isDemoBook = (path: string) => {
   }
 }
 
+/** The demo book's rows in a book of the prototype's schema with its one book row (server/testing.ts's newBook): the
+ *  chapters, the scan's pages, the paragraphs, the glossary and the author's notes — what an import would have left. */
+export function fillDemo(db: DatabaseSync, { paragraphs, notes }: Pick<ReturnType<typeof plan>, "paragraphs" | "notes"> = plan()) {
+  db.prepare("UPDATE book SET title = ?, author = ?, source_pdf = ? WHERE id = 1").run(DEMO.title, DEMO.author, DEMO_SOURCE)
+  const chapter = db.prepare("INSERT INTO chapter(id, book_id, idx, title, start_page) VALUES (?, 1, ?, ?, ?)")
+  DEMO.chapters.forEach((c, i) => chapter.run(i + 1, i, c.title, c.paragraphs[0]!.pages[0]))
+  // the leaf stands for the place in the PDF: the demo book has the scan's leaves, and no PDF
+  const page = db.prepare("INSERT INTO page(book_id, page_no, pdf_index, image_path) VALUES (1, ?, ?, ?)")
+  for (const [no, leaf] of Object.entries(DEMO.scan.leaves)) page.run(Number(no), leaf, `pages/${pageFile(Number(no))}`)
+  const segment = db.prepare("INSERT INTO segment(id, chapter_id, idx, kind, page_start, page_end, source_doc, source_text, ocr_text, target_doc, target_text, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  for (const p of paragraphs) {
+    const ko = p.paragraph.ko ?? null
+    segment.run(p.id, p.chapterId, p.idx, p.paragraph.kind, ...p.paragraph.pages, doc(p.text, p.italics), p.text, p.text, ko && doc(ko), ko, ko ? "draft" : "untranslated")
+  }
+  const term = db.prepare("INSERT INTO glossary(book_id, term, translation, kind) VALUES (1, ?, ?, ?)")
+  for (const t of DEMO_GLOSSARY) term.run(t.term, t.translation, t.kind)
+  const note = db.prepare("INSERT INTO note(id, segment_id, kind, src_exact, src_prefix, src_suffix, src_start, src_end, orig_page, orig_quote, body_source, anchored) VALUES (?, ?, 'author', ?, ?, ?, ?, ?, ?, ?, ?, 1)")
+  for (const { note: n, segment: p, anchor: a } of notes) note.run(n.n, p.id, a.exact, a.prefix, a.suffix, a.start, a.end, n.page, n.words, n.body)
+}
+
 /** Make the demo book at `dir`/book.db, in place of the demo book there; what was made, as the book reads it back. */
 export async function makeDemoBook(dir: string) {
   const why = refusal(dir)
@@ -193,23 +213,7 @@ export async function makeDemoBook(dir: string) {
   const work = mkdtempSync(join(dirname(path), ".demo-book-"))
   try {
     const made = join(work, "book.db")
-    await newBook(made, (db) => {
-      db.prepare("UPDATE book SET title = ?, author = ?, source_pdf = ? WHERE id = 1").run(DEMO.title, DEMO.author, DEMO_SOURCE)
-      const chapter = db.prepare("INSERT INTO chapter(id, book_id, idx, title, start_page) VALUES (?, 1, ?, ?, ?)")
-      DEMO.chapters.forEach((c, i) => chapter.run(i + 1, i, c.title, c.paragraphs[0]!.pages[0]))
-      // the leaf stands for the place in the PDF: the demo book has the scan's leaves, and no PDF
-      const page = db.prepare("INSERT INTO page(book_id, page_no, pdf_index, image_path) VALUES (1, ?, ?, ?)")
-      for (const [no, leaf] of Object.entries(DEMO.scan.leaves)) page.run(Number(no), leaf, `pages/${pageFile(Number(no))}`)
-      const segment = db.prepare("INSERT INTO segment(id, chapter_id, idx, kind, page_start, page_end, source_doc, source_text, ocr_text, target_doc, target_text, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      for (const p of paragraphs) {
-        const ko = p.paragraph.ko ?? null
-        segment.run(p.id, p.chapterId, p.idx, p.paragraph.kind, ...p.paragraph.pages, doc(p.text, p.italics), p.text, p.text, ko && doc(ko), ko, ko ? "draft" : "untranslated")
-      }
-      const term = db.prepare("INSERT INTO glossary(book_id, term, translation, kind) VALUES (1, ?, ?, ?)")
-      for (const t of DEMO_GLOSSARY) term.run(t.term, t.translation, t.kind)
-      const note = db.prepare("INSERT INTO note(id, segment_id, kind, src_exact, src_prefix, src_suffix, src_start, src_end, orig_page, orig_quote, body_source, anchored) VALUES (?, ?, 'author', ?, ?, ?, ?, ?, ?, ?, ?, 1)")
-      for (const { note: n, segment: p, anchor: a } of notes) note.run(n.n, p.id, a.exact, a.prefix, a.suffix, a.start, a.end, n.page, n.words, n.body)
-    })
+    await newBook(made, (db) => fillDemo(db, { paragraphs, notes }))
 
     // the translator's work, through the commands the app runs; then what was made, as the app reads it back
     const writer = openWriter(made)
