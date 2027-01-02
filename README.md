@@ -9,9 +9,9 @@ pnpm install          # 루트와 app/ 을 함께 설치한다
 scripts/dev-data.sh   # 개발용 사본을 dev-data/ 에 만든다 (원본은 읽기만 한다)
 scripts/test-book.sh  # 테스트 전용 고정본 dev-data/test/book.db 를 개발용 사본에서 한 번 떠 둔다 (다시 뜨려면 --refresh)
 pnpm exec playwright install chromium   # 브라우저 테스트용 Chromium (한 번만)
-pnpm check            # 타입 검사, 린트, 화면 빌드, 테스트 (일반 Node, Electron의 Node, 브라우저). 창은 뜨지 않는다
-pnpm test:app         # 진짜 Electron 앱 테스트. 창이 여러 번 뜨므로 PR 전에만 돌린다 (Octave의 browser 검사에 들어 있다). 화면이 빌드돼 있어야 한다
-pnpm test:app:built   # 같은 테스트를 묶은 파일(dist/shell.mjs, dist/server.mjs)로. 설치본이 실행하는 것이다 (pnpm build 가 만든다)
+pnpm check            # 타입 검사, 린트, 화면 빌드, 테스트 (Electron의 Node, 브라우저). 창은 뜨지 않는다
+pnpm test:app:built   # 진짜 Electron 앱 테스트, 설치본이 실행하는 묶은 파일(dist/shell.mjs, dist/server.mjs)로. 창이 여러 번 뜨므로 PR 전에만 돌린다 (Octave의 browser 검사에 들어 있다). 화면이 빌드돼 있어야 한다
+pnpm test:app         # 같은 테스트를 묶지 않은 .ts 로. 만드는 중에 빨리 볼 때만 쓴다
 pnpm dist             # 설치본을 만든다: release/fitz-<버전>-arm64.dmg (electron-builder.yml). 아직 인증서로 서명하지 않아 만든 맥에서만 열린다
 pnpm dev              # 앱을 띄운다 (화면을 빌드하고 Electron 창을 연다). 처음 켜면 dev-data/ 의 사본을 마이그레이션한다
                       # scripts/dev-data.sh --force 는 쓰지 않는다: 프로토타입의 책(가제본)에서 다시 떠 와서 출판사 PDF로 옮긴 것이 사라진다 (docs/resync.md)
