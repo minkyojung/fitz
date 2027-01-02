@@ -11,7 +11,7 @@ import { WRITE_TOOLS } from "../../shared/live-protocol.ts"
 import { openBook, type BookReader } from "../book.ts"
 import { openWriter, type Writer } from "../commands.ts"
 import { fixtureBook } from "./fixture-book.ts"
-import { TRANSLATOR_PRINCIPLES, askModels, askPlan, openSession, sessionOptions, systemPrompt, type SessionConfig } from "./session.ts"
+import { TRANSLATOR_PRINCIPLES, askModels, askPlan, openSession, outsideArchive, sessionOptions, systemPrompt, type SessionConfig } from "./session.ts"
 
 describe("the options a Claude Code is started with", () => {
   let dir: string
@@ -204,4 +204,13 @@ describe("the options a Claude Code is started with", () => {
     assert.ok(seen.returned)
     assert.deepEqual(await following, [])
   })
+})
+
+test("the Claude Code binary is named where it can be run: beside an installed app's archive, not in it", () => {
+  assert.equal(
+    outsideArchive("/Applications/fitz.app/Contents/Resources/app.asar/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"),
+    "/Applications/fitz.app/Contents/Resources/app.asar.unpacked/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude",
+  )
+  // in development there is no archive, and a folder that only begins with its name is not one
+  for (const path of ["/repo/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude", "/x/app.asar.unpacked/claude", "/x/app.asarish/claude"]) assert.equal(outsideArchive(path), path)
 })

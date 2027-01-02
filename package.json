@@ -15,6 +15,7 @@
     "test:e2e": "playwright test",
     "test:app": "playwright test --config playwright.app.config.ts",
     "build": "node scripts/build.ts",
+    "dist": "pnpm --dir app build && pnpm build && electron-builder --mac",
     "test:app:built": "pnpm build && FITZ_APP=dist/shell.mjs playwright test --config playwright.app.config.ts"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
     "@types/node": "^24",
     "@types/ws": "^8.18.2",
     "electron": "^45.5.0",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.1",
     "typescript": "~6.0.2"
   }

@@ -63,12 +63,16 @@ export function systemPrompt(principles: string): string {
   return principles.trim() ? `${RULES}\n\nThe translator's principles, in their words. Follow them in any Korean you write or propose, and judge translations by them:\n${principles.trim()}` : RULES
 }
 
+/** A path in an installed app's archive (app.asar), as it is beside the archive, where what cannot be run from inside it
+ *  is put (electron-builder.yml's asarUnpack). Node reads a file in the archive; it cannot start one. */
+export const outsideArchive = (path: string): string => path.replace(/([\\/])app\.asar(?=[\\/])/, "$1app.asar.unpacked")
+
 /** The Claude Code binary this app uses: the one in the SDK's platform package, at the SDK's own version. Named here
  *  so that which binary runs is the app's decision, not a search of the machine. */
 export function claudeBinary(): string {
   const sdk = createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")
   const platform = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`
-  const path = join(dirname(createRequire(sdk).resolve(`${platform}/package.json`)), "claude")
+  const path = outsideArchive(join(dirname(createRequire(sdk).resolve(`${platform}/package.json`)), "claude"))
   if (!existsSync(path)) throw new Error(`no Claude Code binary at ${path}`)
   return path
 }
