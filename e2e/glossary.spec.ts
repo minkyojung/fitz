@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { Page } from "@playwright/test"
 
 import { expectItemsInset } from "./select-list.ts"
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 interface Term { term: string; translation: string; aliases: string; kind: string }
 const termsOf = (sql: DatabaseSync): Term[] => sql.prepare("SELECT term, translation, coalesce(aliases, '') aliases, kind FROM glossary ORDER BY term COLLATE NOCASE").all().map((r) => ({ ...r }) as unknown as Term)
@@ -39,6 +39,7 @@ async function undo(page: Page) {
 }
 
 test("the glossary is in the sidebar: every term with its forms, its kind and how many paragraphs it is in; a chapter leaves it", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { view, rows, row } = await openGlossary(page, door)
   const terms = termsOf(sql)
   await expect(rows).toHaveCount(terms.length)
@@ -60,6 +61,7 @@ test("the glossary is in the sidebar: every term with its forms, its kind and ho
 })
 
 test("the list is narrowed by what is typed: the term, its form or an alias; none says so", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { view, rows } = await openGlossary(page, door)
   const terms = termsOf(sql)
   const filter = view.getByRole("textbox", { name: "Filter terms" })
@@ -188,6 +190,7 @@ test("a term changed elsewhere meanwhile is not written over unseen: what was ty
 })
 
 test("a term is taken away and ⌘Z brings it back; one a relation uses stays, and the reason is said", async ({ page, door, sql, complaints }) => {
+  ofTheRealBook()
   const { form, open, error, row, rows } = await openGlossary(page, door)
   const count = termsOf(sql).length
   const gone = free(sql)[0]!

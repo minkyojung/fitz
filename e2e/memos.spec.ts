@@ -8,7 +8,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { Locator, Page } from "@playwright/test"
 
 import { findTerms, type GlossaryEntry } from "../shared/glossary-rule.ts"
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 test.use({ recording: "talk" })
 
@@ -129,6 +129,7 @@ test("words chosen in a source or a translation take a memo, written in the bar:
 })
 
 test("a memo is told where its words are pointed at, and opened where they are pressed: changed there, saved as the popover closes but not on Escape; taken away, and ⌘Z brings it back", async ({ page, door, sql, api, complaints }) => {
+  ofTheRealBook()
   const s = paragraph(sql)
   const segmentId = Number(s.id)
   const version = Number(sql.prepare("SELECT version FROM segment WHERE id = ?").get(segmentId)!.version)

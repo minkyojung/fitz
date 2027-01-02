@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 
 import type { Page } from "@playwright/test"
 
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 const unlinked = (sql: DatabaseSync) =>
   // in the order of the book, as the server lists them
@@ -19,6 +19,7 @@ async function reviewChapter(page: Page, door: string, chapterId: number) {
 }
 
 test("the review stage says how many author's notes are tied to no paragraph, and shows each as the book has it", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const notes = unlinked(sql)
   expect(notes.length).toBeGreaterThan(0)
   const chapterId = Number(sql.prepare("SELECT id FROM chapter ORDER BY idx LIMIT 1").get()!.id)
@@ -32,6 +33,7 @@ test("the review stage says how many author's notes are tied to no paragraph, an
 })
 
 test("an author's note is tied to the paragraph chosen; it leaves the list, is listed under that paragraph, and ⌘Z unties it", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const [note] = unlinked(sql)
   const before = unlinked(sql).length
   // the book's third paragraph (its first chapter may be a dedication of one)
@@ -59,6 +61,7 @@ test("an author's note is tied to the paragraph chosen; it leaves the list, is l
 })
 
 test("until it is tied, an author's note is listed under the paragraph the import guessed, saying the paragraph is a guess", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const [note] = unlinked(sql)
   const { chapter_id } = sql.prepare("SELECT chapter_id FROM segment WHERE id = ?").get(note!.segmentId)!
   await page.goto(door)

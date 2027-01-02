@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 
 import type { Page } from "@playwright/test"
 
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 const one = (sql: DatabaseSync, query: string, ...params: number[]) => Object.values(sql.prepare(query).get(...params) ?? {})[0]
 const row = (sql: DatabaseSync, id: number) => ({ ...sql.prepare("SELECT target_text, target_doc, status, version FROM segment WHERE id = ?").get(id) })
@@ -25,6 +25,7 @@ async function open(page: Page, door: string, chapterId: number, segmentId: numb
 }
 
 test("⌘Z outside the editor takes back the last save and ⌘⇧Z does it again; nothing older is taken back", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const floor = Number(one(sql, "SELECT value FROM meta WHERE key = 'undo_floor'"))
   const old = () => ({ ...sql.prepare("SELECT count(*) n, sum(undone) undone FROM ops WHERE id <= ?").get(floor) })
   expect(old()).toEqual({ n: floor, undone: 0 })

@@ -3,9 +3,10 @@
 // move would have left.
 import { DatabaseSync } from "node:sqlite"
 
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 test("a translation whose source changed is marked, in its chapter's count too; looked at, the mark is gone for good", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const s = sql.prepare("SELECT id, chapter_id, source_text FROM segment WHERE target_doc IS NOT NULL AND source_text LIKE '% the %' ORDER BY chapter_id, idx LIMIT 1").get()!
   const [id, chapterId, now] = [Number(s.id), Number(s.chapter_id), String(s.source_text)]
   const was = now.replace(" the ", " that ")

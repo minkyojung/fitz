@@ -3,7 +3,7 @@
 // lines — the reader and the editor share one rule, `.reading` (app/src/index.css).
 import type { CDPSession, Locator, Page } from "@playwright/test"
 
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 /** Where each line of the text in `el` begins: the index of its first character, and its place and height within the
  *  paragraph's row. The same text, laid out the same way, gives the same lines. */
@@ -52,6 +52,7 @@ async function fontsOf(cdp: CDPSession, selector: string): Promise<string[]> {
 
 for (const width of [1280, 900]) {
   test(`opening a translation to edit moves none of its lines, ${width} px wide: a long one, one of several paragraphs, a heading, one with notes`, async ({ page, door, sql }) => {
+    ofTheRealBook()
     await page.setViewportSize({ width, height: 900 })
     const pick = (where: string) => sql.prepare(`SELECT id, chapter_id FROM segment WHERE target_doc IS NOT NULL AND ${where} ORDER BY length(target_text) DESC LIMIT 1`).get()!
     // and one with notes marked in it: a mark takes no room
@@ -69,6 +70,7 @@ for (const width of [1280, 900]) {
 }
 
 test("opening a source to edit on the review stage moves none of its lines", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const p = sql.prepare("SELECT id, chapter_id FROM segment ORDER BY length(source_text) DESC LIMIT 1").get()!
   await page.goto(door)
   await page.locator("[data-stage=review] button").click()

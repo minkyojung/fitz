@@ -17,7 +17,7 @@ import { openAppearance } from "./appearance.ts"
 import { NOTHING_SET, openSettings } from "./settings.ts"
 import { TRANSLATOR_PRINCIPLES } from "./agent/session.ts"
 import { stubAccount } from "./agent/stub-session.ts"
-import { PAGES, bookCopy } from "./testing.ts"
+import { PAGES, bookCopy, ofTheRealBook } from "./testing.ts"
 
 const TOKEN = "t".repeat(48)
 const BOOT = "boot-under-test"
@@ -264,7 +264,7 @@ describe("the server over HTTP", () => {
     assert.equal((await api("undoAgent", { toolUseIds: ["no spaces allowed"] })).status, 400)
   })
 
-  test("the glossary over HTTP: listed, a term added, changed, taken away, each a change that ⌘Z takes back", async () => {
+  test("the glossary over HTTP: listed, a term added, changed, taken away, each a change that ⌘Z takes back", ofTheRealBook, async () => {
     const list = async () => (await api("listGlossary", {})).json() as { term: string; translation: string; aliases: string; kind: string; mentions: number }[]
     const before = await list()
     assert.ok(before.length > 10)
@@ -298,7 +298,7 @@ describe("the server over HTTP", () => {
     assert.deepEqual(await list(), before)
   })
 
-  test("notes over HTTP: listed, added, written, placed, taken away and tied, each a change that ⌘Z takes back", async () => {
+  test("notes over HTTP: listed, added, written, placed, taken away and tied, each a change that ⌘Z takes back", ofTheRealBook, async () => {
     const chapter = book.listChapters().find((c) => book.listNotes(c.id).some((note) => note.kind === "author" && note.body === null && book.getSegments([note.segmentId])[0]!.targetText))!
     const list = async () => (await api("listNotes", { chapterId: chapter.id })).json() as Note[]
     const before = await list()
@@ -406,7 +406,7 @@ describe("the server over HTTP", () => {
     while ((await api("undo", {})).json()) { /* take back this test's saves */ }
   })
 
-  test("a scanned page's picture is given to the page and to nobody else, and nothing but a page", async () => {
+  test("a scanned page's picture is given to the page and to nobody else, and nothing but a page", ofTheRealBook, async () => {
     const [first] = book.listPages()
     assert.ok(first)
     const name = first.image.slice("/pages/".length)

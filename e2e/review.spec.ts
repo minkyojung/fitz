@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import type { Page } from "@playwright/test"
 
 import { expectItemsInset } from "./select-list.ts"
-import { expect, test } from "./server.ts"
+import { expect, test, ofTheRealBook } from "./server.ts"
 
 type Row = { id: number; chapterId: number; pageStart: number; pageEnd: number }
 const segments = (sql: DatabaseSync, chapterId: number): Row[] =>
@@ -29,6 +29,7 @@ async function review(page: Page, door: string, chapterId?: number) {
 }
 
 test("the review stage counts what is checked against the scan; translate counts what is translated", async ({ page, door, sql }) => {
+  ofTheRealBook()
   await page.goto(door)
   await expect(page.locator("[data-stage=translate] button")).toHaveAttribute("aria-current", "true")
   const counts = (column: string) => sql.prepare(`SELECT sum(${column}) d, count(*) n FROM segment GROUP BY chapter_id ORDER BY (SELECT idx FROM chapter WHERE id = chapter_id)`).all().map((r) => `${r.d}/${r.n}`)
@@ -44,6 +45,7 @@ test("the review stage counts what is checked against the scan; translate counts
 })
 
 test("the first paragraph is chosen and the scan shows its page, with its box drawn on the picture", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const [first] = chapters(sql)
   const [s] = segments(sql, first!.id)
   const { shown, picture, box, selected } = await review(page, door, first!.id)
@@ -63,6 +65,7 @@ test("the first paragraph is chosen and the scan shows its page, with its box dr
 })
 
 test("↓ and ↑ choose the next and previous paragraph, and the scan follows", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const chapter = chapters(sql).find((c) => new Set(segments(sql, c.id).map((s) => s.pageStart)).size > 1)!
   const rows = segments(sql, chapter.id)
   const turn = rows.findIndex((s, i) => i > 0 && s.pageStart !== rows[i - 1]!.pageStart)
@@ -85,6 +88,7 @@ test("↓ and ↑ choose the next and previous paragraph, and the scan follows",
 })
 
 test("turning the page chooses its first paragraph; past the chapter's end the chapter changes; an empty page says so", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const [prologue, next] = chapters(sql)
   const rows = segments(sql, prologue!.id)
   const { scan, shown, selected, notice } = await review(page, door, prologue!.id)
@@ -119,6 +123,7 @@ test("turning the page chooses its first paragraph; past the chapter's end the c
 })
 
 test("the pages before the first chapter can be looked at; the first page cannot be turned back", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const [prologue] = chapters(sql)
   const { scan, shown, notice } = await review(page, door, prologue!.id)
   const previous = scan.getByRole("button", { name: "Previous page" })
@@ -132,6 +137,7 @@ test("the pages before the first chapter can be looked at; the first page cannot
 })
 
 test("⌘I hides the scan and shows it again", async ({ page, door }) => {
+  ofTheRealBook()
   const { scan } = await review(page, door)
   await page.locator("header").click()
   await page.keyboard.press("ControlOrMeta+i")
@@ -155,6 +161,7 @@ const fresh = (sql: DatabaseSync, after = 0) => {
 }
 
 test("a paragraph is verified with its checkbox or Space; the chapter's count follows; ⌘Z takes it back", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId, rows } = fresh(sql)
   const { selected } = await review(page, door, chapterId)
   const badge = page.locator(`[data-chapter-id="${chapterId}"] [data-slot=sidebar-menu-badge]`)
@@ -186,6 +193,7 @@ test("a paragraph is verified with its checkbox or Space; the chapter's count fo
 })
 
 test("the chosen paragraph's kind is changed from its menu", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId, rows } = fresh(sql, 1)
   const id = rows.find((r) => rowOf(sql, r.id).kind === "paragraph")!.id
   await review(page, door, chapterId)
@@ -201,6 +209,7 @@ test("the chosen paragraph's kind is changed from its menu", async ({ page, door
 })
 
 test("a click on the text opens it for editing where it landed; Enter saves it, and the OCR text stays as it was", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId, rows } = fresh(sql, 2)
   const id = rows.find((r) => String(rowOf(sql, r.id).source_text).length > 40)!.id
   const was = rowOf(sql, id)
@@ -222,6 +231,7 @@ test("a click on the text opens it for editing where it landed; Enter saves it, 
 })
 
 test("keyboard only: Enter opens the chosen paragraph, Space types a space, Tab saves and goes on with the scan following, Esc drops", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId, rows } = fresh(sql, 3)
   const { shown, selected } = await review(page, door, chapterId)
   await page.locator("header").click()
@@ -251,6 +261,7 @@ test("keyboard only: Enter opens the chosen paragraph, Space types a space, Tab 
 })
 
 test("an emptied source is refused and kept as a draft, which comes back after a reload", async ({ page, door, sql, complaints }) => {
+  ofTheRealBook()
   const { chapterId, rows } = fresh(sql, 4)
   const id = rows[0]!.id
   const was = rowOf(sql, id)
@@ -280,6 +291,7 @@ test("an emptied source is refused and kept as a draft, which comes back after a
 // ---- what was changed since the OCR
 
 test("a paragraph changed since the OCR is marked, and shows word by word what was changed", async ({ page, door, sql }) => {
+  ofTheRealBook()
   // an OCR slip fixed by hand, as another writer would: "winglow" was read where the page says "window"
   const slip = sql.prepare("SELECT id, chapter_id, source_text, version FROM segment WHERE ocr_text = source_text AND source_text LIKE '% window, %' ORDER BY id LIMIT 1").get()
   expect(slip, "the copy has a paragraph with “window,” in it").toBeTruthy()
@@ -305,6 +317,7 @@ test("a paragraph changed since the OCR is marked, and shows word by word what w
 })
 
 test("a paragraph fixed here gains the mark; one with no OCR text has none", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId, rows } = fresh(sql, 5)
   const id = rows.find((r) => { const x = rowOf(sql, r.id); return x.ocr_text !== null && x.ocr_text === x.source_text && String(x.source_text).split(" ").length > 3 })!.id
   await review(page, door, chapterId)
@@ -331,6 +344,7 @@ const chapterRows = (sql: DatabaseSync, chapterId: number) =>
   sql.prepare("SELECT id, source_text FROM segment WHERE chapter_id = ? ORDER BY idx").all(chapterId).map((r) => ({ id: Number(r.id), text: String(r.source_text) }))
 
 test("Split at caret cuts the paragraph being edited where the caret is; ⌘Z puts it back", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId } = fresh(sql, 6)
   const before = chapterRows(sql, chapterId)
   const target = before.find((r) => r.text.split(" ").length > 6)!
@@ -358,6 +372,7 @@ test("Split at caret cuts the paragraph being edited where the caret is; ⌘Z pu
 })
 
 test("text typed before the split is saved first, and the cut falls in the saved text", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId } = fresh(sql, 7)
   const target = chapterRows(sql, chapterId).find((r) => r.text.split(" ").length > 6)!
   await review(page, door, chapterId)
@@ -377,6 +392,7 @@ test("text typed before the split is saved first, and the cut falls in the saved
 })
 
 test("Merge with next joins the chosen paragraph and the one after it; not on the last; ⌘Z takes it apart", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const { chapterId } = fresh(sql, 8)
   const before = chapterRows(sql, chapterId)
   await review(page, door, chapterId)
@@ -400,6 +416,7 @@ test("Merge with next joins the chosen paragraph and the one after it; not on th
 })
 
 test("a cut at the very start is refused and says why; nothing changes", async ({ page, door, sql, complaints }) => {
+  ofTheRealBook()
   const { chapterId } = fresh(sql, 9)
   const before = chapterRows(sql, chapterId)
   await review(page, door, chapterId)
@@ -415,6 +432,7 @@ test("a cut at the very start is refused and says why; nothing changes", async (
 // ---- what the import left out
 
 test("an empty page gets a caption: it is put under the page and opened with its text chosen to type over; ⌘Z takes it back", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const [prologue] = chapters(sql)
   const empty = segments(sql, prologue!.id).at(-1)!.pageEnd + 1
   const { scan, shown, notice, selected } = await review(page, door, prologue!.id)
@@ -446,6 +464,7 @@ test("an empty page gets a caption: it is put under the page and opened with its
 })
 
 test("a page before the first chapter offers no caption: it belongs to no chapter", async ({ page, door, sql }) => {
+  ofTheRealBook()
   const [prologue] = chapters(sql)
   const { scan, notice } = await review(page, door, prologue!.id)
   await scan.getByRole("button", { name: "Previous page" }).click()
