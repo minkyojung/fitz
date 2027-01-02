@@ -7,7 +7,7 @@
 - **개발 중**에는 고친 곳과 관련된 것만 돌린다.
   - 서버: `pnpm test`(약 8초) 또는 `node --test server/고친파일.test.ts`
   - 화면: `pnpm --dir app build && pnpm exec playwright test e2e/관련.spec.ts`. 바뀐 파일과 관련된 spec만 돌리려면 `--only-changed`, 직전에 실패한 것만 돌리려면 `--last-failed`를 쓴다.
-- **PR 전**에 전체 `pnpm check`를 한 번 돌린다. 창이 뜨는 `pnpm test:app`도 이때만 돌린다.
+- **PR 전**에 전체 `pnpm check`를 한 번 돌린다. 창이 뜨는 `pnpm test:app`과, 같은 테스트를 묶은 파일로 돌리는 `pnpm test:app:built`도 이때만 돌린다.
 
 ## 2. 가장 낮은 층에서 잡는다
 

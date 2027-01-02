@@ -1,4 +1,5 @@
 // The real app: Electron started as a person starts it, with a profile of its own, on the development copy.
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -12,6 +13,9 @@ import { leaveEditor } from "./editing.ts"
 import { chooseTheme, openSettings, themeShown } from "./settings.ts"
 
 const ROOT = resolve(import.meta.dirname, "..")
+/** What Electron is started on: this repository (its package names electron/main.ts), or — FITZ_APP — the built shell
+ *  (scripts/build.ts), as an installed app runs it. */
+const APP = process.env.FITZ_APP ? resolve(ROOT, process.env.FITZ_APP) : ROOT
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
 const gone = async (pid: number, what: string) => {
@@ -26,7 +30,7 @@ async function launch(again?: { profile: string; book: { path: string; backupDir
   const profile = again?.profile ?? mkdtempSync(join(tmpdir(), "fitz-app-"))
   // a book of its own, as the prototype left it: the app migrates it on opening, as it will the real one
   const book = again?.book ?? (await bookCopy(join(profile, "book"), "prototype"))
-  const app = await electron.launch({ args: [ROOT, `--user-data-dir=${profile}`], env: { ...process.env, ...(home === undefined ? { FITZ_DB: book.path } : { FITZ_HOME: home }), FITZ_PAGES_DIR: PAGES, FITZ_PORT: "0" } })
+  const app = await electron.launch({ args: [APP, `--user-data-dir=${profile}`], env: { ...process.env, ...(home === undefined ? { FITZ_DB: book.path } : { FITZ_HOME: home }), FITZ_PAGES_DIR: PAGES, FITZ_PORT: "0" } })
   let output = ""
   app.process().stdout?.on("data", (d) => { output += d })
   app.process().stderr?.on("data", (d) => { output += d })
@@ -458,4 +462,16 @@ test("laid out as an installed app's, the book is in the home's book folder and 
   // where the window was is kept in the home; what lay beside the book is as it was, and is read no more
   expect(JSON.parse(readFileSync(join(home, "window.json"), "utf8")).bounds).not.toBeNull()
   expect(readFileSync(join(home, "book", "window.json"), "utf8")).toBe(before)
+})
+
+test("built, the app is two files: the shell starts the server built beside it, and no .ts is run", async () => {
+  test.skip(!process.env.FITZ_APP, "only of the built app (pnpm test:app:built)")
+  const launched = await launch()
+  running = launched
+  await expect((await launched.app.firstWindow()).locator("[data-chapter-id]").first()).toBeVisible()
+  const [server] = await launched.serverPids()
+  const ran = (pid: number) => execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" })
+  expect(ran(server!)).toContain(join(ROOT, "dist", "server.mjs"))
+  expect(ran(launched.pid)).toContain(join(ROOT, "dist", "shell.mjs"))
+  expect(ran(server!) + ran(launched.pid)).not.toContain(".ts")
 })

@@ -4,19 +4,18 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 
+import pkg from "../package.json" with { type: "json" }
 import type { About, Revealable } from "../shared/protocol.ts"
 import { RequestError } from "./book.ts"
 
-const require = createRequire(import.meta.url)
-
-/** fitz's version, as its package says. */
-const VERSION = (require("../package.json") as { version: string }).version
+/** fitz's version, as its package says: read as it is run in development, and put in the file as an app is built. */
+const VERSION = pkg.version
 
 /** The Claude Code the SDK runs, as the SDK's package says (its exports leave the file out: it is read beside the SDK's
  *  entry); null when it cannot be read. */
 function claudeCodeVersion(): string | null {
   try {
-    const sdk = require.resolve("@anthropic-ai/claude-agent-sdk")
+    const sdk = createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")
     const said: unknown = JSON.parse(readFileSync(join(dirname(sdk), "package.json"), "utf8"))
     const version = typeof said === "object" && said !== null ? (said as { claudeCodeVersion?: unknown }).claudeCodeVersion : null
     return typeof version === "string" ? version : null

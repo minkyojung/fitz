@@ -23,7 +23,10 @@ import { openWindowState, placeWindow } from "./window-state.ts"
 // compiled code is kept between launches, so the next one starts faster
 enableCompileCache()
 
+// the repository, or the installed app's files: this file is one folder down in either (electron/, or built, dist/)
 const ROOT = resolve(import.meta.dirname, "..")
+/** Whether this is the built shell (scripts/build.ts): the server it starts is then the built one beside it. */
+const BUILT = !import.meta.filename.endsWith(".ts")
 /** The server, or the window's page, that keeps crashing is not started again: this many times within 5 minutes is the end. */
 const RESTARTS = 3
 const RESTART_WINDOW_MS = 5 * 60_000
@@ -105,7 +108,7 @@ function fatal(title: string, words: string[]): void {
 }
 
 const server = createServerProcess({
-  entry: join(ROOT, "server/main.ts"),
+  entry: BUILT ? join(import.meta.dirname, "server.mjs") : join(ROOT, "server/main.ts"),
   config: {
     port: Number(process.env.FITZ_PORT ?? 0),
     token,
